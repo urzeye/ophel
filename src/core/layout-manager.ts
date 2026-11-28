@@ -42,6 +42,11 @@ const AUTO_HIDE_NO_ANIM_CLASS = "gh-ahi-no-anim"
  */
 const OPHEL_UI_HOST_SELECTOR =
   "plasmo-csui, #ophel-userscript-root, #ophel-binding-issue-notice, #ophel-extension-update-fallback, #gh-zen-mode-exit-host"
+/** Ophel 面板所在 Shadow Host（精确查找，避免遍历整页 Shadow DOM） */
+const OPHEL_PANEL_SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
+/** Ophel 注入到宿主页内容区的辅助节点（不会改变页面主布局安全区） */
+const OPHEL_INJECTED_CONTENT_SELECTOR =
+  ".gh-inline-bookmark-icon, .gh-table-copy-btn, .gh-user-query-markdown, .gh-quick-quote-chip-row, .ophel-assistant-mermaid-panel"
 /** 指针距视口底部 <= 该值时显示输入框（站点可用 config.revealDistancePx 覆盖） */
 const DEFAULT_AUTO_HIDE_REVEAL_DISTANCE_PX = 210
 /** 指针距视口底部 >= 该值时隐藏输入框；与显示阈值形成迟滞区间避免抖动 */
@@ -163,6 +168,7 @@ export class LayoutManager {
   private panelAvoidanceObservedPanel: HTMLElement | null = null
   private panelAvoidanceObservedScope: HTMLElement | null = null
   private panelAvoidanceObservedScopes: HTMLElement[] = []
+  private panelAvoidanceScopeWidths = new WeakMap<Element, number>()
   private panelAvoidanceScopeMarkers = new Map<
     HTMLElement,
     { token: string; previousValue: string | null }
@@ -1282,17 +1288,14 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       return this.panelAvoidanceObservedPanel
     }
 
-    let panel: HTMLElement | null = null
-
-    DOMToolkit.walkShadowRoots((shadowRoot) => {
-      if (panel) return
-      const candidate = shadowRoot.querySelector(".gh-main-panel")
+    // 优先精准查找 Ophel 自身 Shadow Host，避免面板暂未挂载或隐藏时遍历全页 DOM
+    const shadowHosts = document.querySelectorAll(OPHEL_PANEL_SHADOW_HOST_SELECTOR)
+    for (const host of shadowHosts) {
+      const candidate = host.shadowRoot?.querySelector(".gh-main-panel")
       if (candidate instanceof HTMLElement) {
-        panel = candidate
+        return candidate
       }
-    })
-
-    if (panel) return panel
+    }
 
     const fallback = document.querySelector(".gh-main-panel")
     return fallback instanceof HTMLElement ? fallback : null
@@ -1714,6 +1717,25 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     else this.syncPanelAvoidanceScopeObserver(scope)
   }
 
+  private handlePanelAvoidanceScopeResize = (entries: ResizeObserverEntry[]) => {
+    let widthChanged = false
+
+    for (const entry of entries) {
+      // 避让计算仅依赖水平可用宽度；AI 流式吐字只改变高度时直接忽略，避免每帧无意义重测
+      const nextWidth = Math.round(entry.contentRect.width)
+      const prevWidth = this.panelAvoidanceScopeWidths.get(entry.target)
+      this.panelAvoidanceScopeWidths.set(entry.target, nextWidth)
+
+      if (prevWidth !== undefined && prevWidth !== nextWidth) {
+        widthChanged = true
+      }
+    }
+
+    if (widthChanged) {
+      this.schedulePanelAvoidanceUpdate()
+    }
+  }
+
   private syncPanelAvoidanceScopeObservers(scopes: HTMLElement[]) {
     if (
       this.panelAvoidanceObservedScope === null &&
@@ -1726,10 +1748,13 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.panelAvoidanceScopeResizeObserver = null
     this.panelAvoidanceObservedScope = null
     this.panelAvoidanceObservedScopes = scopes
+    this.panelAvoidanceScopeWidths = new WeakMap()
     if (!scopes.length || typeof ResizeObserver === "undefined") return
 
     // Reuse the scope observer for all opted-in panes; no observer is allocated per pane.
-    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(this.schedulePanelAvoidanceUpdate)
+    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(
+      this.handlePanelAvoidanceScopeResize,
+    )
     scopes.forEach((scope) => this.panelAvoidanceScopeResizeObserver!.observe(scope))
   }
 
@@ -1741,10 +1766,13 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.panelAvoidanceScopeResizeObserver = null
     this.panelAvoidanceObservedScope = scope
     this.panelAvoidanceObservedScopes = []
+    this.panelAvoidanceScopeWidths = new WeakMap()
 
     if (!scope || typeof ResizeObserver === "undefined") return
 
-    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(this.schedulePanelAvoidanceUpdate)
+    this.panelAvoidanceScopeResizeObserver = new ResizeObserver(
+      this.handlePanelAvoidanceScopeResize,
+    )
     this.panelAvoidanceScopeResizeObserver.observe(scope)
   }
 
@@ -1789,7 +1817,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       return
     }
 
-    const shadowCss = this.generatePanelAvoidanceCSS(panel, reservation, false)
+    // 非 Shadow DOM 站点无需再计算一遍 Shadow CSS，省去一半重复 DOM 测量
+    const shadowCss = this.siteAdapter.usesShadowDOM()
+      ? this.generatePanelAvoidanceCSS(panel, reservation, false)
+      : ""
     const shadowCssChanged = this.panelAvoidanceShadowCss !== shadowCss
     this.panelAvoidanceShadowCss = shadowCss
     this.panelAvoidanceStyle = this.upsertStyle(
@@ -1866,6 +1897,20 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
   }
 
+  private isOphelOwnedNode(node: Node): boolean {
+    if (!(node instanceof Element)) return false
+    return (
+      node.closest(OPHEL_UI_HOST_SELECTOR) !== null ||
+      node.closest(OPHEL_INJECTED_CONTENT_SELECTOR) !== null
+    )
+  }
+
+  private nodeMatchesOrContainsSelector(node: Node, selector: string): boolean {
+    return (
+      node instanceof Element && (node.matches(selector) || node.querySelector(selector) !== null)
+    )
+  }
+
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
     // 选择器可能随 SPA 路由变化（如 ChatGPT 进出 Codex 任务页），路径变了先重建缓存
     if ((window.location?.pathname ?? "") !== this.panelAvoidanceSelectorPathname) {
@@ -1873,21 +1918,76 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
     const contentSelector = this.panelAvoidanceContentSelector
     const layoutSelector = this.panelAvoidanceLayoutSelector
+    const hasConnectedScope =
+      Boolean(this.panelAvoidanceObservedScope?.isConnected) ||
+      this.panelAvoidanceObservedScopes.some((scope) => scope.isConnected)
 
     const affectsLayout = mutations.some((mutation) => {
       const target =
         mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
-      if (!target || !contentSelector || !target.closest(contentSelector)) return true
+      if (!target) return false
 
-      // 回复内部的 token、收藏图标、Markdown 样式不改变安全区。
-      // 容器尺寸变化由 ResizeObserver 处理；显式配置的布局/障碍节点仍需响应。
-      if (!layoutSelector) return false
-      if (target.matches(layoutSelector)) return true
-      return [...mutation.addedNodes, ...mutation.removedNodes].some(
-        (node) =>
-          node instanceof Element &&
-          (node.matches(layoutSelector) || node.querySelector(layoutSelector) !== null),
-      )
+      // Ophel 自身 UI 宿主及注入到正文区的收藏图标/表格按钮/Markdown 节点不影响宿主页避让布局
+      if (this.isOphelOwnedNode(target)) return false
+
+      if (mutation.type === "childList") {
+        let hasElementChange = false
+        let allElementChangesAreOphel = true
+        let allElementChangesAreChatContent = Boolean(contentSelector)
+        let touchesLayoutSelector = false
+
+        const inspectNodes = (nodes: NodeList) => {
+          for (const node of nodes) {
+            if (!(node instanceof Element)) continue
+            hasElementChange = true
+
+            if (this.isOphelOwnedNode(node)) continue
+            allElementChangesAreOphel = false
+
+            if (layoutSelector && this.nodeMatchesOrContainsSelector(node, layoutSelector)) {
+              touchesLayoutSelector = true
+              return
+            }
+
+            if (
+              allElementChangesAreChatContent &&
+              !this.nodeMatchesOrContainsSelector(node, contentSelector)
+            ) {
+              allElementChangesAreChatContent = false
+            }
+          }
+        }
+
+        inspectNodes(mutation.addedNodes)
+        if (!touchesLayoutSelector) {
+          inspectNodes(mutation.removedNodes)
+        }
+
+        if (touchesLayoutSelector) return true
+        // 纯文本节点变更或仅增删 Ophel 自身辅助节点，不影响布局
+        if (!hasElementChange || allElementChangesAreOphel) return false
+        // 在已有正文内部或向对话流容器直接追加/更新消息节点（且不含障碍/作用域元素），不触发重测
+        if (contentSelector && target.closest(contentSelector)) return false
+        if (hasConnectedScope && allElementChangesAreChatContent) return false
+        return true
+      }
+
+      // attributes 变更
+      if (contentSelector && target.closest(contentSelector)) {
+        return Boolean(layoutSelector && target.matches(layoutSelector))
+      }
+
+      if (layoutSelector && hasConnectedScope) {
+        // 已挂载活跃 scope 时：仅响应布局/障碍元素自身、其祖先容器或顶级导航/侧边栏容器的属性变化，
+        // 过滤发送按钮切换、加载动画、输入框交互等高频局部属性噪声（水平挤压由 ResizeObserver 兜底）。
+        if (target.matches(layoutSelector) || target.querySelector(layoutSelector) !== null) {
+          return true
+        }
+        const tag = target.tagName
+        return tag === "ASIDE" || tag === "NAV" || tag === "MAIN" || tag === "BODY"
+      }
+
+      return true
     })
 
     if (affectsLayout) this.schedulePanelAvoidanceUpdate()
@@ -1935,7 +2035,20 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     if (style.textContent !== css) {
       style.textContent = css
     }
-    if (style.parentElement !== document.head || style.nextSibling) {
+
+    // 仅在未挂载到 head 或被页面宽度/提问宽度样式排到前面时才调整位置；
+    // 避免因宿主往 head 追加其他 style/script 而在 CSS 无变化时反复拔插触发整页重排。
+    const isBehindWidthStyle = (widthStyle: HTMLStyleElement | null) =>
+      Boolean(
+        widthStyle?.isConnected &&
+          widthStyle.parentElement === document.head &&
+          (style.compareDocumentPosition(widthStyle) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+      )
+    if (
+      style.parentElement !== document.head ||
+      isBehindWidthStyle(this.pageWidthStyle) ||
+      isBehindWidthStyle(this.userQueryWidthStyle)
+    ) {
       document.head.appendChild(style)
     }
 
@@ -2215,7 +2328,13 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     // 立即执行一次
     this.injectToAllShadows()
 
-    // 定期检查新增的 Shadow DOM
+    // 非 Shadow DOM 站点且未开启禅模式时无需常驻 1000ms 空转定时器
+    if (!this.siteAdapter.usesShadowDOM() && !this.zenModeEnabled) {
+      this.stopShadowInjection()
+      return
+    }
+
+    // 定期检查新增的 Shadow DOM 或禅模式根节点类名同步
     if (!this.shadowCheckInterval) {
       this.shadowCheckInterval = setInterval(() => this.injectToAllShadows(), 1000)
     }
