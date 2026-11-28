@@ -578,7 +578,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     Boolean(adapter.getAutoHideInputConfig()) &&
     getSiteAutoHideInput(initialSettings, siteSettingsKey).enabled
 
-  return subscribeSettings((newSettings: Settings) => {
+  const handleSettingsUpdate = (newSettings: Settings) => {
     if (newSettings.language && newSettings.language !== lastLanguage) {
       lastLanguage = newSettings.language
       setLanguage(newSettings.language)
@@ -780,7 +780,16 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
         modules.chatgptPerfManager.start()
       }
     }
-  })
+  }
+
+  const unsubscribe = subscribeSettings(handleSettingsUpdate)
+  // 若 initCoreModules 异步初始化窗口内设置已变化，立即补同步一次避免等到下次变更
+  const latestSettings = getSettingsState()
+  if (latestSettings !== initialSettings) {
+    handleSettingsUpdate(latestSettings)
+  }
+
+  return unsubscribe
 }
 
 /**

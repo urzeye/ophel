@@ -383,10 +383,11 @@ export class UserQueryMarkdownRenderer {
     if (this.adapter.usesShadowDOM()) {
       const shadowRoot = element.querySelector("ucs-fast-markdown")?.shadowRoot
       if (shadowRoot) {
-        // 仅读取内容容器文本，避免把 prepend 进 ShadowRoot 的 <style>（数十 KB CSS）混入快照
+        // 仅读取内容容器文本，避免把 prepend 进 ShadowRoot 的 <style>（数十 KB CSS）混入快照；
+        // 优先读原始源节点 .markdown-document，渲染前后快照天然稳定且宿主复用 Shadow DOM 更新原文时可直接感知
         const contentRoot =
-          shadowRoot.querySelector(".gh-user-query-markdown") ||
-          shadowRoot.querySelector(".markdown-document")
+          shadowRoot.querySelector(".markdown-document") ||
+          shadowRoot.querySelector(".gh-user-query-markdown")
         if (contentRoot) {
           return contentRoot.textContent || ""
         }

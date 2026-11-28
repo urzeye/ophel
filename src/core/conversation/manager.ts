@@ -1757,6 +1757,7 @@ export class ConversationManager {
     options: ConversationSyncOptions = {},
   ): ConversationSyncResult {
     if (this.siteAdapter.getCurrentCid() === undefined) return { newCount: 0, updatedCount: 0 }
+    this.flushObservedConversationChanges()
     const sidebarItems = options.items ?? this.siteAdapter.getConversationList()
 
     this.pruneSyncReview(new Set(sidebarItems?.map((item) => item.id)))
