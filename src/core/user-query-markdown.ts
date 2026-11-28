@@ -96,9 +96,16 @@ export class UserQueryMarkdownRenderer {
   private adapter: SiteAdapter
   private enabled: boolean
   private processedElements = new WeakMap<Element, string>()
+  // 缓存最近一次检查时的轻量文本快照（包含已判定为非 Markdown 的普通提问），
+  // 避免定时重扫对未变化的历史提问重复执行 cloneNode/htmlToMarkdown 和正则匹配
+  private checkedTextSnapshots = new WeakMap<Element, string>()
   private stopWatch: (() => void) | null = null
   private rescanTimer: number | null = null
-  private injectedShadowRoots = new WeakSet<ShadowRoot>()
+  private injectedShadowRoots = new WeakMap<
+    ShadowRoot,
+    { highlight: boolean; math: boolean; listenerAttached: boolean }
+  >()
+  private globalStyleState = { base: false, highlight: false, math: false }
   private codeCopyHandler: ((e: MouseEvent) => void) | null = null
 
   constructor(adapter: SiteAdapter, enabled: boolean) {
@@ -120,13 +127,10 @@ export class UserQueryMarkdownRenderer {
 
     if (usesShadowDOM) {
       // Shadow DOM 站点：使用定时扫描
-      // 样式和事件通过 injectStyleToShadowRoot 注入到各 Shadow DOM 中
+      // 样式和事件通过 injectStyleToShadowRoot 按需注入到各 Shadow DOM 中
       this.startRescanTimer()
     } else {
-      // 普通站点：注入全局样式和事件处理
-      void this.injectGlobalStyles()
-      this.initCodeCopyHandler()
-
+      // 普通站点：样式与代码复制事件延迟到首次真正命中 Markdown 提问时按需注入
       // 使用 DOMToolkit.each() 监听
       this.stopWatch = DOMToolkit.each(selector, (el) => {
         this.processQueryElement(el)
@@ -142,12 +146,29 @@ export class UserQueryMarkdownRenderer {
   }
 
   /**
-   * 注入样式到 document.head
+   * 按需注入样式到 document.head（仅在真正渲染出 Markdown/代码/公式时追加对应样式段）
    */
-  private async injectGlobalStyles() {
-    const styleText = await this.getStyleText()
-    let style = document.getElementById(STYLE_ID)
+  private async injectGlobalStyles(needs: { highlight: boolean; math: boolean }) {
+    const nextHighlight = this.globalStyleState.highlight || needs.highlight
+    const nextMath = this.globalStyleState.math || needs.math
+    const existing = document.getElementById(STYLE_ID)
 
+    if (
+      existing &&
+      this.globalStyleState.base &&
+      this.globalStyleState.highlight === nextHighlight &&
+      this.globalStyleState.math === nextMath
+    ) {
+      return
+    }
+
+    const styleText = await this.getStyleText({
+      includeHighlight: nextHighlight,
+      includeMath: nextMath,
+    })
+    if (!this.enabled) return
+
+    let style = document.getElementById(STYLE_ID)
     if (!style) {
       style = document.createElement("style")
       style.id = STYLE_ID
@@ -157,37 +178,74 @@ export class UserQueryMarkdownRenderer {
     if (style.textContent !== styleText) {
       style.textContent = styleText
     }
+    this.globalStyleState = {
+      base: true,
+      highlight: nextHighlight,
+      math: nextMath,
+    }
   }
 
   /**
    * 注入样式到 Shadow DOM（用于 Gemini Enterprise）
    */
-  private async injectStyleToShadowRoot(shadowRoot: ShadowRoot) {
-    const styleText = await this.getStyleText()
+  private async injectStyleToShadowRoot(
+    shadowRoot: ShadowRoot,
+    needs: { highlight: boolean; math: boolean },
+  ) {
+    const prevState = this.injectedShadowRoots.get(shadowRoot)
+    const nextHighlight = Boolean(prevState?.highlight || needs.highlight)
+    const nextMath = Boolean(prevState?.math || needs.math)
     const existingStyle = shadowRoot.querySelector(`#${STYLE_ID}`)
-    if (existingStyle) {
-      if (existingStyle.textContent !== styleText) {
-        existingStyle.textContent = styleText
-      }
-      this.injectedShadowRoots.add(shadowRoot)
+
+    if (
+      existingStyle &&
+      prevState &&
+      prevState.highlight === nextHighlight &&
+      prevState.math === nextMath
+    ) {
       return
     }
 
-    const style = document.createElement("style")
-    style.id = STYLE_ID
-    style.textContent = styleText
-    shadowRoot.prepend(style)
+    const styleText = await this.getStyleText({
+      includeHighlight: nextHighlight,
+      includeMath: nextMath,
+    })
+    if (!this.enabled) return
 
-    // Shadow DOM 内的事件监听（因为 document 级别的事件无法穿透 Shadow DOM）
-    if (!this.injectedShadowRoots.has(shadowRoot)) {
-      shadowRoot.addEventListener("click", (e: Event) => this.handleCodeCopy(e))
-      this.injectedShadowRoots.add(shadowRoot)
+    let style = shadowRoot.querySelector(`#${STYLE_ID}`)
+    if (style) {
+      if (style.textContent !== styleText) {
+        style.textContent = styleText
+      }
+    } else {
+      style = document.createElement("style")
+      style.id = STYLE_ID
+      style.textContent = styleText
+      shadowRoot.prepend(style)
     }
+
+    const listenerAttached = Boolean(prevState?.listenerAttached)
+    // Shadow DOM 内的事件监听（因为 document 级别的事件无法穿透 Shadow DOM）
+    if (!listenerAttached) {
+      shadowRoot.addEventListener("click", (e: Event) => this.handleCodeCopy(e))
+    }
+    this.injectedShadowRoots.set(shadowRoot, {
+      highlight: nextHighlight,
+      math: nextMath,
+      listenerAttached: true,
+    })
   }
 
-  private async getStyleText(): Promise<string> {
-    const mathStyles = await getMathStyles()
-    return [getHighlightStyles(), mathStyles, getUserQueryMarkdownStyles()]
+  private async getStyleText(options: {
+    includeHighlight: boolean
+    includeMath: boolean
+  }): Promise<string> {
+    const mathStyles = options.includeMath ? await getMathStyles() : ""
+    return [
+      options.includeHighlight ? getHighlightStyles() : "",
+      mathStyles,
+      getUserQueryMarkdownStyles(),
+    ]
       .filter(Boolean)
       .join("\n")
   }
@@ -267,26 +325,54 @@ export class UserQueryMarkdownRenderer {
     }
   }
 
+  private getQuickTextSnapshot(element: Element): string {
+    if (this.adapter.usesShadowDOM()) {
+      const shadowText = element.querySelector("ucs-fast-markdown")?.shadowRoot?.textContent
+      if (shadowText) return shadowText
+    }
+    return element.textContent || ""
+  }
+
   private processQueryElement(element: Element) {
+    // 0. 轻量文本快照快检：已渲染过或已确认为纯文本的提问且内容未变时直接跳过
+    const quickText = this.getQuickTextSnapshot(element)
+    if (!quickText.trim()) return
+    if (this.checkedTextSnapshots.get(element) === quickText) return
+
     // 1. 使用适配器提取原始 Markdown 文本
     const rawMarkdown = this.adapter.extractUserQueryMarkdown(element)
     if (!rawMarkdown) return
 
-    // 2. 检测是否像 Markdown
-    if (!looksLikeMarkdown(rawMarkdown)) return
+    // 2. 检测是否像 Markdown；普通文本同样记录快照，避免 2s 轮询反复重提与跑正则
+    if (!looksLikeMarkdown(rawMarkdown)) {
+      this.checkedTextSnapshots.set(element, quickText)
+      return
+    }
 
     // 避免对相同文本重复渲染
     const processedMarkdown = this.processedElements.get(element)
-    if (processedMarkdown === rawMarkdown) return
+    if (processedMarkdown === rawMarkdown) {
+      this.checkedTextSnapshots.set(element, quickText)
+      return
+    }
 
     // 3. 渲染成 HTML
     const html = renderMarkdown(rawMarkdown, false, { enableMath: true })
+    const styleNeeds = {
+      highlight: html.includes("gh-code-wrapper") || html.includes("hljs"),
+      math: html.includes("katex"),
+    }
 
-    // 4. 对于 Shadow DOM 站点，先注入样式到目标 Shadow DOM
+    // 4. 按需注入样式（普通站点延迟到首次命中才注入主文档；Shadow DOM 站点注入到对应 ShadowRoot）
     if (this.adapter.usesShadowDOM()) {
       const markdown = element.querySelector("ucs-fast-markdown")
       if (markdown?.shadowRoot) {
-        void this.injectStyleToShadowRoot(markdown.shadowRoot)
+        void this.injectStyleToShadowRoot(markdown.shadowRoot, styleNeeds)
+      }
+    } else {
+      void this.injectGlobalStyles(styleNeeds)
+      if (styleNeeds.highlight) {
+        this.initCodeCopyHandler()
       }
     }
 
@@ -306,12 +392,14 @@ export class UserQueryMarkdownRenderer {
       this.normalizeRenderedContainer(container)
       initCopyButtons(container, { size: 14, color: "#6b7280" })
       this.processedElements.set(element, rawMarkdown)
+      this.checkedTextSnapshots.set(element, this.getQuickTextSnapshot(element))
       return
     }
 
     // replace 成功但容器查找稍慢时，也先记录，避免重复插入
     if (replaced) {
       this.processedElements.set(element, rawMarkdown)
+      this.checkedTextSnapshots.set(element, this.getQuickTextSnapshot(element))
     }
   }
 
@@ -350,7 +438,9 @@ export class UserQueryMarkdownRenderer {
   destroy() {
     this.stop()
     this.processedElements = new WeakMap()
-    this.injectedShadowRoots = new WeakSet()
+    this.checkedTextSnapshots = new WeakMap()
+    this.injectedShadowRoots = new WeakMap()
+    this.globalStyleState = { base: false, highlight: false, math: false }
 
     // 移除全局样式
     const style = document.getElementById(STYLE_ID)

@@ -207,15 +207,11 @@ export const createMarkdownIt = (
         try {
           return hljs.highlight(str, { language: lang }).value
         } catch {
-          // 忽略错误
+          // 忽略错误，回退到默认转义
         }
       }
-      // 自动检测语言
-      try {
-        return hljs.highlightAuto(str).value
-      } catch {
-        return "" // 使用默认转义
-      }
+      // 不调用 hljs.highlightAuto：对无语言标注代码块全量试解析 15+ 种语言会同步阻塞主线程
+      return ""
     },
   })
 
@@ -258,10 +254,27 @@ export const createMarkdownIt = (
   return instance
 }
 
-const md = createMarkdownIt()
-const mdWithMath = createMarkdownIt(true)
-const mdWithGithubReferences = createMarkdownIt(false, true)
-const mdWithMathAndGithubReferences = createMarkdownIt(true, true)
+let mdInstance: MarkdownIt | null = null
+let mdWithMathInstance: MarkdownIt | null = null
+let mdWithGithubReferencesInstance: MarkdownIt | null = null
+let mdWithMathAndGithubReferencesInstance: MarkdownIt | null = null
+
+const getMarkdownIt = (enableMath: boolean, linkGithubReferences: boolean): MarkdownIt => {
+  if (linkGithubReferences) {
+    if (enableMath) {
+      mdWithMathAndGithubReferencesInstance ??= createMarkdownIt(true, true)
+      return mdWithMathAndGithubReferencesInstance
+    }
+    mdWithGithubReferencesInstance ??= createMarkdownIt(false, true)
+    return mdWithGithubReferencesInstance
+  }
+  if (enableMath) {
+    mdWithMathInstance ??= createMarkdownIt(true, false)
+    return mdWithMathInstance
+  }
+  mdInstance ??= createMarkdownIt(false, false)
+  return mdInstance
+}
 
 /**
  * 渲染 Markdown 内容
@@ -276,13 +289,10 @@ export const renderMarkdown = (
 ): string => {
   if (!content) return ""
 
-  const markdownIt = options.linkGithubReferences
-    ? options.enableMath
-      ? mdWithMathAndGithubReferences
-      : mdWithGithubReferences
-    : options.enableMath
-      ? mdWithMath
-      : md
+  const markdownIt = getMarkdownIt(
+    Boolean(options.enableMath),
+    Boolean(options.linkGithubReferences),
+  )
   let html = markdownIt.render(content)
 
   // 高亮变量占位符 {{varName}}
