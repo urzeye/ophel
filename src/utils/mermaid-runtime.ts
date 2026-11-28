@@ -77,6 +77,7 @@ export function requestMermaidRender(
     source: string
     theme: "default" | "dark"
     exportImage?: boolean
+    allowShadowLookup?: boolean
   },
   signal?: AbortSignal,
 ): Promise<void> {

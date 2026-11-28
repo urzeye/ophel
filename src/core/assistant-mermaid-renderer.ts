@@ -461,32 +461,43 @@ export class AssistantMermaidRenderer {
       )
     }
     let currentTheme = this.getMermaidTheme()
-    const observer = new MutationObserver((mutations) => {
-      if (
-        mutations.some(
-          ({ target }) => target === document.documentElement || target === document.body,
-        )
-      ) {
-        const nextTheme = this.getMermaidTheme()
-        if (nextTheme !== currentTheme) {
-          currentTheme = nextTheme
-          queueAllResponses()
-        }
+    const checkThemeChange = () => {
+      const nextTheme = this.getMermaidTheme()
+      if (nextTheme !== currentTheme) {
+        currentTheme = nextTheme
+        queueAllResponses()
       }
-      this.queueResponses(collectChangedElements(mutations, selector, PANEL_SELECTOR))
+    }
+
+    // 主题监听与内容监听拆分：仅观察 html/body 顶层属性避免与内容树混杂
+    const themeObserver = new MutationObserver(() => {
+      checkThemeChange()
     })
-    observer.observe(document.body, {
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "dark-theme", "data-theme"],
+    })
+    themeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class", "dark-theme", "data-theme"],
+    })
+
+    const contentObserver = new MutationObserver((mutations) => {
+      const changedResponses = collectChangedElements(mutations, selector, PANEL_SELECTOR)
+      if (changedResponses.size > 0) {
+        this.queueResponses(changedResponses)
+      }
+    })
+    contentObserver.observe(document.body, {
       childList: true,
       subtree: true,
-      characterData: true,
       attributes: true,
       attributeFilter: ["class", "data-language", "data-test-language"],
     })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "dark-theme"],
-    })
-    this.stopWatch = () => observer.disconnect()
+    this.stopWatch = () => {
+      themeObserver.disconnect()
+      contentObserver.disconnect()
+    }
 
     queueAllResponses()
     // Shadow Root 的延迟挂载不可被 body observer 捕获，仅这类站点保留发现轮询。
@@ -637,8 +648,26 @@ export class AssistantMermaidRenderer {
     }, delay)
   }
 
+  private deferResponseUntilGenerationSettled(response: Element) {
+    if (this.generationDeferralTimers.has(response)) return
+    const timer = window.setTimeout(() => {
+      this.generationDeferralTimers.delete(response)
+      if (this.enabled && response.isConnected) {
+        this.queueResponses([response])
+      }
+    }, RESCAN_INTERVAL)
+    this.generationDeferralTimers.set(response, timer)
+  }
+
   private processResponseElement(element: Element) {
     if (!this.enabled || this.adapter.getAssistantMermaidSupportMode() !== "fallback") {
+      return
+    }
+
+    // 在扫描整条回复的代码块之前先判断生成态：流式输出期间直接延后，
+    // 避免每 200ms 重复遍历所有 <pre><code> 并提取大段代码文本。
+    if (this.isSiteGenerating()) {
+      this.deferResponseUntilGenerationSettled(element)
       return
     }
 
@@ -691,15 +720,7 @@ export class AssistantMermaidRenderer {
     // parse 失败，每个批次都重渲染是流式期间的主要开销。延迟到生成结束后
     // 再渲染（定时器触发时重新入队，若仍在生成会继续顺延）。
     if (this.isSiteGenerating()) {
-      if (!this.generationDeferralTimers.has(response)) {
-        const timer = window.setTimeout(() => {
-          this.generationDeferralTimers.delete(response)
-          if (this.enabled && response.isConnected) {
-            this.queueResponses([response])
-          }
-        }, RESCAN_INTERVAL)
-        this.generationDeferralTimers.set(response, timer)
-      }
+      this.deferResponseUntilGenerationSettled(response)
       return
     }
 
@@ -725,7 +746,13 @@ export class AssistantMermaidRenderer {
         return
 
       await requestMermaidRender(
-        { requestId, previewId, source: renderSource, theme },
+        {
+          requestId,
+          previewId,
+          source: renderSource,
+          theme,
+          allowShadowLookup: this.adapter.usesShadowDOM(),
+        },
         this.runtimeController.signal,
       )
       if (!this.enabled || !block.isConnected) return

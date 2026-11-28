@@ -120,30 +120,53 @@
     return mermaid
   }
 
-  function findPreviewElement(previewId) {
+  function escapeAttributeSelectorValue(value) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(value)
+    }
+    return String(value).replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+  }
+
+  function findPreviewElement(previewId, allowShadowLookup) {
     if (!previewId) return null
 
-    const visitedRoots = new Set()
-    const rootStack = [document]
+    const selector = `[${PREVIEW_ATTR}="${escapeAttributeSelectorValue(previewId)}"]`
+    const directMatch = document.querySelector(selector)
+    if (directMatch) {
+      return directMatch
+    }
+
+    // 非 Shadow DOM 站点在主文档未命中（例如过期请求容器已被宿主移除）时直接返回，
+    // 避免回退执行 document.querySelectorAll("*") 遍历全页数万节点。
+    if (allowShadowLookup === false) {
+      return null
+    }
+
+    const visitedRoots = new Set([document])
+    const rootStack = []
+
+    const collectChildShadowRoots = (root) => {
+      const descendants = root.querySelectorAll ? root.querySelectorAll("*") : []
+      for (const element of descendants) {
+        if (element.shadowRoot && !visitedRoots.has(element.shadowRoot)) {
+          rootStack.push(element.shadowRoot)
+        }
+      }
+    }
+
+    collectChildShadowRoots(document)
 
     while (rootStack.length > 0) {
       const root = rootStack.pop()
       if (!root || visitedRoots.has(root)) continue
       visitedRoots.add(root)
 
-      const candidates = root.querySelectorAll ? root.querySelectorAll(`[${PREVIEW_ATTR}]`) : []
-      for (const candidate of candidates) {
-        if (candidate.getAttribute(PREVIEW_ATTR) === previewId) {
-          return candidate
-        }
+      const candidate = root.querySelector ? root.querySelector(selector) : null
+      if (candidate) {
+        return candidate
       }
 
-      const descendants = root.querySelectorAll ? root.querySelectorAll("*") : []
-      for (const element of descendants) {
-        if (element.shadowRoot) {
-          rootStack.push(element.shadowRoot)
-        }
-      }
+      collectChildShadowRoots(root)
     }
 
     return null
@@ -262,10 +285,10 @@
   }
 
   async function renderMermaid(payload) {
-    const { requestId, previewId, source, theme, exportImage } = payload || {}
+    const { requestId, previewId, source, theme, exportImage, allowShadowLookup } = payload || {}
 
     try {
-      const previewElement = findPreviewElement(previewId)
+      const previewElement = findPreviewElement(previewId, allowShadowLookup)
       if (!previewElement) {
         // 容器已被宿主页面重绘移除时，视为过期请求而不是实际渲染失败。
         postResponse(requestId, true)
@@ -319,7 +342,18 @@
     }
   }
 
-  // 初始化主题与渲染必须串行，避免页面增强和导出使用不同主题时互相污染。
+  function yieldToNextFrame() {
+    return new Promise((resolve) => {
+      if (typeof window.requestAnimationFrame === "function" && !document.hidden) {
+        window.requestAnimationFrame(() => window.setTimeout(resolve, 0))
+        return
+      }
+      window.setTimeout(resolve, 0)
+    })
+  }
+
+  // 初始化主题与渲染必须串行，避免页面增强和导出使用不同主题时互相污染；
+  // 多图表连续渲染时在任务间让出一帧，防止连续同步重排冻结页面交互。
   let renderQueue = Promise.resolve()
   window.addEventListener("message", (event) => {
     const payload = event.data
@@ -329,6 +363,6 @@
     if (event.source !== window && payload?.type !== REQUEST_EVENT) return
     if (payload?.type !== REQUEST_EVENT) return
 
-    renderQueue = renderQueue.then(() => renderMermaid(payload))
+    renderQueue = renderQueue.then(() => renderMermaid(payload)).then(yieldToNextFrame)
   })
 })()
