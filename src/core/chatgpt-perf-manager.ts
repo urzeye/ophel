@@ -130,10 +130,10 @@ export class ChatGptPerfManager implements CoreModule<ChatGPTSettings> {
   private startStreamingWatch() {
     if (this.observer || !document.body) return
     this.observer = new MutationObserver(() => this.scheduleGeneratingCheck())
+    // ChatGPT 的 isGenerating 仅检测停止按钮 DOM 节点的存在性，无需监听 characterData 避免流式每字唤醒
     this.observer.observe(document.body, {
       childList: true,
       subtree: true,
-      characterData: true,
     })
     this.checkGenerating()
   }
