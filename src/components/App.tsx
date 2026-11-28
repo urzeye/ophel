@@ -208,6 +208,13 @@ const PASS_THROUGH_CONTROL_KEY_ALIASES = new Set(["Control", "Ctrl"])
 
 const hasPromptVariables = (content: string): boolean => /\{\{([^\s{}]+)\}\}/.test(content)
 
+// 全局搜索关闭态使用的稳定空快照，利用 Zustand Object.is 短路避免会话/提示词变更触发 App 顶层重渲染
+const EMPTY_GLOBAL_SEARCH_CONVERSATIONS = {}
+const EMPTY_GLOBAL_SEARCH_FOLDERS: never[] = []
+const EMPTY_GLOBAL_SEARCH_TAGS: never[] = []
+const EMPTY_GLOBAL_SEARCH_PROMPTS: Prompt[] = []
+const EMPTY_SETTINGS_SEARCH_RESULTS: SettingsSearchItem[] = []
+
 export interface AppProps {
   adapter?: SiteAdapter | null
 }
@@ -1477,14 +1484,22 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     showEdgePeek,
   ])
 
-  const conversationsSnapshot = useConversationsStore((state) => state.conversations)
-  const foldersSnapshot = useFoldersStore((state) => state.folders)
-  const tagsSnapshot = useTagsStore((state) => state.tags)
-  const promptsSnapshot = usePromptsStore((state) => state.prompts)
+  const conversationsSnapshot = useConversationsStore((state) =>
+    isGlobalSettingsSearchOpen ? state.conversations : EMPTY_GLOBAL_SEARCH_CONVERSATIONS,
+  )
+  const foldersSnapshot = useFoldersStore((state) =>
+    isGlobalSettingsSearchOpen ? state.folders : EMPTY_GLOBAL_SEARCH_FOLDERS,
+  )
+  const tagsSnapshot = useTagsStore((state) =>
+    isGlobalSettingsSearchOpen ? state.tags : EMPTY_GLOBAL_SEARCH_TAGS,
+  )
+  const promptsSnapshot = usePromptsStore((state) =>
+    isGlobalSettingsSearchOpen ? state.prompts : EMPTY_GLOBAL_SEARCH_PROMPTS,
+  )
 
   const parsedGlobalSearchQuery = useMemo(
-    () => parseGlobalSearchQuery(settingsSearchQuery),
-    [settingsSearchQuery],
+    () => parseGlobalSearchQuery(isGlobalSettingsSearchOpen ? settingsSearchQuery : ""),
+    [isGlobalSettingsSearchOpen, settingsSearchQuery],
   )
 
   const activeGlobalSearchSyntaxFilters = useMemo(
@@ -1503,9 +1518,12 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   )
 
   const settingsSearchResults = useMemo(
-    // 始终返回完整设置列表，交给后续全局搜索评分流程做多语言匹配
-    () => [...searchSettingsItems(""), ...MODEL_LOCK_SETTINGS_SEARCH_ITEMS],
-    [],
+    // 仅在全局搜索打开时生成完整设置列表，关闭态直接返回稳定空数组
+    () =>
+      isGlobalSettingsSearchOpen
+        ? [...searchSettingsItems(""), ...MODEL_LOCK_SETTINGS_SEARCH_ITEMS]
+        : EMPTY_SETTINGS_SEARCH_RESULTS,
+    [isGlobalSettingsSearchOpen],
   )
 
   useEffect(() => {
@@ -1541,6 +1559,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     groupedGlobalSearchResults,
     visibleGlobalSearchResults,
   } = useGlobalSearchData({
+    enabled: isGlobalSettingsSearchOpen,
     activeGlobalSearchPlainQuery,
     enableFuzzySearch: isGlobalSearchFuzzySearchEnabled,
     activeGlobalSearchSyntaxFilters,
@@ -2118,7 +2137,9 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       }
 
       if (item.category === "prompts" && item.promptId) {
-        const targetPrompt = promptsSnapshot.find((prompt) => prompt.id === item.promptId)
+        const targetPrompt = usePromptsStore
+          .getState()
+          .prompts.find((prompt) => prompt.id === item.promptId)
         if (!targetPrompt) {
           return
         }
@@ -2213,7 +2234,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       outlineManager,
       persistPanelExpanded,
       promptManager,
-      promptsSnapshot,
       settings,
     ],
   )
@@ -3756,259 +3776,268 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           onExport={handleSegmentedExport}
         />
       )}
-      <ExportDialog
-        isOpen={isExportDialogOpen}
-        onClose={closeExportDialog}
-        onExport={handleCustomExport}
-        target={exportTarget ? { title: exportTarget.title } : undefined}
-        onSegmentedExport={handleFloatingToolbarSegmentedExport}
-        onOpenSettings={() => {
-          closeExportDialog()
-          openSettingsModal()
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent("ophel:navigateSettingsPage", {
-                detail: { settingId: "export-settings-card" },
-              }),
-            )
-          }, 50)
-        }}
-      />
-      <GlobalSearchOverlay
-        isOpen={isGlobalSettingsSearchOpen}
-        onClose={() => {
-          hideGlobalSearchPromptPreview()
-          closeGlobalSettingsSearch()
-        }}
-        inputRef={settingsSearchInputRef}
-        resultsRef={settingsSearchResultsRef}
-        activeOptionId={activeGlobalSearchOptionId}
-        inputValue={settingsSearchInputValue}
-        inputPlaceholder={
-          globalSearchPrimaryShortcutLabel
-            ? `${resolvedActiveGlobalSearchCategoryText.placeholder}（${globalSearchPrimaryShortcutLabel}）`
-            : resolvedActiveGlobalSearchCategoryText.placeholder
-        }
-        onInputChange={(nextValue) => {
-          commitSettingsSearchInputValue(nextValue)
-          setActiveSearchSyntaxSuggestionIndex(-1)
-          setSettingsSearchActiveIndex(0)
-          const normalizedValue = nextValue.trimStart()
-
-          if (normalizedValue.startsWith("tip:") && activeGlobalSearchCategory !== "tips") {
-            setActiveGlobalSearchCategory("tips")
-          } else if (!normalizedValue.startsWith("tip:") && activeGlobalSearchCategory === "tips") {
-            setActiveGlobalSearchCategory("all")
+      {isExportDialogOpen && (
+        <ExportDialog
+          isOpen={isExportDialogOpen}
+          onClose={closeExportDialog}
+          onExport={handleCustomExport}
+          target={exportTarget ? { title: exportTarget.title } : undefined}
+          onSegmentedExport={handleFloatingToolbarSegmentedExport}
+          onOpenSettings={() => {
+            closeExportDialog()
+            openSettingsModal()
+            setTimeout(() => {
+              window.dispatchEvent(
+                new CustomEvent("ophel:navigateSettingsPage", {
+                  detail: { settingId: "export-settings-card" },
+                }),
+              )
+            }, 50)
+          }}
+        />
+      )}
+      {isGlobalSettingsSearchOpen && (
+        <GlobalSearchOverlay
+          isOpen={isGlobalSettingsSearchOpen}
+          onClose={() => {
+            hideGlobalSearchPromptPreview()
+            closeGlobalSettingsSearch()
+          }}
+          inputRef={settingsSearchInputRef}
+          resultsRef={settingsSearchResultsRef}
+          activeOptionId={activeGlobalSearchOptionId}
+          inputValue={settingsSearchInputValue}
+          inputPlaceholder={
+            globalSearchPrimaryShortcutLabel
+              ? `${resolvedActiveGlobalSearchCategoryText.placeholder}（${globalSearchPrimaryShortcutLabel}）`
+              : resolvedActiveGlobalSearchCategoryText.placeholder
           }
-        }}
-        hotkeyLabel={globalSearchOverlayHotkeyLabel}
-        fuzzySearchToggleLabel={getLocalizedText({
-          key: "globalSearchFuzzySearchToggle",
-          fallback: "Fuzzy",
-        })}
-        fuzzySearchToggleAriaLabel={getLocalizedText({
-          key: "globalSearchFuzzySearchToggleAria",
-          fallback: "Toggle fuzzy search",
-        })}
-        isFuzzySearchEnabled={isGlobalSearchFuzzySearchEnabled}
-        onToggleFuzzySearch={toggleGlobalSearchFuzzySearch}
-        syntaxHelpTriggerRef={globalSearchSyntaxHelpTriggerRef}
-        syntaxHelpPopoverRef={globalSearchSyntaxHelpPopoverRef}
-        showSyntaxHelp={showGlobalSearchSyntaxHelp}
-        onToggleSyntaxHelp={() => setShowGlobalSearchSyntaxHelp((previous) => !previous)}
-        syntaxHelpTriggerAriaLabel={getLocalizedText({
-          key: "globalSearchSyntaxHelpTriggerAria",
-          fallback: "Open search syntax help",
-        })}
-        syntaxHelpTitle={globalSearchSyntaxHelpTitle}
-        syntaxHelpDescription={globalSearchSyntaxHelpDescription}
-        syntaxHelpItems={globalSearchSyntaxHelpItems}
-        onApplySyntaxHelpItem={applyGlobalSearchSyntaxHelpItem}
-        activeFilterChips={activeGlobalSearchFilterChips}
-        hasOverflowFilterChips={hasOverflowGlobalSearchFilterChips}
-        overflowFilterChipText={formatLocalizedText(
-          {
-            key: "globalSearchSyntaxChipOverflow",
-            fallback: "+{count} more",
-          },
-          {
-            count: String(
-              activeGlobalSearchSyntaxFilters.length - GLOBAL_SEARCH_FILTER_CHIP_MAX_COUNT,
-            ),
-          },
-        )}
-        filterChipRemoveTitle={getLocalizedText({
-          key: "globalSearchSyntaxChipRemove",
-          fallback: "Click to remove filter",
-        })}
-        clearFiltersLabel={getLocalizedText({ key: "clear", fallback: "Clear" })}
-        onRemoveFilterChip={handleRemoveGlobalSearchFilterChip}
-        onClearAllFilterChips={clearAllGlobalSearchSyntaxFilters}
-        shouldShowSyntaxSuggestions={shouldShowGlobalSearchSyntaxSuggestions}
-        syntaxSuggestions={globalSearchSyntaxSuggestions}
-        activeSyntaxSuggestionIndex={activeSearchSyntaxSuggestionIndex}
-        onHoverSyntaxSuggestion={setActiveSearchSyntaxSuggestionIndex}
-        onApplySyntaxSuggestion={applyGlobalSearchSyntaxSuggestion}
-        syntaxDiagnostics={activeGlobalSearchSyntaxDiagnostics}
-        resolveSyntaxDiagnosticTitle={(code) =>
-          globalSearchSyntaxDiagnosticMessages[
-            code as keyof typeof globalSearchSyntaxDiagnosticMessages
-          ] || globalSearchSyntaxDiagnosticMessages.invalidValue
-        }
-        showShortcutNudge={showGlobalSearchShortcutNudge}
-        shortcutNudgeMessage={globalSearchShortcutNudgeMessage}
-        closeLabel={getLocalizedText({ key: "close", fallback: "Close" })}
-        dismissShortcutNudgeLabel={getLocalizedText({
-          key: "globalSearchShortcutNudgeDismiss",
-          fallback: "Don’t remind me",
-        })}
-        onHideShortcutNudge={hideGlobalSearchShortcutNudge}
-        onDismissShortcutNudgeForever={dismissGlobalSearchShortcutNudgeForever}
-        categoriesLabel={getLocalizedText({
-          key: "globalSearchCategoriesLabel",
-          fallback: "Global search categories",
-        })}
-        categories={GLOBAL_SEARCH_CATEGORY_DEFINITIONS.map((category) => ({
-          id: category.id,
-          label: resolvedGlobalSearchCategoryLabels[category.id],
-          count:
-            category.id === "tips" && activeGlobalSearchCategory !== "tips"
-              ? null
-              : globalSearchResultCounts[category.id],
-        }))}
-        activeCategoryId={activeGlobalSearchCategory}
-        onSelectCategory={(categoryId) => {
-          setActiveGlobalSearchCategory(categoryId)
-          setSettingsSearchActiveIndex(0)
-        }}
-        activeContext={activeGlobalSearchContext}
-        listboxId={GLOBAL_SEARCH_RESULTS_LISTBOX_ID}
-        listboxLabel={globalSearchListboxLabel}
-        onResultsWheel={() => {
-          setSettingsSearchNavigationMode("pointer")
-          settingsSearchWheelFreezeUntilRef.current = Date.now() + 200
-          hideGlobalSearchPromptPreview()
-        }}
-        visibleResults={visibleGlobalSearchResults}
-        groupedResults={groupedGlobalSearchResults}
-        getGroupLabel={(categoryId) => resolvedGlobalSearchResultCategoryLabels[categoryId]}
-        allCategoryItemLimit={GLOBAL_SEARCH_ALL_CATEGORY_ITEM_LIMIT}
-        isAllCategory={activeGlobalSearchCategory === "all"}
-        emptyText={resolvedActiveGlobalSearchCategoryText.emptyText}
-        emptyGuideTitle={getLocalizedText({
-          key: "globalSearchSyntaxEmptyGuideTitle",
-          fallback: "Try search filters",
-        })}
-        emptyGuideDescription={getLocalizedText({
-          key: "globalSearchSyntaxEmptyGuideDesc",
-          fallback: "Use filter syntax to narrow results quickly",
-        })}
-        emptyGuideExamples={[
-          {
-            id: "example:type-prompts",
-            token: "type:prompts",
-            onClick: () =>
-              applyGlobalSearchSyntaxSuggestion({
-                id: "example:type-prompts",
-                token: "type:prompts",
-                label: "type:prompts",
-                description: "",
-              }),
-          },
-          {
-            id: "example:is-pinned",
-            token: "is:pinned",
-            onClick: () =>
-              applyGlobalSearchSyntaxSuggestion({
-                id: "example:is-pinned",
-                token: "is:pinned",
-                label: "is:pinned",
-                description: "",
-              }),
-          },
-          {
-            id: "example:folder-inbox",
-            token: "folder:inbox",
-            onClick: () =>
-              applyGlobalSearchSyntaxSuggestion({
-                id: "example:folder-inbox",
-                token: "folder:inbox",
-                label: "folder:inbox",
-                description: "",
-              }),
-          },
-          {
-            id: "example:tag-work",
-            token: "tag:work",
-            onClick: () =>
-              applyGlobalSearchSyntaxSuggestion({
-                id: "example:tag-work",
-                token: "tag:work",
-                label: "tag:work",
-                description: "",
-              }),
-          },
-          {
-            id: "example:level-0",
-            token: "level:0",
-            onClick: () =>
-              applyGlobalSearchSyntaxSuggestion({
-                id: "example:level-0",
-                token: "level:0",
-                label: "level:0",
-                description: "",
-              }),
-          },
-          {
-            id: "example:date-7d",
-            token: "date:7d",
-            onClick: () =>
-              applyGlobalSearchSyntaxSuggestion({
-                id: "example:date-7d",
-                token: "date:7d",
-                label: "date:7d",
-                description: "",
-              }),
-          },
-        ]}
-        renderSearchResultItem={renderSearchResultItem}
-        resolveVisibleResultIndex={(item, fallbackIndex) =>
-          visibleSearchResultIndexMap.get(item.id) ?? fallbackIndex
-        }
-        collapseLabel={getLocalizedText({ key: "collapse", fallback: "Collapse" })}
-        moreLabel={getLocalizedText({ key: "floatingToolbarMore", fallback: "More" })}
-        onToggleCategoryGroup={handleToggleGlobalSearchGroup}
-        footerTips={getLocalizedText({
-          key: "globalSearchFooterTips",
-          fallback: "Enter to jump · ↑↓ to select · Tab category · Esc to close",
-        })}
-        promptPreview={
-          globalSearchPromptPreview && globalSearchPromptPreviewPosition ? (
-            <>
-              <div
-                ref={promptPreviewContainerRef}
-                className="settings-search-prompt-preview-float gh-markdown-preview"
-                style={{
-                  top: globalSearchPromptPreviewPosition.top,
-                  left: globalSearchPromptPreviewPosition.left,
-                }}
-                onMouseEnter={() => {
-                  clearPromptPreviewTimer()
-                  clearPromptPreviewHideTimer()
-                }}
-                onMouseLeave={() => {
-                  scheduleHideGlobalSearchPromptPreview()
-                }}
-                onClick={handleGlobalSearchPromptPreviewClick}
-                dangerouslySetInnerHTML={{
-                  __html: createSafeHTML(renderMarkdown(globalSearchPromptPreview.content, false)),
-                }}
-              />
-              <style>{getHighlightStyles()}</style>
-            </>
-          ) : undefined
-        }
-      />
+          onInputChange={(nextValue) => {
+            commitSettingsSearchInputValue(nextValue)
+            setActiveSearchSyntaxSuggestionIndex(-1)
+            setSettingsSearchActiveIndex(0)
+            const normalizedValue = nextValue.trimStart()
+
+            if (normalizedValue.startsWith("tip:") && activeGlobalSearchCategory !== "tips") {
+              setActiveGlobalSearchCategory("tips")
+            } else if (
+              !normalizedValue.startsWith("tip:") &&
+              activeGlobalSearchCategory === "tips"
+            ) {
+              setActiveGlobalSearchCategory("all")
+            }
+          }}
+          hotkeyLabel={globalSearchOverlayHotkeyLabel}
+          fuzzySearchToggleLabel={getLocalizedText({
+            key: "globalSearchFuzzySearchToggle",
+            fallback: "Fuzzy",
+          })}
+          fuzzySearchToggleAriaLabel={getLocalizedText({
+            key: "globalSearchFuzzySearchToggleAria",
+            fallback: "Toggle fuzzy search",
+          })}
+          isFuzzySearchEnabled={isGlobalSearchFuzzySearchEnabled}
+          onToggleFuzzySearch={toggleGlobalSearchFuzzySearch}
+          syntaxHelpTriggerRef={globalSearchSyntaxHelpTriggerRef}
+          syntaxHelpPopoverRef={globalSearchSyntaxHelpPopoverRef}
+          showSyntaxHelp={showGlobalSearchSyntaxHelp}
+          onToggleSyntaxHelp={() => setShowGlobalSearchSyntaxHelp((previous) => !previous)}
+          syntaxHelpTriggerAriaLabel={getLocalizedText({
+            key: "globalSearchSyntaxHelpTriggerAria",
+            fallback: "Open search syntax help",
+          })}
+          syntaxHelpTitle={globalSearchSyntaxHelpTitle}
+          syntaxHelpDescription={globalSearchSyntaxHelpDescription}
+          syntaxHelpItems={globalSearchSyntaxHelpItems}
+          onApplySyntaxHelpItem={applyGlobalSearchSyntaxHelpItem}
+          activeFilterChips={activeGlobalSearchFilterChips}
+          hasOverflowFilterChips={hasOverflowGlobalSearchFilterChips}
+          overflowFilterChipText={formatLocalizedText(
+            {
+              key: "globalSearchSyntaxChipOverflow",
+              fallback: "+{count} more",
+            },
+            {
+              count: String(
+                activeGlobalSearchSyntaxFilters.length - GLOBAL_SEARCH_FILTER_CHIP_MAX_COUNT,
+              ),
+            },
+          )}
+          filterChipRemoveTitle={getLocalizedText({
+            key: "globalSearchSyntaxChipRemove",
+            fallback: "Click to remove filter",
+          })}
+          clearFiltersLabel={getLocalizedText({ key: "clear", fallback: "Clear" })}
+          onRemoveFilterChip={handleRemoveGlobalSearchFilterChip}
+          onClearAllFilterChips={clearAllGlobalSearchSyntaxFilters}
+          shouldShowSyntaxSuggestions={shouldShowGlobalSearchSyntaxSuggestions}
+          syntaxSuggestions={globalSearchSyntaxSuggestions}
+          activeSyntaxSuggestionIndex={activeSearchSyntaxSuggestionIndex}
+          onHoverSyntaxSuggestion={setActiveSearchSyntaxSuggestionIndex}
+          onApplySyntaxSuggestion={applyGlobalSearchSyntaxSuggestion}
+          syntaxDiagnostics={activeGlobalSearchSyntaxDiagnostics}
+          resolveSyntaxDiagnosticTitle={(code) =>
+            globalSearchSyntaxDiagnosticMessages[
+              code as keyof typeof globalSearchSyntaxDiagnosticMessages
+            ] || globalSearchSyntaxDiagnosticMessages.invalidValue
+          }
+          showShortcutNudge={showGlobalSearchShortcutNudge}
+          shortcutNudgeMessage={globalSearchShortcutNudgeMessage}
+          closeLabel={getLocalizedText({ key: "close", fallback: "Close" })}
+          dismissShortcutNudgeLabel={getLocalizedText({
+            key: "globalSearchShortcutNudgeDismiss",
+            fallback: "Don’t remind me",
+          })}
+          onHideShortcutNudge={hideGlobalSearchShortcutNudge}
+          onDismissShortcutNudgeForever={dismissGlobalSearchShortcutNudgeForever}
+          categoriesLabel={getLocalizedText({
+            key: "globalSearchCategoriesLabel",
+            fallback: "Global search categories",
+          })}
+          categories={GLOBAL_SEARCH_CATEGORY_DEFINITIONS.map((category) => ({
+            id: category.id,
+            label: resolvedGlobalSearchCategoryLabels[category.id],
+            count:
+              category.id === "tips" && activeGlobalSearchCategory !== "tips"
+                ? null
+                : globalSearchResultCounts[category.id],
+          }))}
+          activeCategoryId={activeGlobalSearchCategory}
+          onSelectCategory={(categoryId) => {
+            setActiveGlobalSearchCategory(categoryId)
+            setSettingsSearchActiveIndex(0)
+          }}
+          activeContext={activeGlobalSearchContext}
+          listboxId={GLOBAL_SEARCH_RESULTS_LISTBOX_ID}
+          listboxLabel={globalSearchListboxLabel}
+          onResultsWheel={() => {
+            setSettingsSearchNavigationMode("pointer")
+            settingsSearchWheelFreezeUntilRef.current = Date.now() + 200
+            hideGlobalSearchPromptPreview()
+          }}
+          visibleResults={visibleGlobalSearchResults}
+          groupedResults={groupedGlobalSearchResults}
+          getGroupLabel={(categoryId) => resolvedGlobalSearchResultCategoryLabels[categoryId]}
+          allCategoryItemLimit={GLOBAL_SEARCH_ALL_CATEGORY_ITEM_LIMIT}
+          isAllCategory={activeGlobalSearchCategory === "all"}
+          emptyText={resolvedActiveGlobalSearchCategoryText.emptyText}
+          emptyGuideTitle={getLocalizedText({
+            key: "globalSearchSyntaxEmptyGuideTitle",
+            fallback: "Try search filters",
+          })}
+          emptyGuideDescription={getLocalizedText({
+            key: "globalSearchSyntaxEmptyGuideDesc",
+            fallback: "Use filter syntax to narrow results quickly",
+          })}
+          emptyGuideExamples={[
+            {
+              id: "example:type-prompts",
+              token: "type:prompts",
+              onClick: () =>
+                applyGlobalSearchSyntaxSuggestion({
+                  id: "example:type-prompts",
+                  token: "type:prompts",
+                  label: "type:prompts",
+                  description: "",
+                }),
+            },
+            {
+              id: "example:is-pinned",
+              token: "is:pinned",
+              onClick: () =>
+                applyGlobalSearchSyntaxSuggestion({
+                  id: "example:is-pinned",
+                  token: "is:pinned",
+                  label: "is:pinned",
+                  description: "",
+                }),
+            },
+            {
+              id: "example:folder-inbox",
+              token: "folder:inbox",
+              onClick: () =>
+                applyGlobalSearchSyntaxSuggestion({
+                  id: "example:folder-inbox",
+                  token: "folder:inbox",
+                  label: "folder:inbox",
+                  description: "",
+                }),
+            },
+            {
+              id: "example:tag-work",
+              token: "tag:work",
+              onClick: () =>
+                applyGlobalSearchSyntaxSuggestion({
+                  id: "example:tag-work",
+                  token: "tag:work",
+                  label: "tag:work",
+                  description: "",
+                }),
+            },
+            {
+              id: "example:level-0",
+              token: "level:0",
+              onClick: () =>
+                applyGlobalSearchSyntaxSuggestion({
+                  id: "example:level-0",
+                  token: "level:0",
+                  label: "level:0",
+                  description: "",
+                }),
+            },
+            {
+              id: "example:date-7d",
+              token: "date:7d",
+              onClick: () =>
+                applyGlobalSearchSyntaxSuggestion({
+                  id: "example:date-7d",
+                  token: "date:7d",
+                  label: "date:7d",
+                  description: "",
+                }),
+            },
+          ]}
+          renderSearchResultItem={renderSearchResultItem}
+          resolveVisibleResultIndex={(item, fallbackIndex) =>
+            visibleSearchResultIndexMap.get(item.id) ?? fallbackIndex
+          }
+          collapseLabel={getLocalizedText({ key: "collapse", fallback: "Collapse" })}
+          moreLabel={getLocalizedText({ key: "floatingToolbarMore", fallback: "More" })}
+          onToggleCategoryGroup={handleToggleGlobalSearchGroup}
+          footerTips={getLocalizedText({
+            key: "globalSearchFooterTips",
+            fallback: "Enter to jump · ↑↓ to select · Tab category · Esc to close",
+          })}
+          promptPreview={
+            globalSearchPromptPreview && globalSearchPromptPreviewPosition ? (
+              <>
+                <div
+                  ref={promptPreviewContainerRef}
+                  className="settings-search-prompt-preview-float gh-markdown-preview"
+                  style={{
+                    top: globalSearchPromptPreviewPosition.top,
+                    left: globalSearchPromptPreviewPosition.left,
+                  }}
+                  onMouseEnter={() => {
+                    clearPromptPreviewTimer()
+                    clearPromptPreviewHideTimer()
+                  }}
+                  onMouseLeave={() => {
+                    scheduleHideGlobalSearchPromptPreview()
+                  }}
+                  onClick={handleGlobalSearchPromptPreviewClick}
+                  dangerouslySetInnerHTML={{
+                    __html: createSafeHTML(
+                      renderMarkdown(globalSearchPromptPreview.content, false),
+                    ),
+                  }}
+                />
+                <style>{getHighlightStyles()}</style>
+              </>
+            ) : undefined
+          }
+        />
+      )}
       {floatingToolbarMoveState && (
         <FolderSelectDialog
           folders={conversationManager.getFolders()}

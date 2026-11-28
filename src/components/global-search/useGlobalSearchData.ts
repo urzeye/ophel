@@ -81,6 +81,7 @@ interface LocalizedLabelDefinition {
 }
 
 interface UseGlobalSearchDataParams {
+  enabled?: boolean
   activeGlobalSearchPlainQuery: string
   enableFuzzySearch: boolean
   activeGlobalSearchSyntaxFilters: GlobalSearchSyntaxFilter[]
@@ -109,6 +110,18 @@ const ORDERED_GLOBAL_SEARCH_CATEGORIES: GlobalSearchResultCategory[] = [
   "settings",
   "tips",
 ]
+
+const EMPTY_SEARCH_INDEX: GlobalSearchIndexEntry[] = []
+const EMPTY_SEARCH_RESULTS: GlobalSearchResultItem[] = []
+const EMPTY_SEARCH_GROUPS: GlobalSearchGroupedResult[] = []
+const EMPTY_SEARCH_COUNTS: Record<GlobalSearchCategoryId, number> = {
+  all: 0,
+  outline: 0,
+  conversations: 0,
+  prompts: 0,
+  settings: 0,
+  tips: 0,
+}
 
 const buildGlobalSearchSnippet = ({
   content,
@@ -760,6 +773,7 @@ const scoreGlobalSearchIndexEntries = (
 }
 
 export const useGlobalSearchData = ({
+  enabled = true,
   activeGlobalSearchPlainQuery,
   enableFuzzySearch,
   activeGlobalSearchSyntaxFilters,
@@ -780,13 +794,14 @@ export const useGlobalSearchData = ({
   expandedGlobalSearchCategories,
   allCategoryItemLimit,
 }: UseGlobalSearchDataParams) => {
-  const trimmedGlobalSearchPlainQuery = activeGlobalSearchPlainQuery.trimStart()
+  const trimmedGlobalSearchPlainQuery = enabled ? activeGlobalSearchPlainQuery.trimStart() : ""
   const isTipsMode =
-    trimmedGlobalSearchPlainQuery.startsWith("tip:") || activeGlobalSearchCategory === "tips"
+    enabled &&
+    (trimmedGlobalSearchPlainQuery.startsWith("tip:") || activeGlobalSearchCategory === "tips")
 
   const tipsGlobalSearchResults = useMemo<GlobalSearchResultItem[]>(() => {
-    if (!isTipsMode) {
-      return []
+    if (!enabled || !isTipsMode) {
+      return EMPTY_SEARCH_RESULTS
     }
     const tipsQuery = trimmedGlobalSearchPlainQuery.startsWith("tip:")
       ? trimmedGlobalSearchPlainQuery.slice(4).trim().toLowerCase()
@@ -841,6 +856,7 @@ export const useGlobalSearchData = ({
         .some((value) => value.toLowerCase().includes(tipsQuery))
     })
   }, [
+    enabled,
     getLocalizedText,
     isTipsMode,
     passThroughModifierLabel,
@@ -849,17 +865,24 @@ export const useGlobalSearchData = ({
   ])
 
   const globalSearchQueryContext = useMemo<GlobalSearchQueryContext>(
-    () => ({
-      normalizedQuery: normalizeGlobalSearchValue(activeGlobalSearchPlainQuery),
-      tokens: toGlobalSearchTokens(activeGlobalSearchPlainQuery),
-      enableFuzzySearch,
-    }),
-    [activeGlobalSearchPlainQuery, enableFuzzySearch],
+    () =>
+      enabled
+        ? {
+            normalizedQuery: normalizeGlobalSearchValue(activeGlobalSearchPlainQuery),
+            tokens: toGlobalSearchTokens(activeGlobalSearchPlainQuery),
+            enableFuzzySearch,
+          }
+        : {
+            normalizedQuery: "",
+            tokens: [],
+            enableFuzzySearch: false,
+          },
+    [activeGlobalSearchPlainQuery, enableFuzzySearch, enabled],
   )
 
   const settingsGlobalSearchIndex = useMemo<GlobalSearchIndexEntry[]>(() => {
-    if (isTipsMode) {
-      return []
+    if (!enabled || isTipsMode) {
+      return EMPTY_SEARCH_INDEX
     }
 
     const settingAliasMap = getSettingIdAliasSearchMap()
@@ -941,19 +964,19 @@ export const useGlobalSearchData = ({
         }),
       })
     })
-  }, [getSettingsBreadcrumb, isTipsMode, resolveSettingSearchTitle, settingsSearchResults])
+  }, [enabled, getSettingsBreadcrumb, isTipsMode, resolveSettingSearchTitle, settingsSearchResults])
 
   const settingsGlobalSearchResults = useMemo<GlobalSearchResultItem[]>(() => {
-    if (isTipsMode) {
-      return []
+    if (!enabled || isTipsMode) {
+      return EMPTY_SEARCH_RESULTS
     }
 
     return scoreGlobalSearchIndexEntries(settingsGlobalSearchIndex, globalSearchQueryContext)
-  }, [globalSearchQueryContext, isTipsMode, settingsGlobalSearchIndex])
+  }, [enabled, globalSearchQueryContext, isTipsMode, settingsGlobalSearchIndex])
 
   const conversationGlobalSearchIndex = useMemo<GlobalSearchIndexEntry[]>(() => {
-    if (isTipsMode || !conversationManager) {
-      return []
+    if (!enabled || isTipsMode || !conversationManager) {
+      return EMPTY_SEARCH_INDEX
     }
 
     void conversationsSnapshot
@@ -1097,6 +1120,7 @@ export const useGlobalSearchData = ({
   }, [
     conversationManager,
     conversationsSnapshot,
+    enabled,
     foldersSnapshot,
     tagsSnapshot,
     getLocalizedText,
@@ -1104,16 +1128,16 @@ export const useGlobalSearchData = ({
   ])
 
   const conversationGlobalSearchResults = useMemo<GlobalSearchResultItem[]>(() => {
-    if (isTipsMode) {
-      return []
+    if (!enabled || isTipsMode) {
+      return EMPTY_SEARCH_RESULTS
     }
 
     return scoreGlobalSearchIndexEntries(conversationGlobalSearchIndex, globalSearchQueryContext)
-  }, [conversationGlobalSearchIndex, globalSearchQueryContext, isTipsMode])
+  }, [conversationGlobalSearchIndex, enabled, globalSearchQueryContext, isTipsMode])
 
   const promptsGlobalSearchIndex = useMemo<GlobalSearchIndexEntry[]>(() => {
-    if (isTipsMode) {
-      return []
+    if (!enabled || isTipsMode) {
+      return EMPTY_SEARCH_INDEX
     }
 
     const promptsLabel = getLocalizedText({
@@ -1204,19 +1228,19 @@ export const useGlobalSearchData = ({
         }),
       })
     })
-  }, [getLocalizedText, isTipsMode, promptsSnapshot])
+  }, [enabled, getLocalizedText, isTipsMode, promptsSnapshot])
 
   const promptsGlobalSearchResults = useMemo<GlobalSearchResultItem[]>(() => {
-    if (isTipsMode) {
-      return []
+    if (!enabled || isTipsMode) {
+      return EMPTY_SEARCH_RESULTS
     }
 
     return scoreGlobalSearchIndexEntries(promptsGlobalSearchIndex, globalSearchQueryContext)
-  }, [globalSearchQueryContext, isTipsMode, promptsGlobalSearchIndex])
+  }, [enabled, globalSearchQueryContext, isTipsMode, promptsGlobalSearchIndex])
 
   const outlineGlobalSearchIndex = useMemo<GlobalSearchIndexEntry[]>(() => {
-    if (isTipsMode || !outlineManager) {
-      return []
+    if (!enabled || isTipsMode || !outlineManager) {
+      return EMPTY_SEARCH_INDEX
     }
 
     void outlineSearchVersion
@@ -1310,25 +1334,29 @@ export const useGlobalSearchData = ({
         })
       })
       .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
-  }, [getLocalizedText, isTipsMode, outlineManager, outlineSearchVersion])
+  }, [enabled, getLocalizedText, isTipsMode, outlineManager, outlineSearchVersion])
 
   const outlineGlobalSearchResults = useMemo<GlobalSearchResultItem[]>(() => {
-    if (isTipsMode) {
-      return []
+    if (!enabled || isTipsMode) {
+      return EMPTY_SEARCH_RESULTS
     }
 
     return scoreGlobalSearchIndexEntries(outlineGlobalSearchIndex, globalSearchQueryContext)
-  }, [globalSearchQueryContext, isTipsMode, outlineGlobalSearchIndex])
+  }, [enabled, globalSearchQueryContext, isTipsMode, outlineGlobalSearchIndex])
 
   const normalizedGlobalSearchResults = useMemo<GlobalSearchResultItem[]>(
-    () => [
-      ...tipsGlobalSearchResults,
-      ...settingsGlobalSearchResults,
-      ...conversationGlobalSearchResults,
-      ...outlineGlobalSearchResults,
-      ...promptsGlobalSearchResults,
-    ],
+    () =>
+      enabled
+        ? [
+            ...tipsGlobalSearchResults,
+            ...settingsGlobalSearchResults,
+            ...conversationGlobalSearchResults,
+            ...outlineGlobalSearchResults,
+            ...promptsGlobalSearchResults,
+          ]
+        : EMPTY_SEARCH_RESULTS,
     [
+      enabled,
       tipsGlobalSearchResults,
       conversationGlobalSearchResults,
       outlineGlobalSearchResults,
@@ -1339,13 +1367,19 @@ export const useGlobalSearchData = ({
 
   const filteredGlobalSearchResults = useMemo(
     () =>
-      normalizedGlobalSearchResults.filter((item) =>
-        matchGlobalSearchSyntaxFilters(item, activeGlobalSearchSyntaxFilters),
-      ),
-    [activeGlobalSearchSyntaxFilters, normalizedGlobalSearchResults],
+      enabled
+        ? normalizedGlobalSearchResults.filter((item) =>
+            matchGlobalSearchSyntaxFilters(item, activeGlobalSearchSyntaxFilters),
+          )
+        : EMPTY_SEARCH_RESULTS,
+    [activeGlobalSearchSyntaxFilters, enabled, normalizedGlobalSearchResults],
   )
 
   const globalSearchResultCounts = useMemo(() => {
+    if (!enabled) {
+      return EMPTY_SEARCH_COUNTS
+    }
+
     const counts: Record<GlobalSearchCategoryId, number> = {
       all: 0,
       outline: 0,
@@ -1361,11 +1395,11 @@ export const useGlobalSearchData = ({
     })
 
     return counts
-  }, [filteredGlobalSearchResults])
+  }, [enabled, filteredGlobalSearchResults])
 
   const groupedGlobalSearchResults = useMemo<GlobalSearchGroupedResult[]>(() => {
-    if (activeGlobalSearchCategory !== "all") {
-      return []
+    if (!enabled || activeGlobalSearchCategory !== "all") {
+      return EMPTY_SEARCH_GROUPS
     }
 
     return ORDERED_GLOBAL_SEARCH_CATEGORIES.map((category) => {
@@ -1387,11 +1421,16 @@ export const useGlobalSearchData = ({
   }, [
     activeGlobalSearchCategory,
     allCategoryItemLimit,
+    enabled,
     expandedGlobalSearchCategories,
     filteredGlobalSearchResults,
   ])
 
   const visibleGlobalSearchResults = useMemo(() => {
+    if (!enabled) {
+      return EMPTY_SEARCH_RESULTS
+    }
+
     if (activeGlobalSearchCategory !== "all") {
       return filteredGlobalSearchResults.filter(
         (item) => item.category === activeGlobalSearchCategory,
@@ -1399,7 +1438,7 @@ export const useGlobalSearchData = ({
     }
 
     return groupedGlobalSearchResults.flatMap((group) => group.items)
-  }, [activeGlobalSearchCategory, filteredGlobalSearchResults, groupedGlobalSearchResults])
+  }, [activeGlobalSearchCategory, enabled, filteredGlobalSearchResults, groupedGlobalSearchResults])
 
   return {
     filteredGlobalSearchResults,
