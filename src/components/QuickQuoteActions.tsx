@@ -422,6 +422,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
   const quoteReferenceRegistryRef = useRef(new Map<string, PromptQuoteReference>())
   const knownUserMessageElementsRef = useRef(new WeakSet<HTMLElement>())
   const knownUserMessageKeysRef = useRef(new Set<string>())
+  const plainMessageSnapshotsRef = useRef(new WeakMap<HTMLElement, string>())
   const hasRenderedOnceRef = useRef(false)
   const renderedSessionIdRef = useRef<string | null>(null)
 
@@ -445,6 +446,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     removeRenderedChips()
     knownUserMessageElementsRef.current = new WeakSet<HTMLElement>()
     knownUserMessageKeysRef.current = new Set<string>()
+    plainMessageSnapshotsRef.current = new WeakMap<HTMLElement, string>()
     hasRenderedOnceRef.current = false
   }, [removeRenderedChips])
 
@@ -464,6 +466,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         renderedSessionIdRef.current = sessionId
         knownUserMessageElementsRef.current = new WeakSet<HTMLElement>()
         knownUserMessageKeysRef.current = new Set<string>()
+        plainMessageSnapshotsRef.current = new WeakMap<HTMLElement, string>()
         quoteReferenceRegistryRef.current.clear()
         hasRenderedOnceRef.current = false
       }
@@ -477,9 +480,11 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         }) as Element[]) || []
       const knownElements = knownUserMessageElementsRef.current
       const knownKeys = knownUserMessageKeysRef.current
+      const plainMessageSnapshots = plainMessageSnapshotsRef.current
       const messageSnapshots: Array<{
         message: HTMLElement
         visibleText: string
+        rawText: string
         scopeKey: string
         isKnown: boolean
       }> = []
@@ -487,18 +492,32 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       userMessages.forEach((message, index) => {
         if (!(message instanceof HTMLElement)) return
 
+        const rawText = message.textContent || ""
+        // 历史已验证不含引用标记的普通提问且文本未变更时直接跳过，避免长对话每轮对旧消息重复 cloneNode 提取文本
+        if (
+          hasRenderedOnceRef.current &&
+          knownElements.has(message) &&
+          !message.dataset.ghQuickQuoteRefs &&
+          plainMessageSnapshots.get(message) === rawText
+        ) {
+          return
+        }
+
         const visibleText = adapter.extractUserQueryText(message)
-        const scopeKey = createQuickQuoteMessageScopeKey(
-          index,
-          visibleText || message.textContent || "",
-        )
+        const scopeKey = createQuickQuoteMessageScopeKey(index, visibleText || rawText)
         messageSnapshots.push({
           message,
           visibleText,
+          rawText,
           scopeKey,
           isKnown: knownElements.has(message) || knownKeys.has(scopeKey),
         })
       })
+
+      if (messageSnapshots.length === 0) {
+        hasRenderedOnceRef.current = true
+        return
+      }
 
       const markerEntriesByMessage = new Map<
         HTMLElement,
@@ -590,9 +609,15 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         message.dataset.ghQuickQuoteRefs = Array.from(renderedIds).join(",")
       })
 
-      messageSnapshots.forEach(({ message, scopeKey }) => {
+      messageSnapshots.forEach(({ message, rawText, scopeKey }) => {
         knownElements.add(message)
         knownKeys.add(scopeKey)
+        const entries = markerEntriesByMessage.get(message) || []
+        if (entries.length === 0 && !message.dataset.ghQuickQuoteRefs) {
+          plainMessageSnapshots.set(message, rawText)
+        } else {
+          plainMessageSnapshots.delete(message)
+        }
       })
       hasRenderedOnceRef.current = true
     } finally {
@@ -628,6 +653,8 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     if (!userQuerySelector) return
 
     const observer = new MutationObserver((mutations) => {
+      // 已在 100ms 调度等待期内时直接短路，避免重复扫描 mutations
+      if (renderTimeoutRef.current !== null) return
       // 引用标记只存在于用户消息，AI 逐字输出和我们自己的 chip 不需要重扫历史。
       if (
         collectChangedElements(mutations, userQuerySelector, QUICK_QUOTE_CHIP_ROW_SELECTOR).size > 0
@@ -636,9 +663,10 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       }
     })
 
+    // 引用标记只出现在文本、子节点或 a[href][title]，不监听高频的 class/style 属性变更
     observer.observe(target, {
       attributes: true,
-      attributeFilter: ["class", "style", "href", "title"],
+      attributeFilter: ["href", "title"],
       characterData: true,
       childList: true,
       subtree: true,

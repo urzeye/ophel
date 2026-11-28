@@ -507,6 +507,11 @@ export const rememberQuickQuoteReferencesFromContent = (content: string): void =
   })
 }
 
+const QUICK_QUOTE_MARKER_ANCHOR_SELECTOR = `a[href*="${QUICK_QUOTE_MARKER_HREF}"], a[title^="${QUICK_QUOTE_MARKER_TITLE_PREFIX}"]`
+
+const hasPossibleQuickQuoteMarkerText = (text: string): boolean =>
+  text.includes(QUICK_QUOTE_MARKER_LABEL) || text.includes("ophel-quick-quote")
+
 export const extractQuickQuoteMarkerEntriesFromElement = (
   element: Element,
 ): QuickQuoteMarkerEntry[] => {
@@ -519,19 +524,34 @@ export const extractQuickQuoteMarkerEntriesFromElement = (
     entries.push(entry)
   }
 
-  element.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((anchor) => {
-    const encoded = getEncodedMarkerFromAnchor(anchor)
-    if (encoded) addEntry(decodeMarkerPayload(encoded))
-  })
+  element
+    .querySelectorAll<HTMLAnchorElement>(QUICK_QUOTE_MARKER_ANCHOR_SELECTOR)
+    .forEach((anchor) => {
+      const encoded = getEncodedMarkerFromAnchor(anchor)
+      if (encoded) addEntry(decodeMarkerPayload(encoded))
+    })
 
   const text = element.textContent || ""
-  extractQuickQuoteMarkerEntriesFromText(text).forEach(addEntry)
+  if (hasPossibleQuickQuoteMarkerText(text)) {
+    extractQuickQuoteMarkerEntriesFromText(text).forEach(addEntry)
+  }
 
   return entries
 }
 
 export const removeQuickQuoteMarkerNodes = (element: Element): void => {
-  element.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((anchor) => {
+  const markerAnchors = element.querySelectorAll<HTMLAnchorElement>(
+    QUICK_QUOTE_MARKER_ANCHOR_SELECTOR,
+  )
+  const rawText = element.textContent || ""
+  const hasMarkerText = hasPossibleQuickQuoteMarkerText(rawText)
+
+  // 快路径：绝大多数普通用户提问不含引用标记，直接跳过 TreeWalker 全文本节点遍历与正则匹配
+  if (markerAnchors.length === 0 && !hasMarkerText) {
+    return
+  }
+
+  markerAnchors.forEach((anchor) => {
     if (isQuickQuoteMarkerAnchor(anchor)) {
       const previous = anchor.previousSibling
       if (previous instanceof Text) {
@@ -548,6 +568,10 @@ export const removeQuickQuoteMarkerNodes = (element: Element): void => {
       anchor.remove()
     }
   })
+
+  if (!hasMarkerText) {
+    return
+  }
 
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
