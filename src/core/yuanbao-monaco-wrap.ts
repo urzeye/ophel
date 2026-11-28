@@ -127,6 +127,41 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
     }, 80)
   }
 
+  const MONACO_WATCH_MAX_ATTEMPTS = 30
+  let monacoPollAttempts = 0
+
+  const stopMonacoPoll = (): void => {
+    if (monacoPollId !== null) {
+      pageWindow.clearInterval(monacoPollId)
+      monacoPollId = null
+    }
+    monacoPollAttempts = 0
+  }
+
+  const ensureMonacoPoll = (): void => {
+    if (monacoPatched || monacoPollId !== null) return
+    monacoPollAttempts = 0
+    monacoPollId = pageWindow.setInterval(() => {
+      monacoPollAttempts += 1
+      patchMonacoCreate()
+      if (monacoPatched) {
+        refresh()
+        return
+      }
+      if (monacoPollAttempts >= MONACO_WATCH_MAX_ATTEMPTS) {
+        stopMonacoPoll()
+      }
+    }, 500)
+  }
+
+  const hasCanvasOrMonacoNode = (node: Node): boolean => {
+    if (!isHTMLElement(node)) return false
+    return (
+      node.matches(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) ||
+      node.querySelector(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) !== null
+    )
+  }
+
   function patchMonacoCreate(): void {
     const editorNamespace = pageWindow.monaco?.editor
     const currentCreate = editorNamespace?.create as PatchedMonacoCreate | undefined
@@ -144,23 +179,33 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
     patchedCreate.__ophelYuanbaoMonacoWrapPatched = true
     editorNamespace.create = patchedCreate
     monacoPatched = true
-
-    if (monacoPollId !== null) {
-      pageWindow.clearInterval(monacoPollId)
-      monacoPollId = null
-    }
+    stopMonacoPoll()
   }
 
-  const observer = new pageWindow.MutationObserver(scheduleRefresh)
+  const observer = new pageWindow.MutationObserver((mutations) => {
+    // 仅在新增节点涉及 Canvas / Monaco 容器时才触发刷新与短暂轮询，避免普通聊天流式吐字空转
+    for (const mutation of mutations) {
+      for (const node of mutation.addedNodes) {
+        if (hasCanvasOrMonacoNode(node)) {
+          ensureMonacoPoll()
+          scheduleRefresh()
+          return
+        }
+      }
+    }
+  })
   observer.observe(pageWindow.document.documentElement, {
     childList: true,
     subtree: true,
   })
 
-  monacoPollId = pageWindow.setInterval(() => {
-    patchMonacoCreate()
-    if (monacoPatched) refresh()
-  }, 500)
-
-  refresh()
+  if (
+    pageWindow.monaco?.editor ||
+    pageWindow.document.querySelector(
+      `${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`,
+    )
+  ) {
+    ensureMonacoPoll()
+    refresh()
+  }
 }

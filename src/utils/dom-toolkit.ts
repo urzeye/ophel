@@ -361,17 +361,26 @@ class SharedObserverManager {
     if (!this.observers.has(rootNode)) {
       const callbacks = new Set<(node: Node, mutation: MutationRecord) => void>()
       const observer = new MutationObserver((mutations) => {
+        if (callbacks.size === 0) return
+        // 对同批新增元素去重并跳过已被同帧移除的瞬态节点，降低流式插入时的多路重复匹配开销
+        const seenNodes = new Set<Node>()
         for (const mutation of mutations) {
           for (const addedNode of mutation.addedNodes) {
-            if (addedNode.nodeType === NODE_TYPES.ELEMENT) {
-              callbacks.forEach((cb) => {
-                try {
-                  cb(addedNode, mutation)
-                } catch (error) {
-                  console.error("[DOMToolkit] Observer callback error:", error)
-                }
-              })
+            if (
+              addedNode.nodeType !== NODE_TYPES.ELEMENT ||
+              !addedNode.isConnected ||
+              seenNodes.has(addedNode)
+            ) {
+              continue
             }
+            seenNodes.add(addedNode)
+            callbacks.forEach((cb) => {
+              try {
+                cb(addedNode, mutation)
+              } catch (error) {
+                console.error("[DOMToolkit] Observer callback error:", error)
+              }
+            })
           }
         }
       })

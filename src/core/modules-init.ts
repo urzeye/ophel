@@ -560,7 +560,22 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
 export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   const { adapter, siteId } = ctx
   const siteSettingsKey = adapter.getSiteSettingsKey()
-  let lastLanguage = getSettingsState().language
+  const initialSettings = getSettingsState()
+  let lastLanguage = initialSettings.language
+  let lastPageWidthKey = JSON.stringify(getSitePageWidth(initialSettings, siteSettingsKey))
+  let lastUserQueryWidthKey = JSON.stringify(
+    getSiteUserQueryWidth(initialSettings, siteSettingsKey),
+  )
+  let lastZenModeKey = JSON.stringify(getSiteZenMode(initialSettings, siteSettingsKey))
+  let lastCleanModeEnabled =
+    Boolean(adapter.getCleanModeConfig()) &&
+    getSiteCleanMode(initialSettings, siteSettingsKey).enabled
+  let lastPanelAvoidanceEnabled =
+    Boolean(adapter.getPanelAvoidanceConfig()) &&
+    getSitePanelAvoidance(initialSettings, siteSettingsKey).enabled
+  let lastAutoHideInputEnabled =
+    Boolean(adapter.getAutoHideInputConfig()) &&
+    getSiteAutoHideInput(initialSettings, siteSettingsKey).enabled
 
   return subscribeSettings((newSettings: Settings) => {
     if (newSettings.language && newSettings.language !== lastLanguage) {
@@ -621,17 +636,40 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     const newAutoHideInputEnabled =
       hasAutoHideInputConfig && getSiteAutoHideInput(newSettings, siteSettingsKey).enabled
 
+    const nextPageWidthKey = JSON.stringify(newSitePageWidth)
+    const nextUserQueryWidthKey = JSON.stringify(newUserQueryWidth)
+    const nextZenModeKey = JSON.stringify(newSiteZenMode)
+
     if (modules.layoutManager) {
-      modules.layoutManager.updateConfig(newSitePageWidth)
-      if (panelAvoidanceEnabled) {
-        modules.layoutManager.startPanelAvoidance()
-      } else {
-        modules.layoutManager.stopPanelAvoidance()
+      // 仅在对应布局切片真实变更时才更新 LayoutManager，避免修改无关设置触发整页样式重建与避让重测
+      if (nextPageWidthKey !== lastPageWidthKey) {
+        lastPageWidthKey = nextPageWidthKey
+        modules.layoutManager.updateConfig(newSitePageWidth)
       }
-      modules.layoutManager.updateUserQueryConfig(newUserQueryWidth)
-      modules.layoutManager.updateZenMode(newSiteZenMode)
-      modules.layoutManager.updateCleanMode(newCleanModeEnabled)
-      modules.layoutManager.updateAutoHideInput(newAutoHideInputEnabled)
+      if (panelAvoidanceEnabled !== lastPanelAvoidanceEnabled) {
+        lastPanelAvoidanceEnabled = panelAvoidanceEnabled
+        if (panelAvoidanceEnabled) {
+          modules.layoutManager.startPanelAvoidance()
+        } else {
+          modules.layoutManager.stopPanelAvoidance()
+        }
+      }
+      if (nextUserQueryWidthKey !== lastUserQueryWidthKey) {
+        lastUserQueryWidthKey = nextUserQueryWidthKey
+        modules.layoutManager.updateUserQueryConfig(newUserQueryWidth)
+      }
+      if (nextZenModeKey !== lastZenModeKey) {
+        lastZenModeKey = nextZenModeKey
+        modules.layoutManager.updateZenMode(newSiteZenMode)
+      }
+      if (newCleanModeEnabled !== lastCleanModeEnabled) {
+        lastCleanModeEnabled = newCleanModeEnabled
+        modules.layoutManager.updateCleanMode(newCleanModeEnabled)
+      }
+      if (newAutoHideInputEnabled !== lastAutoHideInputEnabled) {
+        lastAutoHideInputEnabled = newAutoHideInputEnabled
+        modules.layoutManager.updateAutoHideInput(newAutoHideInputEnabled)
+      }
     } else if (
       newSitePageWidth?.enabled ||
       newUserQueryWidth?.enabled ||
@@ -640,6 +678,13 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       panelAvoidanceEnabled ||
       newAutoHideInputEnabled
     ) {
+      lastPageWidthKey = nextPageWidthKey
+      lastUserQueryWidthKey = nextUserQueryWidthKey
+      lastZenModeKey = nextZenModeKey
+      lastCleanModeEnabled = newCleanModeEnabled
+      lastPanelAvoidanceEnabled = panelAvoidanceEnabled
+      lastAutoHideInputEnabled = newAutoHideInputEnabled
+
       modules.layoutManager = new LayoutManager(adapter, newSitePageWidth)
       if (newSitePageWidth?.enabled) modules.layoutManager.apply()
       if (panelAvoidanceEnabled) modules.layoutManager.startPanelAvoidance()

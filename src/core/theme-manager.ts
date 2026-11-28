@@ -761,6 +761,9 @@ export class ThemeManager {
    * 更新主题预置 ID
    */
   setPresets(lightPresetId: string, darkPresetId: string) {
+    if (this.lightPresetId === lightPresetId && this.darkPresetId === darkPresetId) {
+      return
+    }
     this.lightPresetId = lightPresetId
     this.darkPresetId = darkPresetId
     this.syncPluginUiTheme()
@@ -929,6 +932,7 @@ ${cssVars}
       return
     }
 
+    let hasInitialReconciled = false
     const reconcileObservedTheme = () => {
       // 如果是 toggle() 主动触发后的首次恢复，跳过检测以避免覆盖用户意图
       if (this.skipNextDetection) {
@@ -944,9 +948,19 @@ ${cssVars}
       const nextMode: ThemeMode =
         nextPreference === "system" ? this.getSystemMode() : nextPreference
 
+      const modeOrPreferenceChanged = this.mode !== nextMode || this.preference !== nextPreference
+      const needsSystemHostCorrection = nextPreference === "system" && detectedMode !== nextMode
+
+      // 宿主页修改 body/html 无关 class/style 但主题模式与偏好未变化时直接跳过，
+      // 避免反复改写 :root 数十个 CSS 变量、移动 Shadow <style> 与同步写 localStorage。
+      if (hasInitialReconciled && !modeOrPreferenceChanged && !needsSystemHostCorrection) {
+        return
+      }
+      hasInitialReconciled = true
+
       if (nextPreference === "system") {
         this.ensureSystemListener()
-        if (detectedMode !== nextMode) {
+        if (needsSystemHostCorrection) {
           this.syncHostTheme(nextMode, "system")
         } else {
           this.syncPluginUiTheme(nextMode)
@@ -957,7 +971,7 @@ ${cssVars}
       }
 
       // 如果检测到的模式或偏好发生变化，更新并触发回调
-      if (this.mode !== nextMode || this.preference !== nextPreference) {
+      if (modeOrPreferenceChanged) {
         this.mode = nextMode
         this.preference = nextPreference
         this.emitChange()

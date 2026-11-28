@@ -362,12 +362,27 @@ const isExtension =
   chrome.storage?.onChanged
 
 if (isExtension) {
+  // 缓存当前 persistedSettings 引用对应的规范化串及最近处理过的原始值，减少多标签页同步开销
+  let lastHandledRawValue: unknown = null
+  const sortedSettingsCache = new WeakMap<Settings, string>()
+  const getCachedSortedSettings = (settings: Settings): string => {
+    let serialized = sortedSettingsCache.get(settings)
+    if (serialized === undefined) {
+      serialized = sortedStringify(settings)
+      sortedSettingsCache.set(settings, serialized)
+    }
+    return serialized
+  }
+
   chrome.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return
     if (!changes.settings) return
 
     const newValue = changes.settings.newValue
     if (!newValue) return
+    if (changes.settings.oldValue !== undefined && changes.settings.oldValue === newValue) return
+    if (newValue === lastHandledRawValue) return
+    lastHandledRawValue = newValue
 
     try {
       // 解析 Zustand persist 格式的数据
@@ -381,7 +396,8 @@ if (isExtension) {
         // 仅当设置确实发生变化时更新（避免循环更新）
 
         if (
-          sortedStringify(currentPersistedSettings) !== sortedStringify(normalizedIncomingSettings)
+          getCachedSortedSettings(currentPersistedSettings) !==
+          getCachedSortedSettings(normalizedIncomingSettings)
         ) {
           // 标记为来自 Storage 的更新，防止回写导致死循环
           isUpdatingFromStorage = true
