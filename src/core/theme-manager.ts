@@ -135,6 +135,9 @@ export class ThemeManager {
     // 注入全局动画样式 (View Transitions 需要在主文档生效)
     this.injectGlobalStyles()
     this.ensureSystemListener()
+    if (typeof window !== "undefined") {
+      window.addEventListener("ophel:shadowHostMounted", this.handleShadowHostMounted)
+    }
   }
 
   private ensureSystemListener() {
@@ -758,10 +761,39 @@ export class ThemeManager {
   }
 
   /**
+   * 校验当前已挂载的所有 Ophel Shadow Host 是否均已同步 data-theme 与 #gh-theme-vars，
+   * 防止延迟挂载站点（ChatGPT/Claude/Grok/DeepSeek/Yuanbao）在 500ms 后挂载宿主时被早退守卫跳过。
+   */
+  private areShadowHostsAligned(expectedMode: ThemeMode): boolean {
+    const shadowHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
+    for (const host of shadowHosts) {
+      const shadowRoot = host.shadowRoot
+      if (!shadowRoot) continue
+      if (
+        (host as HTMLElement).dataset.theme !== expectedMode ||
+        !shadowRoot.querySelector("#gh-theme-vars")
+      ) {
+        return false
+      }
+    }
+    return true
+  }
+
+  private handleShadowHostMounted = () => {
+    if (!this.areShadowHostsAligned(this.mode)) {
+      this.syncPluginUiTheme(this.mode)
+    }
+  }
+
+  /**
    * 更新主题预置 ID
    */
   setPresets(lightPresetId: string, darkPresetId: string) {
-    if (this.lightPresetId === lightPresetId && this.darkPresetId === darkPresetId) {
+    if (
+      this.lightPresetId === lightPresetId &&
+      this.darkPresetId === darkPresetId &&
+      this.areShadowHostsAligned(this.mode)
+    ) {
       return
     }
     this.lightPresetId = lightPresetId
@@ -955,14 +987,16 @@ ${cssVars}
         nextMode === "dark"
           ? document.body?.dataset?.ghMode === "dark"
           : document.body?.dataset?.ghMode === undefined
+      const shadowHostsAligned = this.areShadowHostsAligned(nextMode)
 
-      // 宿主页修改 body/html 无关 class/style 但主题模式、偏好与 body[data-gh-mode] 均未变化时直接跳过，
+      // 宿主页修改 body/html 无关 class/style 但主题模式、偏好、body[data-gh-mode] 与 Shadow Host 均已对齐时直接跳过，
       // 避免反复改写 :root 数十个 CSS 变量、移动 Shadow <style> 与同步写 localStorage。
       if (
         hasInitialReconciled &&
         !modeOrPreferenceChanged &&
         !needsSystemHostCorrection &&
-        bodyModeAligned
+        bodyModeAligned &&
+        shadowHostsAligned
       ) {
         return
       }
@@ -1419,6 +1453,9 @@ ${cssVars}
     this.transitionId++
     this.cleanupTransitionSnapshotTarget()
     this.stopThemeMonitoring()
+    if (typeof window !== "undefined") {
+      window.removeEventListener("ophel:shadowHostMounted", this.handleShadowHostMounted)
+    }
     this.listeners.clear()
     // 注销系统主题偏好监听，避免实例销毁后回调仍持有引用
     if (this.systemMediaQuery) {
