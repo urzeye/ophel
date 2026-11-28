@@ -234,6 +234,10 @@ export class ConversationManager {
   // 核对结果与撤销仅在当前页面保留，不把不确定的站点状态写入用户元数据。
   private syncReview: ConversationSyncReview | null = null
   private syncReviewListeners = new Set<() => void>()
+  private syncReviewCheckTimer: ReturnType<typeof setInterval> | null = null
+  private pendingObservedUpserts = new Map<string, Conversation>()
+  private pendingObservedUpdates = new Map<string, Partial<Conversation>>()
+  private pendingObservedFlushTimer: ReturnType<typeof setTimeout> | null = null
   private cleanupUndo: Conversation[] = []
   private cleanupUndoSequence = 0
   private pendingInitialSync: {
@@ -658,17 +662,28 @@ export class ConversationManager {
     const checkContext = () => this.pruneSyncReview()
     const events = [EVENT_PAGE_URL_CHANGE, "popstate", "hashchange"]
     events.forEach((event) => window.addEventListener(event, checkContext))
-    // 某些站点切账号不改变 URL；操作前也会再次校验上下文。
-    const timer = setInterval(checkContext, 1000)
+    this.syncSyncReviewContextTimer()
     return () => {
       this.syncReviewListeners.delete(listener)
       events.forEach((event) => window.removeEventListener(event, checkContext))
-      clearInterval(timer)
+      this.syncSyncReviewContextTimer()
+    }
+  }
+
+  private syncSyncReviewContextTimer(): void {
+    // 仅在存在待核对记录且有订阅者时运行 1s 上下文检查，避免空闲态永久空转轮询
+    const shouldRun = this.syncReview !== null && this.syncReviewListeners.size > 0
+    if (shouldRun && !this.syncReviewCheckTimer) {
+      this.syncReviewCheckTimer = setInterval(() => this.pruneSyncReview(), 1000)
+    } else if (!shouldRun && this.syncReviewCheckTimer) {
+      clearInterval(this.syncReviewCheckTimer)
+      this.syncReviewCheckTimer = null
     }
   }
 
   private setSyncReview(review: ConversationSyncReview | null): void {
     this.syncReview = review
+    this.syncSyncReviewContextTimer()
     this.syncReviewListeners.forEach((listener) => listener())
   }
 
@@ -761,6 +776,7 @@ export class ConversationManager {
     options: { initial?: boolean; targetFolderId?: string } = {},
   ): Promise<ConversationFullSyncResult> {
     if (this.syncTask) return this.syncTask
+    this.flushObservedConversationChanges()
 
     if (options.initial) {
       const accountKey = this.getInitialSyncKey()
@@ -1105,6 +1121,7 @@ export class ConversationManager {
 
   destroy() {
     this.destroyed = true
+    this.clearPendingObservedChanges()
     this.cancelSync()
     this.stopGeminiMigrationRetry()
     this.stopSidebarObserver()
@@ -1112,6 +1129,10 @@ export class ConversationManager {
     this.conversationListUnsubscribe = null
     this.cleanupUndo = []
     this.setSyncReview(null)
+    if (this.syncReviewCheckTimer) {
+      clearInterval(this.syncReviewCheckTimer)
+      this.syncReviewCheckTimer = null
+    }
   }
 
   updateSettings(settings: { syncUnpin: boolean; syncDelete?: boolean }) {
@@ -1165,25 +1186,105 @@ export class ConversationManager {
   }
 
   stopSidebarObserver() {
+    this.flushObservedConversationChanges()
     if (this.sidebarObserverStop) {
       this.sidebarObserverStop()
       this.sidebarObserverStop = null
     }
 
     if (this.titleWatcher) {
-      // DOMToolkit Watcher doesnt explicitly expose stop on the object returned by watchMultiple?
-      // Actually `watchMultiple` returns `MutationObserver` wrapper usually?
-      // Checking `dom-toolkit.ts`: watchMultiple returns an object with `add` and logic.
-      // It doesn't seem to expose simple `stop`.
-      // But we can just clear references.
-      // Original script called `this.titleWatcher.stop()`.
-      // I'll assume I can implement stop or it exists.
       if (typeof this.titleWatcher.stop === "function") {
         this.titleWatcher.stop()
       }
       this.titleWatcher = null
     }
     this.stopPolling()
+  }
+
+  private clearPendingObservedChanges() {
+    if (this.pendingObservedFlushTimer !== null) {
+      clearTimeout(this.pendingObservedFlushTimer)
+      this.pendingObservedFlushTimer = null
+    }
+    this.pendingObservedUpserts.clear()
+    this.pendingObservedUpdates.clear()
+  }
+
+  private scheduleObservedFlush() {
+    if (this.pendingObservedFlushTimer !== null) return
+    this.pendingObservedFlushTimer = setTimeout(() => {
+      this.pendingObservedFlushTimer = null
+      this.flushObservedConversationChanges()
+    }, 120)
+  }
+
+  private flushObservedConversationChanges() {
+    if (this.pendingObservedFlushTimer !== null) {
+      clearTimeout(this.pendingObservedFlushTimer)
+      this.pendingObservedFlushTimer = null
+    }
+
+    if (this.pendingObservedUpserts.size === 0 && this.pendingObservedUpdates.size === 0) {
+      return
+    }
+
+    if (this.destroyed) {
+      this.pendingObservedUpserts.clear()
+      this.pendingObservedUpdates.clear()
+      return
+    }
+
+    const upserts = Array.from(this.pendingObservedUpserts.values())
+    const updates = Array.from(this.pendingObservedUpdates.entries()).map(([id, convUpdates]) => ({
+      id,
+      updates: convUpdates,
+    }))
+    this.pendingObservedUpserts.clear()
+    this.pendingObservedUpdates.clear()
+
+    // 合并同批次侧边栏观测到的多条对话变更，压成单次 Zustand setState 与单次存储序列化
+    getConversationsStore().applyConversationChanges({ upserts, updates })
+    this.notifyDataChange()
+  }
+
+  private queueObservedUpsert(conversation: Conversation) {
+    this.pendingObservedUpserts.set(conversation.id, conversation)
+    this.pendingObservedUpdates.delete(this.getConversationStorageKey(conversation.id))
+    this.scheduleObservedFlush()
+  }
+
+  private queueObservedUpdate(conversationId: string, updates: Partial<Conversation>) {
+    const pendingNew = this.pendingObservedUpserts.get(conversationId)
+    if (pendingNew) {
+      this.pendingObservedUpserts.set(conversationId, {
+        ...pendingNew,
+        ...updates,
+        updatedAt: Date.now(),
+      })
+      this.scheduleObservedFlush()
+      return
+    }
+
+    const storageKey = this.getConversationStorageKey(conversationId)
+    const prevUpdates = this.pendingObservedUpdates.get(storageKey)
+    this.pendingObservedUpdates.set(
+      storageKey,
+      prevUpdates ? { ...prevUpdates, ...updates } : updates,
+    )
+    this.scheduleObservedFlush()
+  }
+
+  private getEffectiveObservedConversation(conversationId: string): Conversation | undefined {
+    const pendingNew = this.pendingObservedUpserts.get(conversationId)
+    if (pendingNew) return pendingNew
+
+    const existing = this.conversations[conversationId]
+    if (!existing) return undefined
+
+    const pendingUpdate = this.pendingObservedUpdates.get(
+      this.getConversationStorageKey(conversationId),
+    )
+    return pendingUpdate ? { ...existing, ...pendingUpdate } : existing
   }
 
   private handleObservedElement(el: Element, isNew: boolean, config: ConversationObserverConfig) {
@@ -1205,12 +1306,11 @@ export class ConversationManager {
   private updateConversationFromObservation(info: ConversationInfo, isNew: boolean) {
     if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) return
     this.pruneSyncReview(new Set([info.id]))
-    const conversations = this.conversations
-    const existing = conversations[info.id]
+    const existing = this.getEffectiveObservedConversation(info.id)
 
     if (isNew && !existing) {
-      // 新对话
-      getConversationsStore().addConversation({
+      // 新对话：进入 120ms 微批缓冲，避免侧边栏一次性挂载数十条对话时逐条全库序列化
+      this.queueObservedUpsert({
         id: info.id,
         siteId: this.siteAdapter.getSiteId(),
         siteInstanceKey: this.siteInstanceKey,
@@ -1223,7 +1323,6 @@ export class ConversationManager {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       })
-      this.notifyDataChange()
     } else if (existing) {
       // 更新现有对话
       let needsUpdate = false
@@ -1264,8 +1363,7 @@ export class ConversationManager {
       }
 
       if (needsUpdate) {
-        getConversationsStore().updateConversation(this.getConversationStorageKey(info.id), updates)
-        this.notifyDataChange()
+        this.queueObservedUpdate(info.id, updates)
       }
     }
   }
@@ -1276,9 +1374,6 @@ export class ConversationManager {
       if (!this.observerConfig) return
       this.schedulePendingInitialSync()
       const config = this.observerConfig
-      // DOMToolkit.queryAll?
-      // Checking dom-toolkit.ts: query returns Element | Element[]
-      // Use { all: true }
       const elements = DOMToolkit.query(config.selector, {
         all: true,
         shadow: config.shadow,
@@ -1289,7 +1384,7 @@ export class ConversationManager {
           const info = config.extractInfo(el)
           if (!info?.id) return
 
-          const existing = this.conversations[info.id]
+          const existing = this.getEffectiveObservedConversation(info.id)
           if (!existing) {
             // 新对话
             this.updateConversationFromObservation(info, true)
@@ -1297,13 +1392,11 @@ export class ConversationManager {
           } else {
             // 检测标题变更
             if (info.title && info.title !== existing.title) {
-              getConversationsStore().updateConversation(this.getConversationStorageKey(info.id), {
-                title: info.title,
-              })
-              this.notifyDataChange()
+              this.queueObservedUpdate(info.id, { title: info.title })
             }
           }
         })
+        this.flushObservedConversationChanges()
       }
     }, 3000)
   }
@@ -1335,7 +1428,7 @@ export class ConversationManager {
 
       if (!currentId || currentId !== id) return
 
-      const existing = this.conversations[id]
+      const existing = this.getEffectiveObservedConversation(id)
       if (!existing) return
 
       let needsUpdate = false
@@ -1357,8 +1450,7 @@ export class ConversationManager {
       }
 
       if (needsUpdate) {
-        getConversationsStore().updateConversation(this.getConversationStorageKey(id), updates)
-        this.notifyDataChange()
+        this.queueObservedUpdate(id, updates)
       }
     })
   }

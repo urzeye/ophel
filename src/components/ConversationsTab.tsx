@@ -149,18 +149,30 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   onInteractionStateChange,
   onConversationOpen,
 }) => {
-  // 设置 - 使用 Zustand store，确保设置变更实时生效
-  const { settings } = useSettingsStore()
+  // 精准订阅所需的单项设置，避免无关设置变更触发整个对话列表重渲染
+  const folderRainbow = useSettingsStore(
+    (state) => state.settings.features?.conversations?.folderRainbow ?? false,
+  )
   const conversationsStoreSnapshot = useConversationsStore((state) => state.conversations)
   const lastUsedFolderIdStoreSnapshot = useConversationsStore((state) => state.lastUsedFolderId)
   const foldersStoreSnapshot = useFoldersStore((state) => state.folders)
   const tagsStoreSnapshot = useTagsStore((state) => state.tags)
 
-  // 数据状态
-  const [folders, setFolders] = useState<Folder[]>([])
-  const [conversations, setConversations] = useState<Record<string, Conversation>>({})
-  const [tags, setTags] = useState<Tag[]>([])
-  const [lastUsedFolderId, setLastUsedFolderId] = useState("inbox")
+  // 仅用于同步或显式操作后刷新非 Store 派生数据（如侧边栏 DOM 顺序）
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  // 直接从 Zustand Store 派生当前站点数据，避免维护重复 useState 并触发双重浅拷贝与排序
+  const folders = foldersStoreSnapshot
+  const tags = tagsStoreSnapshot
+  const conversations = useMemo(() => {
+    void conversationsStoreSnapshot
+    return manager.getAllConversations()
+  }, [manager, conversationsStoreSnapshot])
+  const lastUsedFolderId = useMemo(() => {
+    void foldersStoreSnapshot
+    void lastUsedFolderIdStoreSnapshot
+    return manager.getLastUsedFolderId()
+  }, [manager, foldersStoreSnapshot, lastUsedFolderIdStoreSnapshot])
 
   // UI 状态
   const [expandedFolderId, setExpandedFolderId] = useState<string | null>(null)
@@ -223,31 +235,10 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     return () => observer.disconnect()
   }, [])
 
-  // 加载数据（设置由 Zustand store 管理，无需手动加载）
+  // 显式刷新（例如手动同步结束后刷新侧边栏顺序）
   const loadData = useCallback(async () => {
-    setFolders([...manager.getFolders()])
-    setConversations({ ...manager.getAllConversations() })
-    setTags([...manager.getTags()])
-    setLastUsedFolderId(manager.getLastUsedFolderId())
-  }, [manager])
-
-  useEffect(() => {
-    loadData()
-  }, [
-    loadData,
-    conversationsStoreSnapshot,
-    foldersStoreSnapshot,
-    lastUsedFolderIdStoreSnapshot,
-    tagsStoreSnapshot,
-  ])
-
-  // 订阅 ConversationManager 的数据变更事件
-  useEffect(() => {
-    const unsubscribe = manager.onDataChange(() => {
-      loadData()
-    })
-    return () => unsubscribe()
-  }, [manager, loadData])
+    setRefreshTick((prev) => prev + 1)
+  }, [])
 
   // Tag 查表 Map（O(1) 查找替代 tags.find()）
   const tagMap = useMemo(() => {
@@ -400,6 +391,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
   // 缓存每个文件夹的对话列表（过滤并排序），避免重复计算
   const folderConversationsMap = useMemo(() => {
+    void refreshTick
     const sidebarOrder = manager.getSidebarConversationOrder()
     // 预处理为 Map<id, index>，排序比较时 O(1) 取位置
     const orderMap = new Map<string, number>()
@@ -439,7 +431,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
       result.set(folderId, filtered)
     }
     return result
-  }, [conversations, searchResult, manager])
+  }, [conversations, searchResult, manager, refreshTick])
 
   // 保持最新引用，供 IntersectionObserver 回调读取文件夹总数
   const folderConversationsMapRef = useRef(folderConversationsMap)
@@ -915,7 +907,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
               }}
               onChange={(selectedFolderId) => {
                 if (selectedFolderId === lastUsedFolderId) return
-                setLastUsedFolderId(selectedFolderId)
                 manager.setLastUsedFolder(selectedFolderId)
                 markSyncHintSeen()
                 const selectedFolder = folders.find((folder) => folder.id === selectedFolderId)
@@ -1134,7 +1125,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
               // 彩虹色 - 根据设置决定是否启用
               // 非彩虹色模式：只有收件箱有背景色，其他文件夹透明
               // 彩虹色模式：所有文件夹都有彩色背景
-              const useRainbow = settings?.features?.conversations?.folderRainbow ?? false
+              const useRainbow = folderRainbow
               let bgVar = "transparent"
               if (folder.isDefault) {
                 bgVar = "var(--gh-folder-bg-default)"
