@@ -1703,15 +1703,24 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
           maxHeadingLevel: getConversationCopyHeadingLevel(expandLevel, showUserQueries),
         })
       } else {
-        // 面板折叠态暂停了后台刷新，导出非对话大纲源前先同步保底刷新
+        // 面板折叠态暂停了后台刷新，导出非对话大纲源前先同步保底刷新并重算可见映射
         let currentTree = tree
+        let currentVisibleMap = visibleMap
         if (!manager.getIsActive()) {
           manager.refresh(undefined, true)
           currentTree = manager.getTree()
+          currentVisibleMap = buildVisibilityMaps(
+            currentTree,
+            displayLevel,
+            minRelativeLevel,
+            searchQuery,
+            searchLevelManual,
+            bookmarkMode,
+          ).visibleMap
         }
         result = createOutlineTextFromOutlineTree(currentTree, {
           includeUserQueries: showUserQueries,
-          isIncluded: (node) => visibleMap[node.index ?? -1] ?? true,
+          isIncluded: (node) => currentVisibleMap[node.index ?? -1] ?? true,
         })
       }
 
@@ -1731,10 +1740,15 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   }, [
     activeSourceId,
     allowConversationExport,
+    bookmarkMode,
     conversationManager,
+    displayLevel,
     expandLevel,
     isCopyingFullOutline,
     manager,
+    minRelativeLevel,
+    searchLevelManual,
+    searchQuery,
     showUserQueries,
     tree,
     visibleMap,

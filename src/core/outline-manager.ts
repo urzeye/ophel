@@ -128,7 +128,6 @@ export class OutlineManager {
   private wasGenerating: boolean = false
   private postGenerationScheduled: boolean = false // 防止重复触发
   private pendingPostGenerationRefresh: boolean = false // 切 Tab / 面板折叠 / 页面后台时暂存待重建标记
-  private pendingForegroundRefresh: boolean = false // 页面后台期间错过的轻量刷新标记
 
   // 兜底方案：基于内容变化检测
   private lastTreeChangeTime: number = 0
@@ -182,11 +181,9 @@ export class OutlineManager {
 
     // 订阅 bookmarks-store，当书签变化时刷新大纲
     this.unsubscribeBookmarks = useBookmarkStore.subscribe(() => {
-      // 只有在激活且页面可见时才实时刷新；页面后台时暂存标记，切回前台再补刷
+      // 只有在激活且页面可见时才实时刷新；切回前台/展开面板时会同步补刷
       if (this.isActive && this.isPageVisible) {
         this.refresh()
-      } else if (this.isActive) {
-        this.pendingForegroundRefresh = true
       }
     })
 
@@ -230,7 +227,6 @@ export class OutlineManager {
       this.pendingPostGenerationRefresh = false
       this.treeKey = ""
     }
-    this.pendingForegroundRefresh = false
 
     // 同步立即刷新，避免面板从折叠态滑出时短暂闪现旧大纲
     this.refresh(undefined, true)
@@ -250,7 +246,6 @@ export class OutlineManager {
       if (this.refreshDebounceTimer) {
         clearTimeout(this.refreshDebounceTimer)
         this.refreshDebounceTimer = null
-        this.pendingForegroundRefresh = true
       }
       return
     }
@@ -262,7 +257,6 @@ export class OutlineManager {
       this.pendingPostGenerationRefresh = false
       this.treeKey = ""
     }
-    this.pendingForegroundRefresh = false
     this.refresh(undefined, true)
   }
 
@@ -332,8 +326,6 @@ export class OutlineManager {
       // 适配器从站外数据源（如 DeepSeek 历史消息接口）补齐了大纲数据
       if (this.isActive && this.isPageVisible) {
         this.refresh()
-      } else if (this.isActive) {
-        this.pendingForegroundRefresh = true
       }
       return
     }
