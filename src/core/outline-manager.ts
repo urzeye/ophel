@@ -558,6 +558,8 @@ export class OutlineManager {
   destroy() {
     if (this.destroyed) return
     this.destroyed = true
+    // 递增路由版本号，确保 handleUrlChange 尚未触发的延迟探测回调自动失效
+    this.routeChangeVersion++
 
     window.removeEventListener("message", this.boundHandleMessage)
     document.removeEventListener("visibilitychange", this.boundHandleVisibilityChange)
@@ -1050,7 +1052,7 @@ export class OutlineManager {
     const delays = [80, 250, 600, 1200]
     delays.forEach((delay, index) => {
       setTimeout(() => {
-        if (routeVersion !== this.routeChangeVersion) return
+        if (this.destroyed || routeVersion !== this.routeChangeVersion) return
 
         this.refresh(undefined, true)
 

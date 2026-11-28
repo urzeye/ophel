@@ -85,7 +85,8 @@ export class TabManager {
 
   constructor(adapter: SiteAdapter, settings: Settings["tab"]) {
     this.adapter = adapter
-    this.settings = settings
+    // 浅拷贝避免后续 setInterval 原地修改 renameInterval 污染 Zustand settings 对象
+    this.settings = { ...settings }
 
     // 绑定事件处理函数
     this.boundHandleMessage = this.handleMessage.bind(this)
@@ -114,7 +115,7 @@ export class TabManager {
       notificationRepeatCount: this.settings.notificationRepeatCount,
       notificationRepeatInterval: this.settings.notificationRepeatInterval,
     }
-    this.settings = settings
+    this.settings = { ...settings }
 
     if (
       oldNotificationSettings.showNotification !== this.settings.showNotification ||

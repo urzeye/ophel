@@ -655,18 +655,31 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     const userQuerySelector = adapter.getUserQuerySelector()
     if (!userQuerySelector) return
 
+    const hasAnchorInAddedNodes = (nodes: NodeList): boolean => {
+      for (const node of nodes) {
+        if (!(node instanceof Element)) continue
+        if (node.tagName === "A") return true
+        if (node.childElementCount > 0 && node.querySelector("a[href]") !== null) return true
+      }
+      return false
+    }
+
     const observer = new MutationObserver((mutations) => {
-      // 等待期内若仅有高频流式文本/节点变更则直接短路；
-      // 但 href/title 属性变更不会改变外层 textContent，必须失效受影响消息的普通文本快照。
+      // 等待期内若仅有高频流式文本/普通节点变更则直接短路；
+      // 但 href/title 属性变更或 childList 插入空文本 <a> 标记不会改变外层 textContent，必须失效受影响消息快照。
       if (renderTimeoutRef.current !== null) {
-        const attrMutations = mutations.filter((mutation) => mutation.type === "attributes")
-        if (attrMutations.length > 0) {
-          const attrChanged = collectChangedElements(
-            attrMutations,
+        const snapshotInvalidatingMutations = mutations.filter(
+          (mutation) =>
+            mutation.type === "attributes" ||
+            (mutation.type === "childList" && hasAnchorInAddedNodes(mutation.addedNodes)),
+        )
+        if (snapshotInvalidatingMutations.length > 0) {
+          const invalidatedElements = collectChangedElements(
+            snapshotInvalidatingMutations,
             userQuerySelector,
             QUICK_QUOTE_CHIP_ROW_SELECTOR,
           )
-          attrChanged.forEach((el) => {
+          invalidatedElements.forEach((el) => {
             if (el instanceof HTMLElement) {
               plainMessageSnapshotsRef.current.delete(el)
             }

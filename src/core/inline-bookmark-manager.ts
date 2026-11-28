@@ -230,8 +230,12 @@ export class InlineBookmarkManager {
   injectBookmarkIcons(options: { includeAdapterScan?: boolean } = {}) {
     if (this.displayMode === "hidden") return
 
-    this.lastInjectTimestamp = Date.now()
-    const candidates = this.getInlineBookmarkItems(options.includeAdapterScan ?? true)
+    const includeAdapterScan = options.includeAdapterScan ?? true
+    // 仅在包含完整适配器扫描时刷新兜底时间戳，避免大纲局部订阅触发持续重置 1200ms 生成期上限
+    if (includeAdapterScan) {
+      this.lastInjectTimestamp = Date.now()
+    }
+    const candidates = this.getInlineBookmarkItems(includeAdapterScan)
     if (candidates.length === 0) return
 
     const bookmarkStore = useBookmarkStore.getState()
@@ -269,9 +273,15 @@ export class InlineBookmarkManager {
         element.setAttribute(MARKER_ATTRIBUTE, "")
       }
 
-      // 2. 注入或就地更新图标：虚拟滚动复用节点或流式标题更新签名时就地更新，
-      // 避免 remove + insertBefore 拆建 DOM 引发全页 Observer 级联风暴。
-      const existingIcon = element.querySelector(`.${ICON_CLASS}`) as HTMLElement | null
+      // 2. 注入或就地更新图标：仅检查当前标题元素的直接子图标，避免误覆写嵌套子标题的图标；
+      // 若宿主克隆/重绘保留了 DOM 节点但丢失了点击事件（不在 iconPayloads 中），则移除重建并重绑事件。
+      let existingIcon = Array.from(element.children).find((child) =>
+        child.classList.contains(ICON_CLASS),
+      ) as HTMLElement | undefined
+      if (existingIcon && !this.iconPayloads.has(existingIcon)) {
+        existingIcon.remove()
+        existingIcon = undefined
+      }
       if (existingIcon) {
         const signatureUnchanged =
           this.injectedSignatures.get(element) === signature &&
@@ -491,14 +501,23 @@ export class InlineBookmarkManager {
       })
     }
 
+    const activeSourceId = this.outlineManager.getActiveSourceId()
     if (includeAdapterScan) {
       // 与 OutlineManager 的新对话页抑制保持一致：落地页欢迎内容命中的标题
       // 不是真实对话结构，不给它们注入收藏图标，避免产生永不匹配的垃圾书签。
       if (!this.adapter.isNewConversationLanding()) {
         pushItems(this.adapter.getInlineBookmarkItems(), "conversation")
       }
+      // 面板折叠/切 Tab 暂停大纲时，非对话文档源（如 Gemini Deep Research / Claude Artifact / NotebookLM）
+      // 直接从适配器按需拉取文档标题，保证页内收藏图标不滞后。
+      if (activeSourceId !== "conversation" && !this.outlineManager.getIsActive()) {
+        pushItems(
+          this.adapter.extractOutlineForSource(activeSourceId, 6, true, false),
+          activeSourceId,
+        )
+      }
     }
-    pushItems(this.outlineManager.getFlatItems(), this.outlineManager.getActiveSourceId())
+    pushItems(this.outlineManager.getFlatItems(), activeSourceId)
 
     return items
   }

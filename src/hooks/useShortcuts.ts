@@ -218,6 +218,7 @@ export function useShortcuts({
   // 展开/折叠大纲
   const toggleOutlineExpand = useCallback(() => {
     if (!outlineManager) return
+    outlineManager.ensureFresh()
     const state = outlineManager.getState()
     if (state.isAllExpanded) {
       outlineManager.collapseAll()
