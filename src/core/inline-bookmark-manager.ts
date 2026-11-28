@@ -38,6 +38,17 @@ const MARKER_ATTRIBUTE = "data-gh-inline-bookmark"
 const GLOBAL_STYLE_ID = "gh-inline-bookmark-global-styles"
 const SCOPED_STYLE_ID = "gh-inline-bookmark-scoped-styles"
 
+const IDLE_INJECT_DELAY_MS = 120
+// AI 流式生成期间等待标题稳定再刷新星标，避免逐字吐出标题时高频全量抽大纲
+const GENERATING_DEBOUNCE_DELAY_MS = 450
+const GENERATING_MAX_WAIT_MS = 1200
+
+interface InlineBookmarkIconPayload {
+  item: OutlineItem
+  sourceId: string
+  signature: string
+}
+
 export class InlineBookmarkManager {
   private outlineManager: OutlineManager
   private adapter: SiteAdapter
@@ -46,8 +57,14 @@ export class InlineBookmarkManager {
   private unsubscribeBookmarks: (() => void) | null = null
   private observer: MutationObserver | null = null
   private injectDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private injectScheduledDuringGeneration = false
+  private lastInjectTimestamp = 0
   private injectedSignatures = new WeakMap<Element, string>()
+  private iconPayloads = new WeakMap<HTMLElement, InlineBookmarkIconPayload>()
   private injectedRoots = new WeakSet<Node>()
+  private cachedSelectorPathname = ""
+  private cachedTargetSelector = ""
+  private cachedContentChangeSelector = ""
 
   constructor(
     outlineManager: OutlineManager,
@@ -213,8 +230,16 @@ export class InlineBookmarkManager {
   injectBookmarkIcons(options: { includeAdapterScan?: boolean } = {}) {
     if (this.displayMode === "hidden") return
 
+    this.lastInjectTimestamp = Date.now()
     const candidates = this.getInlineBookmarkItems(options.includeAdapterScan ?? true)
+    if (candidates.length === 0) return
+
     const bookmarkStore = useBookmarkStore.getState()
+    const siteInstanceKey = this.adapter.getSiteInstanceKey()
+    const legacySiteId = this.adapter.canClaimLegacySiteData()
+      ? this.adapter.getSiteId()
+      : undefined
+    const sessionIdCache = new Map<string, string>()
 
     for (let idx = 0; idx < candidates.length; idx++) {
       const { item, sourceId } = candidates[idx]
@@ -229,32 +254,46 @@ export class InlineBookmarkManager {
       }
 
       // 生成签名和检查是否已收藏
-      const sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
+      let sessionId = sessionIdCache.get(sourceId)
+      if (sessionId === undefined) {
+        sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
+        sessionIdCache.set(sourceId, sessionId)
+      }
       const signature = this.outlineManager.getSignature(item, sourceId)
       const isBookmarked =
-        bookmarkStore.getBookmarkId(
-          sessionId,
-          this.adapter.getSiteInstanceKey(),
-          signature,
-          this.adapter.canClaimLegacySiteData() ? this.adapter.getSiteId() : undefined,
-        ) !== null
+        bookmarkStore.getBookmarkId(sessionId, siteInstanceKey, signature, legacySiteId) !== null
 
-      // 2. 注入图标。虚拟滚动可能复用 DOM 元素承载不同消息，
-      // 所以不能只按元素去重，还要确认签名仍然一致。
+      // 2. 注入或就地更新图标：虚拟滚动复用节点或流式标题更新签名时就地更新，
+      // 避免 remove + insertBefore 拆建 DOM 引发全页 Observer 级联风暴。
       const existingIcon = element.querySelector(`.${ICON_CLASS}`) as HTMLElement | null
-      if (
-        existingIcon &&
-        this.injectedSignatures.get(element) === signature &&
-        existingIcon.dataset.signature === signature &&
-        existingIcon.dataset.sourceId === sourceId
-      ) {
+      if (existingIcon) {
+        const signatureUnchanged =
+          this.injectedSignatures.get(element) === signature &&
+          existingIcon.dataset.signature === signature &&
+          existingIcon.dataset.sourceId === sourceId
+
+        this.iconPayloads.set(existingIcon, { item, sourceId, signature })
+
+        if (!signatureUnchanged) {
+          existingIcon.dataset.signature = signature
+          existingIcon.dataset.sourceId = sourceId
+          existingIcon.dataset.level = String(item.level)
+          existingIcon.dataset.text = item.text
+          this.injectedSignatures.set(element, signature)
+        }
+
+        const hasBookmarkedClass = existingIcon.classList.contains(ICON_BOOKMARKED_CLASS)
+        if (isBookmarked !== hasBookmarkedClass) {
+          existingIcon.classList.toggle(ICON_BOOKMARKED_CLASS, isBookmarked)
+          existingIcon.replaceChildren(this.createStarSvgElement(isBookmarked))
+        }
         continue
       }
 
-      existingIcon?.remove()
-
       // 确保元素有 position: relative（通过 MARKER_ATTRIBUTE 选择器命中 scoped CSS）
-      element.setAttribute(MARKER_ATTRIBUTE, "")
+      if (!element.hasAttribute(MARKER_ATTRIBUTE)) {
+        element.setAttribute(MARKER_ATTRIBUTE, "")
+      }
 
       // 创建图标容器
       const iconWrapper = document.createElement("span")
@@ -266,16 +305,20 @@ export class InlineBookmarkManager {
 
       iconWrapper.replaceChildren(this.createStarSvgElement(isBookmarked))
 
-      // 数据与事件
+      // 数据与事件（通过 iconPayloads 读取最新条目，支持签名原地更新而无需重绑监听）
       iconWrapper.dataset.signature = signature
       iconWrapper.dataset.sourceId = sourceId
       iconWrapper.dataset.level = String(item.level)
       iconWrapper.dataset.text = item.text
+      this.iconPayloads.set(iconWrapper, { item, sourceId, signature })
 
       iconWrapper.addEventListener("click", (e) => {
         e.stopPropagation()
         e.preventDefault()
-        this.handleBookmarkClick(item, sourceId, signature, iconWrapper)
+        const payload = this.iconPayloads.get(iconWrapper)
+        if (payload) {
+          this.handleBookmarkClick(payload.item, payload.sourceId, payload.signature, iconWrapper)
+        }
       })
 
       element.insertBefore(iconWrapper, element.firstChild)
@@ -289,6 +332,10 @@ export class InlineBookmarkManager {
     if (!target) return
 
     this.observer = new MutationObserver((mutations) => {
+      // 非生成态且已有待执行定时器时直接短路，避免等待期内对每批 mutation 重复执行 DOM 选择器扫描
+      if (this.injectDebounceTimer !== null && !this.injectScheduledDuringGeneration) {
+        return
+      }
       if (this.hasRelevantMutation(mutations)) {
         this.scheduleInjectBookmarkIcons()
       }
@@ -311,24 +358,65 @@ export class InlineBookmarkManager {
       clearTimeout(this.injectDebounceTimer)
       this.injectDebounceTimer = null
     }
+    this.injectScheduledDuringGeneration = false
   }
 
   private scheduleInjectBookmarkIcons() {
-    if (this.displayMode === "hidden" || this.injectDebounceTimer !== null) return
+    if (this.displayMode === "hidden") return
+
+    const isGenerating = this.adapter.isGenerating?.() ?? false
+    if (!isGenerating) {
+      if (this.injectDebounceTimer !== null && !this.injectScheduledDuringGeneration) return
+      if (this.injectDebounceTimer !== null) {
+        clearTimeout(this.injectDebounceTimer)
+      }
+      this.injectScheduledDuringGeneration = false
+      this.injectDebounceTimer = setTimeout(() => {
+        this.injectDebounceTimer = null
+        this.injectBookmarkIcons()
+      }, IDLE_INJECT_DELAY_MS)
+      return
+    }
+
+    // 生成中采用防抖等待标题文本稳定（~450ms），同时以 1200ms 上限兜底长流式响应
+    const elapsedSinceLastInject = Date.now() - this.lastInjectTimestamp
+    if (this.injectDebounceTimer !== null) {
+      if (elapsedSinceLastInject >= GENERATING_MAX_WAIT_MS) {
+        return
+      }
+      clearTimeout(this.injectDebounceTimer)
+    }
+
+    this.injectScheduledDuringGeneration = true
     this.injectDebounceTimer = setTimeout(() => {
       this.injectDebounceTimer = null
+      this.injectScheduledDuringGeneration = false
       this.injectBookmarkIcons()
-    }, 120)
+    }, GENERATING_DEBOUNCE_DELAY_MS)
+  }
+
+  private ensureSelectorCache() {
+    const pathname = window.location?.pathname ?? ""
+    if (this.cachedTargetSelector && this.cachedSelectorPathname === pathname) return
+
+    this.cachedSelectorPathname = pathname
+    this.cachedTargetSelector = this.getInlineBookmarkTargetSelector()
+    this.cachedContentChangeSelector = this.getInlineBookmarkContentChangeSelector()
   }
 
   private hasRelevantMutation(mutations: MutationRecord[]): boolean {
-    const subtreeSelector = this.getInlineBookmarkTargetSelector()
-    const contentChangeSelector = this.getInlineBookmarkContentChangeSelector()
+    this.ensureSelectorCache()
+    const subtreeSelector = this.cachedTargetSelector
+    const contentChangeSelector = this.cachedContentChangeSelector
 
     return mutations.some((mutation) => {
       if (isIgnoredMutation(mutation, `.${ICON_CLASS}`)) return false
       if (this.nodeIsInsideInlineBookmarkContent(mutation.target, contentChangeSelector)) {
         return true
+      }
+
+      if (mutation.type === "characterData") {
+        return false
       }
 
       for (const node of mutation.addedNodes) {
@@ -536,6 +624,7 @@ export class InlineBookmarkManager {
     })
 
     this.injectedSignatures = new WeakMap()
+    this.iconPayloads = new WeakMap()
   }
 
   static cleanupInjectedArtifacts() {
@@ -585,6 +674,7 @@ export class InlineBookmarkManager {
 
     InlineBookmarkManager.cleanupInjectedArtifacts()
     this.injectedSignatures = new WeakMap()
+    this.iconPayloads = new WeakMap()
     this.injectedRoots = new WeakSet()
   }
 }
