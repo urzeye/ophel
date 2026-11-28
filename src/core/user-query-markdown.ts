@@ -168,16 +168,27 @@ export class UserQueryMarkdownRenderer {
       return
     }
 
-    const styleText = await this.getStyleText({
-      includeHighlight: targetHighlight,
-      includeMath: targetMath,
-    })
+    let styleText: string
+    let effectiveMath = targetMath
+    try {
+      styleText = await this.getStyleText({
+        includeHighlight: targetHighlight,
+        includeMath: targetMath,
+      })
+    } catch (error) {
+      console.warn("[UserQueryMarkdownRenderer] Failed to load styles, falling back:", error)
+      effectiveMath = this.globalStyleState.math
+      this.requestedGlobalStyle.math = effectiveMath
+      styleText = [targetHighlight ? getHighlightStyles() : "", getUserQueryMarkdownStyles()]
+        .filter(Boolean)
+        .join("\n")
+    }
     if (!this.enabled) return
 
     // 若 await 期间有更高样式需求进入，交由包含完整需求的最新一轮写入，避免旧快照反覆盖
     if (
       this.requestedGlobalStyle.highlight !== targetHighlight ||
-      this.requestedGlobalStyle.math !== targetMath
+      this.requestedGlobalStyle.math !== effectiveMath
     ) {
       return
     }
@@ -195,7 +206,7 @@ export class UserQueryMarkdownRenderer {
     this.globalStyleState = {
       base: true,
       highlight: targetHighlight,
-      math: targetMath,
+      math: effectiveMath,
     }
   }
 
@@ -226,16 +237,31 @@ export class UserQueryMarkdownRenderer {
       return
     }
 
-    const styleText = await this.getStyleText({
-      includeHighlight: targetHighlight,
-      includeMath: targetMath,
-    })
+    let styleText: string
+    let effectiveMath = targetMath
+    try {
+      styleText = await this.getStyleText({
+        includeHighlight: targetHighlight,
+        includeMath: targetMath,
+      })
+    } catch (error) {
+      console.warn("[UserQueryMarkdownRenderer] Failed to load shadow styles, falling back:", error)
+      effectiveMath = Boolean(this.injectedShadowRoots.get(shadowRoot)?.math)
+      const currentRequested = this.requestedShadowStyles.get(shadowRoot)
+      this.requestedShadowStyles.set(shadowRoot, {
+        highlight: Boolean(currentRequested?.highlight || targetHighlight),
+        math: effectiveMath,
+      })
+      styleText = [targetHighlight ? getHighlightStyles() : "", getUserQueryMarkdownStyles()]
+        .filter(Boolean)
+        .join("\n")
+    }
     if (!this.enabled) return
 
     const latestRequested = this.requestedShadowStyles.get(shadowRoot)
     if (
       latestRequested &&
-      (latestRequested.highlight !== targetHighlight || latestRequested.math !== targetMath)
+      (latestRequested.highlight !== targetHighlight || latestRequested.math !== effectiveMath)
     ) {
       return
     }
@@ -259,7 +285,7 @@ export class UserQueryMarkdownRenderer {
     }
     this.injectedShadowRoots.set(shadowRoot, {
       highlight: targetHighlight,
-      math: targetMath,
+      math: effectiveMath,
       listenerAttached: true,
     })
   }
@@ -355,8 +381,16 @@ export class UserQueryMarkdownRenderer {
 
   private getQuickTextSnapshot(element: Element): string {
     if (this.adapter.usesShadowDOM()) {
-      const shadowText = element.querySelector("ucs-fast-markdown")?.shadowRoot?.textContent
-      if (shadowText) return shadowText
+      const shadowRoot = element.querySelector("ucs-fast-markdown")?.shadowRoot
+      if (shadowRoot) {
+        // 仅读取内容容器文本，避免把 prepend 进 ShadowRoot 的 <style>（数十 KB CSS）混入快照
+        const contentRoot =
+          shadowRoot.querySelector(".gh-user-query-markdown") ||
+          shadowRoot.querySelector(".markdown-document")
+        if (contentRoot) {
+          return contentRoot.textContent || ""
+        }
+      }
     }
     return element.textContent || ""
   }

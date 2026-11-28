@@ -263,6 +263,12 @@ export class InlineBookmarkManager {
       const isBookmarked =
         bookmarkStore.getBookmarkId(sessionId, siteInstanceKey, signature, legacySiteId) !== null
 
+      // 确保元素有 position: relative（通过 MARKER_ATTRIBUTE 选择器命中 scoped CSS）；
+      // 放在原地复用分支前，防止宿主页重绘清掉容器属性但保留子元素时图标定位偏移
+      if (!element.hasAttribute(MARKER_ATTRIBUTE)) {
+        element.setAttribute(MARKER_ATTRIBUTE, "")
+      }
+
       // 2. 注入或就地更新图标：虚拟滚动复用节点或流式标题更新签名时就地更新，
       // 避免 remove + insertBefore 拆建 DOM 引发全页 Observer 级联风暴。
       const existingIcon = element.querySelector(`.${ICON_CLASS}`) as HTMLElement | null
@@ -288,11 +294,6 @@ export class InlineBookmarkManager {
           existingIcon.replaceChildren(this.createStarSvgElement(isBookmarked))
         }
         continue
-      }
-
-      // 确保元素有 position: relative（通过 MARKER_ATTRIBUTE 选择器命中 scoped CSS）
-      if (!element.hasAttribute(MARKER_ATTRIBUTE)) {
-        element.setAttribute(MARKER_ATTRIBUTE, "")
       }
 
       // 创建图标容器

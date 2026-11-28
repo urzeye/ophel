@@ -950,10 +950,16 @@ ${cssVars}
 
       const modeOrPreferenceChanged = this.mode !== nextMode || this.preference !== nextPreference
       const needsSystemHostCorrection = nextPreference === "system" && detectedMode !== nextMode
+      const bodyModeAligned = document.body?.dataset?.ghMode === nextMode
 
-      // 宿主页修改 body/html 无关 class/style 但主题模式与偏好未变化时直接跳过，
+      // 宿主页修改 body/html 无关 class/style 但主题模式、偏好与 body[data-gh-mode] 均未变化时直接跳过，
       // 避免反复改写 :root 数十个 CSS 变量、移动 Shadow <style> 与同步写 localStorage。
-      if (hasInitialReconciled && !modeOrPreferenceChanged && !needsSystemHostCorrection) {
+      if (
+        hasInitialReconciled &&
+        !modeOrPreferenceChanged &&
+        !needsSystemHostCorrection &&
+        bodyModeAligned
+      ) {
         return
       }
       hasInitialReconciled = true

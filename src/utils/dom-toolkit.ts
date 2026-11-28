@@ -777,13 +777,6 @@ class DOMToolkitClass {
           if (element.childElementCount > 0) {
             element.querySelectorAll(selector).forEach((node) => processNode(node, true))
           }
-        } else if (
-          addedNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE &&
-          (addedNode as DocumentFragment).childElementCount > 0
-        ) {
-          ;(addedNode as DocumentFragment)
-            .querySelectorAll(selector)
-            .forEach((node) => processNode(node, true))
         }
       } catch {}
     }

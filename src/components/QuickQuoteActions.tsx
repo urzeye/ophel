@@ -481,6 +481,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       const knownElements = knownUserMessageElementsRef.current
       const knownKeys = knownUserMessageKeysRef.current
       const plainMessageSnapshots = plainMessageSnapshotsRef.current
+      const usesShadowDOM = adapter.usesShadowDOM()
       const messageSnapshots: Array<{
         message: HTMLElement
         visibleText: string
@@ -493,8 +494,10 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         if (!(message instanceof HTMLElement)) return
 
         const rawText = message.textContent || ""
-        // 历史已验证不含引用标记的普通提问且文本未变更时直接跳过，避免长对话每轮对旧消息重复 cloneNode 提取文本
+        // 历史已验证不含引用标记的普通提问且文本未变更时直接跳过，避免长对话每轮对旧消息重复 cloneNode 提取文本；
+        // Shadow DOM 站点（如 Gemini Enterprise）真实文本在 ShadowRoot 内，外层 textContent 恒空，不走该快路径。
         if (
+          !usesShadowDOM &&
           hasRenderedOnceRef.current &&
           knownElements.has(message) &&
           !message.dataset.ghQuickQuoteRefs &&
@@ -613,7 +616,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         knownElements.add(message)
         knownKeys.add(scopeKey)
         const entries = markerEntriesByMessage.get(message) || []
-        if (entries.length === 0 && !message.dataset.ghQuickQuoteRefs) {
+        if (!usesShadowDOM && entries.length === 0 && !message.dataset.ghQuickQuoteRefs) {
           plainMessageSnapshots.set(message, rawText)
         } else {
           plainMessageSnapshots.delete(message)
@@ -653,12 +656,36 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     if (!userQuerySelector) return
 
     const observer = new MutationObserver((mutations) => {
-      // 已在 100ms 调度等待期内时直接短路，避免重复扫描 mutations
-      if (renderTimeoutRef.current !== null) return
+      // 等待期内若仅有高频流式文本/节点变更则直接短路；
+      // 但 href/title 属性变更不会改变外层 textContent，必须失效受影响消息的普通文本快照。
+      if (renderTimeoutRef.current !== null) {
+        const attrMutations = mutations.filter((mutation) => mutation.type === "attributes")
+        if (attrMutations.length > 0) {
+          const attrChanged = collectChangedElements(
+            attrMutations,
+            userQuerySelector,
+            QUICK_QUOTE_CHIP_ROW_SELECTOR,
+          )
+          attrChanged.forEach((el) => {
+            if (el instanceof HTMLElement) {
+              plainMessageSnapshotsRef.current.delete(el)
+            }
+          })
+        }
+        return
+      }
       // 引用标记只存在于用户消息，AI 逐字输出和我们自己的 chip 不需要重扫历史。
-      if (
-        collectChangedElements(mutations, userQuerySelector, QUICK_QUOTE_CHIP_ROW_SELECTOR).size > 0
-      ) {
+      const changedElements = collectChangedElements(
+        mutations,
+        userQuerySelector,
+        QUICK_QUOTE_CHIP_ROW_SELECTOR,
+      )
+      if (changedElements.size > 0) {
+        changedElements.forEach((el) => {
+          if (el instanceof HTMLElement) {
+            plainMessageSnapshotsRef.current.delete(el)
+          }
+        })
         debouncedRender()
       }
     })

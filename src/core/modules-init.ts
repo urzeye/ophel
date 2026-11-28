@@ -560,7 +560,8 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
 export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   const { adapter, siteId } = ctx
   const siteSettingsKey = adapter.getSiteSettingsKey()
-  const initialSettings = getSettingsState()
+  // 使用 initCoreModules 初始化各模块时所用的 ctx.settings 作为差量基线，避免异步初始化窗口内漏掉变更
+  const initialSettings = ctx.settings
   let lastLanguage = initialSettings.language
   let lastPageWidthKey = JSON.stringify(getSitePageWidth(initialSettings, siteSettingsKey))
   let lastUserQueryWidthKey = JSON.stringify(

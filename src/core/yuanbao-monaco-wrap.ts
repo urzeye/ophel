@@ -1,6 +1,8 @@
 const YUANBAO_HOSTNAME = "yuanbao.tencent.com"
 const YUANBAO_CANVAS_SELECTOR = "#yuanbao-canvas-container, #yb-canvas-container"
-const YUANBAO_MONACO_EDITOR_SELECTOR = `${YUANBAO_CANVAS_SELECTOR} .monaco-editor`
+// 显式展开两个容器的后代选择器，避免 CSS 逗号优先级低于后代组合符导致漏匹配 #yuanbao-canvas-container .monaco-editor
+const YUANBAO_MONACO_EDITOR_SELECTOR =
+  "#yuanbao-canvas-container .monaco-editor, #yb-canvas-container .monaco-editor"
 
 interface MonacoEditorWrapOptions {
   wordWrap: "on"
@@ -156,8 +158,11 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
 
   const hasCanvasOrMonacoNode = (node: Node): boolean => {
     if (!isHTMLElement(node)) return false
+    if (node.matches(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`)) {
+      return true
+    }
     return (
-      node.matches(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) ||
+      node.childElementCount > 0 &&
       node.querySelector(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) !== null
     )
   }
