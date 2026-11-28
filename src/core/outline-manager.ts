@@ -127,7 +127,8 @@ export class OutlineManager {
   // 生成状态追踪（用于检测生成完成后刷新）
   private wasGenerating: boolean = false
   private postGenerationScheduled: boolean = false // 防止重复触发
-  private pendingPostGenerationRefresh: boolean = false // 切 Tab 时暂存待刷新标记
+  private pendingPostGenerationRefresh: boolean = false // 切 Tab / 面板折叠 / 页面后台时暂存待重建标记
+  private pendingForegroundRefresh: boolean = false // 页面后台期间错过的轻量刷新标记
 
   // 兜底方案：基于内容变化检测
   private lastTreeChangeTime: number = 0
@@ -136,6 +137,7 @@ export class OutlineManager {
 
   // 使用方激活状态（只有至少一个入口需要实时大纲时才监听）
   private isActive: boolean = false
+  private isPageVisible: boolean = typeof document === "undefined" ? true : !document.hidden
   private activeConsumers = new Set<OutlineActiveConsumer>()
 
   // 防止 refresh 期间书签更新触发循环调用
@@ -154,6 +156,7 @@ export class OutlineManager {
 
   // 需要手动释放的资源
   private boundHandleMessage = (event: MessageEvent) => this.handleMessage(event)
+  private boundHandleVisibilityChange = () => this.handleVisibilityChange()
   private unsubscribeBookmarks: (() => void) | null = null
   private destroyed = false
 
@@ -173,18 +176,26 @@ export class OutlineManager {
     // 从设置中读取保存的层级
     this.expandLevel = settings.expandLevel ?? 6
 
-    // Listen to monitor messages
+    // Listen to monitor messages & tab visibility
     window.addEventListener("message", this.boundHandleMessage)
+    document.addEventListener("visibilitychange", this.boundHandleVisibilityChange)
 
     // 订阅 bookmarks-store，当书签变化时刷新大纲
     this.unsubscribeBookmarks = useBookmarkStore.subscribe(() => {
-      // 只有在激活状态下才刷新，避免不必要的计算
-      if (this.isActive) {
+      // 只有在激活且页面可见时才实时刷新；页面后台时暂存标记，切回前台再补刷
+      if (this.isActive && this.isPageVisible) {
         this.refresh()
+      } else if (this.isActive) {
+        this.pendingForegroundRefresh = true
       }
     })
 
     // 不在构造函数中启动 auto-update，由 setActive 控制
+  }
+
+  /** 当前是否处于实时保鲜状态（至少有一个活跃消费方且标签页在前台） */
+  getIsActive(): boolean {
+    return this.isActive && this.isPageVisible
   }
 
   // 设置 Tab 激活状态（由 OutlineTab 调用）
@@ -212,20 +223,52 @@ export class OutlineManager {
     const shouldRefreshOnActivation =
       !wasActive || (consumer === "outlineTab" && active && !wasConsumerActive)
 
-    if (!this.isActive || !shouldRefreshOnActivation) return
+    if (!this.isActive || !this.isPageVisible || !shouldRefreshOnActivation) return
 
-    // 切回时如果有待处理的生成完成刷新，立即执行
+    // 切回时如果有待处理的生成完成刷新，立即重建
     if (this.pendingPostGenerationRefresh) {
       this.pendingPostGenerationRefresh = false
       this.treeKey = ""
     }
+    this.pendingForegroundRefresh = false
 
-    this.refresh()
+    // 同步立即刷新，避免面板从折叠态滑出时短暂闪现旧大纲
+    this.refresh(undefined, true)
+  }
+
+  private handleVisibilityChange() {
+    if (this.destroyed) return
+
+    const nextVisible = !document.hidden
+    if (nextVisible === this.isPageVisible) return
+
+    this.isPageVisible = nextVisible
+    this.updateAutoUpdateState()
+
+    if (!nextVisible) {
+      // 切入后台时取消待执行的防抖刷新，避免后台空扫
+      if (this.refreshDebounceTimer) {
+        clearTimeout(this.refreshDebounceTimer)
+        this.refreshDebounceTimer = null
+        this.pendingForegroundRefresh = true
+      }
+      return
+    }
+
+    // 切回前台时：仅当有活跃消费方时立即同步补刷；否则保留 pending 标记留待面板展开时消费
+    if (!this.isActive) return
+
+    if (this.pendingPostGenerationRefresh) {
+      this.pendingPostGenerationRefresh = false
+      this.treeKey = ""
+    }
+    this.pendingForegroundRefresh = false
+    this.refresh(undefined, true)
   }
 
   // 根据条件启动/停止自动更新
   private updateAutoUpdateState() {
-    // 只有当：大纲功能开启 AND 自动更新开启 AND Tab 处于激活状态 时才启用 Observer
+    // 只有当：大纲功能开启 AND 自动更新开启 AND 存在活跃入口 AND 页面在前台 时才启用 Observer
     const shouldEnable = this.shouldEnableAutoUpdate()
 
     // 避免不必要的 start/stop：只有状态需要变化时才操作
@@ -244,6 +287,7 @@ export class OutlineManager {
 
     const shouldObserveSources =
       this.settings.enabled &&
+      this.isPageVisible &&
       (this.isActive || this.getNavigationContext() !== null) &&
       this.siteAdapter.supportsDynamicOutlineSources()
 
@@ -286,8 +330,10 @@ export class OutlineManager {
     // 的放宽校验一致）；这两类事件仅触发一次刷新，无安全风险，按类型放行
     if (type === EVENT_OUTLINE_DATA_UPDATED) {
       // 适配器从站外数据源（如 DeepSeek 历史消息接口）补齐了大纲数据
-      if (this.isActive) {
+      if (this.isActive && this.isPageVisible) {
         this.refresh()
+      } else if (this.isActive) {
+        this.pendingForegroundRefresh = true
       }
       return
     }
@@ -296,10 +342,10 @@ export class OutlineManager {
       // 程序化跳转完成后错峰刷新：仅当树里存在未挂载且无缓存位置的条目
       // （虚拟滚动 + 外部数据回填）才有意义，普通站点不受影响。
       // 必须用 immediate 绕过全局防抖，否则多次探测会被合并成一次过早的扫描
-      if (this.isActive && this.hasPositionlessOutlineNodes()) {
+      if (this.isActive && this.isPageVisible && this.hasPositionlessOutlineNodes()) {
         for (const delay of this.JUMP_REFRESH_DELAYS) {
           setTimeout(() => {
-            if (this.destroyed || !this.isActive) return
+            if (this.destroyed || !this.isActive || !this.isPageVisible) return
             this.refresh(undefined, true)
           }, delay)
         }
@@ -315,13 +361,17 @@ export class OutlineManager {
       }
     } else if (type === EVENT_MONITOR_COMPLETE) {
       this.stopAutoUpdate()
-      // Final refresh
-      this.refresh()
+      // Final refresh：后台或面板折叠时延后到恢复可见时重建
+      if (this.isActive && this.isPageVisible) {
+        this.refresh()
+      } else {
+        this.pendingPostGenerationRefresh = true
+      }
     }
   }
 
   private shouldEnableAutoUpdate(): boolean {
-    return this.settings.enabled && this.settings.autoUpdate && this.isActive
+    return this.settings.enabled && this.settings.autoUpdate && this.isActive && this.isPageVisible
   }
 
   private shouldEnablePeriodicOutlineRefreshFallback(): boolean {
@@ -447,8 +497,8 @@ export class OutlineManager {
       // 生成完成后延迟 500ms 再刷新，确保 DOM 稳定
       setTimeout(() => {
         this.postGenerationScheduled = false
-        if (!this.isActive) {
-          // Tab 已切走，标记为待刷新，切回时再执行
+        if (!this.isActive || !this.isPageVisible) {
+          // Tab 已切走、面板折叠或页面切入后台，标记为待刷新，恢复可见时再执行
           this.pendingPostGenerationRefresh = true
           return
         }
@@ -476,6 +526,10 @@ export class OutlineManager {
       // 设置兜底计时器：如果 3 秒内没有新变化，触发强制刷新
       this.fallbackRefreshTimer = setTimeout(() => {
         this.fallbackRefreshTimer = null
+        if (!this.isActive || !this.isPageVisible) {
+          this.pendingPostGenerationRefresh = true
+          return
+        }
         // 确保确实 3 秒没有变化
         if (Date.now() - this.lastTreeChangeTime >= OutlineManager.FALLBACK_DELAY - 100) {
           // 只有 treeKey 没有自然更新时才强制重建，避免打断正常状态恢复
@@ -501,6 +555,7 @@ export class OutlineManager {
     this.destroyed = true
 
     window.removeEventListener("message", this.boundHandleMessage)
+    document.removeEventListener("visibilitychange", this.boundHandleVisibilityChange)
     this.unsubscribeBookmarks?.()
     this.unsubscribeBookmarks = null
 

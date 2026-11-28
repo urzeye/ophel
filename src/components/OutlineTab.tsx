@@ -684,13 +684,6 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   const isPanelVisibleRef = useRef(isPanelVisible)
   isPanelVisibleRef.current = isPanelVisible
   const triggerScrollSyncRef = useRef<(() => void) | null>(null)
-
-  // 面板从边缘折叠态恢复可见时，立刻补同步一次大纲高亮
-  useEffect(() => {
-    if (isPanelVisible) {
-      triggerScrollSyncRef.current?.()
-    }
-  }, [isPanelVisible])
   // 获取设置 - 使用 Zustand Store
   const { settings } = useSettingsStore()
   const currentSettings = settings
@@ -794,13 +787,16 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     hasData: false,
   })
 
-  // Tab 激活状态管理：挂载时激活，卸载时取消
+  // Tab 激活状态管理：跟随面板可见性启停；从折叠态滑出恢复可见时先同步刷新大纲再同步滚动高亮
   useEffect(() => {
-    manager.setActive(true)
+    manager.setActive(isPanelVisible)
+    if (isPanelVisible) {
+      triggerScrollSyncRef.current?.()
+    }
     return () => {
       manager.setActive(false)
     }
-  }, [manager])
+  }, [manager, isPanelVisible])
 
   // 监听并执行搜索聚焦
   useEffect(() => {
@@ -1707,7 +1703,13 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
           maxHeadingLevel: getConversationCopyHeadingLevel(expandLevel, showUserQueries),
         })
       } else {
-        result = createOutlineTextFromOutlineTree(tree, {
+        // 面板折叠态暂停了后台刷新，导出非对话大纲源前先同步保底刷新
+        let currentTree = tree
+        if (!manager.getIsActive()) {
+          manager.refresh(undefined, true)
+          currentTree = manager.getTree()
+        }
+        result = createOutlineTextFromOutlineTree(currentTree, {
           includeUserQueries: showUserQueries,
           isIncluded: (node) => visibleMap[node.index ?? -1] ?? true,
         })
@@ -1732,6 +1734,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     conversationManager,
     expandLevel,
     isCopyingFullOutline,
+    manager,
     showUserQueries,
     tree,
     visibleMap,
