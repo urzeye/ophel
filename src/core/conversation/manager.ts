@@ -712,6 +712,7 @@ export class ConversationManager {
     this.pruneSyncReview(new Set(this.siteAdapter.getConversationList().map((item) => item.id)))
     const review = this.getSyncReview()
     if (!review || review.context !== context || this.syncTask || this.destroyed) return 0
+    this.flushObservedConversationChanges()
     const candidates = new Set(review.missingIds)
     const conversations = this.getAllConversations()
     const targets = Array.from(new Set(ids))
@@ -747,6 +748,7 @@ export class ConversationManager {
   undoMissingConversationCleanup = (): number => {
     const review = this.getSyncReview()
     if (!review || this.syncTask || this.destroyed || this.cleanupUndo.length === 0) return 0
+    this.flushObservedConversationChanges()
     const conversations = this.getAllConversations()
     const folderIds = new Set(this.folders.map((folder) => folder.id))
     const tagIds = new Set(this.tags.map((tag) => tag.id))
@@ -1488,6 +1490,7 @@ export class ConversationManager {
 
   deleteFolder(id: string) {
     if (id === "inbox") return // 禁止删除 inbox
+    this.flushObservedConversationChanges()
     const wasSyncTarget = getConversationsStore().lastUsedFolderId === id
 
     // 将对话移动到 inbox
@@ -1540,6 +1543,8 @@ export class ConversationManager {
       }
     }
 
+    this.flushObservedConversationChanges()
+
     const targets = uniqueIds
       .map((id): ConversationDeleteTarget | null => {
         const conv = this.conversations[id]
@@ -1584,6 +1589,12 @@ export class ConversationManager {
     let remoteSuccessCount = 0
     let remoteFailedCount = 0
     const results: ConversationDeleteResult[] = []
+
+    // 远程删除 await 期间侧边栏 Observer 可能再次缓冲待删记录，删前剔除避免微批刷新复活已删对话
+    uniqueIds.forEach((id) => {
+      this.pendingObservedUpserts.delete(id)
+      this.pendingObservedUpdates.delete(this.getConversationStorageKey(id))
+    })
 
     uniqueIds.forEach((id) => {
       const exists = Boolean(this.conversations[id])
@@ -1634,10 +1645,12 @@ export class ConversationManager {
   }
 
   moveConversation(id: string, targetFolderId: string) {
+    this.flushObservedConversationChanges()
     getConversationsStore().moveToFolder(this.getConversationStorageKey(id), targetFolderId)
   }
 
   moveConversations(ids: string[], targetFolderId: string) {
+    this.flushObservedConversationChanges()
     getConversationsStore().moveConversations(
       ids.map((id) => this.getConversationStorageKey(id)),
       targetFolderId,
@@ -1663,16 +1676,19 @@ export class ConversationManager {
   }
 
   deleteTag(tagId: string) {
+    this.flushObservedConversationChanges()
     getTagsStore().deleteTag(tagId)
     // 从所有对话中移除该标签引用
     getConversationsStore().removeTagFromAll(tagId)
   }
 
   setConversationTags(convId: string, tagIds: string[]) {
+    this.flushObservedConversationChanges()
     getConversationsStore().setConversationTags(this.getConversationStorageKey(convId), tagIds)
   }
 
   setConversationsTags(updates: Record<string, string[]>) {
+    this.flushObservedConversationChanges()
     const mapped: Record<string, string[]> = {}
     for (const [convId, tagIds] of Object.entries(updates)) {
       mapped[this.getConversationStorageKey(convId)] = tagIds
@@ -1683,10 +1699,12 @@ export class ConversationManager {
   // ================= Conversation Operations Extended =================
 
   togglePin(convId: string): boolean {
+    this.flushObservedConversationChanges()
     return getConversationsStore().togglePin(this.getConversationStorageKey(convId))
   }
 
   setConversationsPinned(ids: string[], pinned: boolean) {
+    this.flushObservedConversationChanges()
     getConversationsStore().setPinnedFor(
       ids.map((id) => this.getConversationStorageKey(id)),
       pinned,
@@ -1695,6 +1713,7 @@ export class ConversationManager {
 
   renameConversation(convId: string, newTitle: string) {
     if (newTitle) {
+      this.flushObservedConversationChanges()
       getConversationsStore().updateConversation(this.getConversationStorageKey(convId), {
         title: newTitle,
       })
@@ -1702,6 +1721,7 @@ export class ConversationManager {
   }
 
   updateConversation(convId: string, updates: Partial<Conversation>) {
+    this.flushObservedConversationChanges()
     getConversationsStore().updateConversation(this.getConversationStorageKey(convId), updates)
   }
 
@@ -2159,6 +2179,7 @@ export class ConversationManager {
   }
 
   private resolveConversationForExport(convId: string): Conversation | null {
+    this.flushObservedConversationChanges()
     const existing = this.conversations[convId]
     const currentInfo = this.siteAdapter.getCurrentConversationInfo()
 

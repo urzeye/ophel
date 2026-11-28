@@ -158,16 +158,29 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   const foldersStoreSnapshot = useFoldersStore((state) => state.folders)
   const tagsStoreSnapshot = useTagsStore((state) => state.tags)
 
-  // 仅用于同步或显式操作后刷新非 Store 派生数据（如侧边栏 DOM 顺序）
+  // 仅用于同步、异步身份（cid）就绪或显式操作后刷新非 Store 派生数据
   const [refreshTick, setRefreshTick] = useState(0)
+  const lastConversationsSnapshotRef = useRef(conversationsStoreSnapshot)
+  lastConversationsSnapshotRef.current = conversationsStoreSnapshot
+
+  useEffect(() => {
+    return manager.onDataChange(() => {
+      // Store 引用已变时 Zustand 订阅本身会触发重渲染，无需重复刷新；
+      // 仅在 Store 引用未变但异步账号/团队身份（cid）就绪或侧边栏顺序变更时触发视图重算。
+      if (useConversationsStore.getState().conversations === lastConversationsSnapshotRef.current) {
+        setRefreshTick((prev) => prev + 1)
+      }
+    })
+  }, [manager])
 
   // 直接从 Zustand Store 派生当前站点数据，避免维护重复 useState 并触发双重浅拷贝与排序
   const folders = foldersStoreSnapshot
   const tags = tagsStoreSnapshot
   const conversations = useMemo(() => {
     void conversationsStoreSnapshot
+    void refreshTick
     return manager.getAllConversations()
-  }, [manager, conversationsStoreSnapshot])
+  }, [manager, conversationsStoreSnapshot, refreshTick])
   const lastUsedFolderId = useMemo(() => {
     void foldersStoreSnapshot
     void lastUsedFolderIdStoreSnapshot
