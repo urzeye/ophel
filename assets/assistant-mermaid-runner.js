@@ -302,12 +302,12 @@
       if (!previewElement) {
         // 容器已被宿主页面重绘移除时，视为过期请求而不是实际渲染失败。
         postResponse(requestId, true)
-        return
+        return false
       }
 
       if (!isLatestRequest(previewElement, requestId)) {
         postResponse(requestId, true)
-        return
+        return false
       }
 
       const mermaid = getMermaid()
@@ -347,15 +347,36 @@
       })
 
       postResponse(requestId, true)
+      return true
     } catch (error) {
       postResponse(requestId, false, error instanceof Error ? error.message : String(error))
+      return true
     }
   }
 
   function yieldToNextFrame() {
     return new Promise((resolve) => {
       if (typeof window.requestAnimationFrame === "function" && !document.hidden) {
-        window.requestAnimationFrame(() => window.setTimeout(resolve, 0))
+        let settled = false
+        let rafId = null
+        let fallbackTimerId = null
+        const finish = () => {
+          if (settled) return
+          settled = true
+          if (rafId !== null && typeof window.cancelAnimationFrame === "function") {
+            window.cancelAnimationFrame(rafId)
+          }
+          if (fallbackTimerId !== null) {
+            window.clearTimeout(fallbackTimerId)
+          }
+          resolve()
+        }
+        // 与 64ms 定时器竞速：若 rAF 派发前用户切后台/最小化窗口，自动释放串行 renderQueue 防死锁
+        fallbackTimerId = window.setTimeout(finish, 64)
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null
+          window.setTimeout(finish, 0)
+        })
         return
       }
       window.setTimeout(resolve, 0)
@@ -363,7 +384,7 @@
   }
 
   // 初始化主题与渲染必须串行，避免页面增强和导出使用不同主题时互相污染；
-  // 多图表连续渲染时在任务间让出一帧，防止连续同步重排冻结页面交互。
+  // 仅当本次确实执行了 Mermaid 渲染时在任务间让出一帧，跳过已过期请求的无效等待。
   let renderQueue = Promise.resolve()
   window.addEventListener("message", (event) => {
     const payload = event.data
@@ -373,6 +394,8 @@
     if (event.source !== window && payload?.type !== REQUEST_EVENT) return
     if (payload?.type !== REQUEST_EVENT) return
 
-    renderQueue = renderQueue.then(() => renderMermaid(payload)).then(yieldToNextFrame)
+    renderQueue = renderQueue
+      .then(() => renderMermaid(payload))
+      .then((didRender) => (didRender ? yieldToNextFrame() : undefined))
   })
 })()

@@ -482,13 +482,16 @@ export class AssistantMermaidRenderer {
       attributeFilter: ["class", "dark-theme", "data-theme"],
     })
 
+    const codeContainerSelector =
+      "code-block, ms-code-block, pre, code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer"
+
     const contentObserver = new MutationObserver((mutations) => {
       // 保留 characterData 以兼容单文本节点原地追加代码块源码的站点，
-      // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块内的 characterData。
+      // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块容器内的 characterData。
       const relevantMutations = mutations.filter((mutation) => {
         if (mutation.type !== "characterData") return true
         const parent = mutation.target.parentElement
-        return Boolean(parent?.closest("pre, code, [data-language], [data-test-language]"))
+        return Boolean(parent?.closest(codeContainerSelector))
       })
       if (relevantMutations.length === 0) return
 
@@ -624,6 +627,9 @@ export class AssistantMermaidRenderer {
 
   private rescan() {
     if (document.hidden || !document.hasFocus()) return
+    // Shadow DOM 站点生成期间直接跳过 2s 周期重扫（下个 2s 周期会自动复查），
+    // 避免把 N 条历史回复全量入队并触发 N 次全页递归 isGenerating() 扫描与 deferral timer。
+    if (this.isSiteGenerating()) return
 
     const selector = this.getAssistantSelector()
     if (!selector) return
@@ -647,10 +653,12 @@ export class AssistantMermaidRenderer {
       this.responseUpdateTimer = null
       if (!this.enabled) return
 
+      // 每个批次只检测一次生成态，避免 Gemini Enterprise 等 Shadow DOM 站点对同批 N 条回复重复递归扫描全页
+      const isGenerating = this.isSiteGenerating()
       let processed = 0
       for (const element of this.pendingResponses) {
         this.pendingResponses.delete(element)
-        if (element.isConnected) this.processResponseElement(element)
+        if (element.isConnected) this.processResponseElement(element, isGenerating)
         if (++processed >= RESPONSES_PER_BATCH) break
       }
       // 长历史分批处理并让出主线程；持续输出不会反复重置定时器、饿死待处理内容。
@@ -669,14 +677,15 @@ export class AssistantMermaidRenderer {
     this.generationDeferralTimers.set(response, timer)
   }
 
-  private processResponseElement(element: Element) {
+  private processResponseElement(element: Element, isGenerating?: boolean) {
     if (!this.enabled || this.adapter.getAssistantMermaidSupportMode() !== "fallback") {
       return
     }
 
     // 在扫描整条回复的代码块之前先判断生成态：流式输出期间直接延后，
     // 避免每 200ms 重复遍历所有 <pre><code> 并提取大段代码文本。
-    if (this.isSiteGenerating()) {
+    const generating = isGenerating ?? this.isSiteGenerating()
+    if (generating) {
       this.deferResponseUntilGenerationSettled(element)
       return
     }
@@ -688,7 +697,7 @@ export class AssistantMermaidRenderer {
 
     const blocks = this.adapter.getAssistantMermaidBlocks(element as ParentNode)
     blocks.forEach(({ element: block, source }) => {
-      void this.processMermaidBlock(block, source, element)
+      void this.processMermaidBlock(block, source, element, generating)
     })
   }
 
@@ -701,7 +710,12 @@ export class AssistantMermaidRenderer {
     }
   }
 
-  private async processMermaidBlock(block: HTMLElement, source: string, response: Element) {
+  private async processMermaidBlock(
+    block: HTMLElement,
+    source: string,
+    response: Element,
+    isGenerating?: boolean,
+  ) {
     if (!this.enabled || !block.isConnected) return
 
     const blockRoot = block.getRootNode()
@@ -729,7 +743,7 @@ export class AssistantMermaidRenderer {
     // 流式输出期间源码持续增长：现在渲染必然很快过期，且不完整源码大多
     // parse 失败，每个批次都重渲染是流式期间的主要开销。延迟到生成结束后
     // 再渲染（定时器触发时重新入队，若仍在生成会继续顺延）。
-    if (this.isSiteGenerating()) {
+    if (isGenerating ?? this.isSiteGenerating()) {
       this.deferResponseUntilGenerationSettled(response)
       return
     }
@@ -761,7 +775,7 @@ export class AssistantMermaidRenderer {
           previewId,
           source: renderSource,
           theme,
-          allowShadowLookup: this.adapter.usesShadowDOM(),
+          allowShadowLookup: this.adapter.usesShadowDOM() || blockRoot instanceof ShadowRoot,
         },
         this.runtimeController.signal,
       )
@@ -770,6 +784,10 @@ export class AssistantMermaidRenderer {
         return
       }
       if (preview.getAttribute(PREVIEW_TOKEN_ATTR) !== requestId) {
+        return
+      }
+      // 若 runner 未命中容器返回静默成功而实际未注入 SVG，绝不隐藏原代码块造成白屏
+      if (!preview.querySelector("svg")) {
         return
       }
 
