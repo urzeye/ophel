@@ -50,6 +50,7 @@ import { usePromptsStore } from "~stores/prompts-store"
 import { APP_DISPLAY_NAME, APP_VERSION } from "~utils/config"
 import { DEFAULT_SETTINGS, getSiteTheme, type Prompt } from "~utils/storage"
 import {
+  EVENT_CLEAR_ALL_DATA,
   EVENT_EXTENSION_UPDATE_AVAILABLE,
   EVENT_PAGE_URL_CHANGE,
   MSG_CLEAR_ALL_DATA,
@@ -2751,25 +2752,37 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   }, [promptManager, conversationManager, outlineManager])
 
   useEffect(() => {
-    if (!conversationManager || typeof chrome === "undefined") return
+    if (!conversationManager) return
 
+    const discardOnClearAll = () => {
+      // 清空存储前（扩展广播或油猴同页事件）必须丢弃未刷盘的 120ms 缓冲并停用观测，避免旧对话复活
+      conversationManager.destroy({ discardPending: true })
+    }
+
+    window.addEventListener(EVENT_CLEAR_ALL_DATA, discardOnClearAll)
+
+    const hasRuntimeMessage = typeof chrome !== "undefined" && Boolean(chrome.runtime?.onMessage)
     const handler = (
       message: { type?: string } | undefined,
       _sender: chrome.runtime.MessageSender,
       sendResponse: (response: { success: boolean }) => void,
     ) => {
       if (message?.type === MSG_CLEAR_ALL_DATA) {
-        // extension-bootstrap 可能已先一步清空 Store，此处必须丢弃未刷盘的 120ms 缓冲避免旧对话复活
-        conversationManager.destroy({ discardPending: true })
+        discardOnClearAll()
         sendResponse({ success: true })
         return true
       }
       return false
     }
 
-    chrome.runtime.onMessage.addListener(handler)
+    if (hasRuntimeMessage) {
+      chrome.runtime.onMessage.addListener(handler)
+    }
     return () => {
-      chrome.runtime.onMessage.removeListener(handler)
+      window.removeEventListener(EVENT_CLEAR_ALL_DATA, discardOnClearAll)
+      if (hasRuntimeMessage) {
+        chrome.runtime.onMessage.removeListener(handler)
+      }
     }
   }, [conversationManager])
 

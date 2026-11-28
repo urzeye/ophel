@@ -100,7 +100,9 @@ export class UserQueryMarkdownRenderer {
   // 避免定时重扫对未变化的历史提问重复执行 cloneNode/htmlToMarkdown 和正则匹配
   private checkedTextSnapshots = new WeakMap<Element, string>()
   private stopWatch: (() => void) | null = null
+  private initialRescanTimer: number | null = null
   private rescanTimer: number | null = null
+  private destroyed = false
   private injectedShadowRoots = new WeakMap<
     ShadowRoot,
     { math: boolean; listenerAttached: boolean }
@@ -209,7 +211,7 @@ export class UserQueryMarkdownRenderer {
     }
 
     void this.loadMathStyles().then((mathCss) => {
-      if (!this.enabled || !mathCss) return
+      if (this.destroyed || !this.enabled || !mathCss) return
       let targetStyle = document.getElementById(STYLE_ID)
       if (!targetStyle) {
         targetStyle = document.createElement("style")
@@ -266,7 +268,7 @@ export class UserQueryMarkdownRenderer {
     }
 
     void this.loadMathStyles().then((mathCss) => {
-      if (!this.enabled || !mathCss) return
+      if (this.destroyed || !this.enabled || !mathCss) return
       let targetStyle = shadowRoot.querySelector(`#${STYLE_ID}`) as HTMLStyleElement | null
       if (!targetStyle) {
         targetStyle = document.createElement("style")
@@ -329,14 +331,15 @@ export class UserQueryMarkdownRenderer {
   private startRescanTimer() {
     if (this.rescanTimer) return
 
-    // 初始延迟后执行首次扫描
-    setTimeout(() => {
-      if (this.enabled) this.rescan()
+    // 初始延迟后执行首次扫描（保存句柄以便 stop/destroy 时清理）
+    this.initialRescanTimer = window.setTimeout(() => {
+      this.initialRescanTimer = null
+      if (!this.destroyed && this.enabled) this.rescan()
     }, INITIAL_DELAY)
 
     // 定时重扫描
     this.rescanTimer = window.setInterval(() => {
-      if (!this.enabled) return
+      if (this.destroyed || !this.enabled) return
       this.rescan()
     }, RESCAN_INTERVAL)
   }
@@ -345,8 +348,8 @@ export class UserQueryMarkdownRenderer {
    * 重新扫描页面上的用户提问元素
    */
   private rescan() {
-    // 页面不可见或失去焦点时暂停扫描
-    if (document.hidden || !document.hasFocus()) return
+    // 销毁、停用或页面不可见/失焦时暂停扫描
+    if (this.destroyed || !this.enabled || document.hidden || !document.hasFocus()) return
 
     const selector = this.adapter.getUserQuerySelector()
     if (!selector) return
@@ -390,7 +393,9 @@ export class UserQueryMarkdownRenderer {
         shadowRoot.querySelector(".gh-user-query-markdown")
       return contentRoot ? contentRoot.textContent || "" : null
     }
-    return element.textContent || ""
+    const text = element.textContent || ""
+    // 附带直接子元素数，O(1) 感知纯文本原地升级为包裹标签（如 <code>/<pre>）且文本内容不变的场景
+    return text.trim() ? `${element.childElementCount}:${text}` : ""
   }
 
   private processQueryElement(element: Element) {
@@ -454,11 +459,27 @@ export class UserQueryMarkdownRenderer {
       containers.some((container) => container.querySelector(".gh-code-copy-btn") !== null)
 
     if (usesShadowDOM) {
-      const containerRoot = containers[0]?.getRootNode()
-      const targetShadowRoot =
-        containerRoot instanceof ShadowRoot ? containerRoot : activeShadowRoot
-      if (targetShadowRoot) {
+      const targetShadowRoots = new Set<ShadowRoot>()
+      let hasLightDomContainer = false
+      for (const container of containers) {
+        const root = container.getRootNode()
+        if (root instanceof ShadowRoot) {
+          targetShadowRoots.add(root)
+        } else {
+          hasLightDomContainer = true
+        }
+      }
+      if (targetShadowRoots.size === 0 && activeShadowRoot) {
+        targetShadowRoots.add(activeShadowRoot)
+      }
+      for (const targetShadowRoot of targetShadowRoots) {
         this.ensureShadowRootStyles(targetShadowRoot, needsMath)
+      }
+      if (hasLightDomContainer || (targetShadowRoots.size === 0 && containers.length > 0)) {
+        this.ensureGlobalStyles(needsMath)
+        if (needsCodeCopy) {
+          this.initCodeCopyHandler()
+        }
       }
     } else {
       this.ensureGlobalStyles(needsMath)
@@ -483,7 +504,7 @@ export class UserQueryMarkdownRenderer {
    * 更新设置
    */
   updateSettings(enabled: boolean) {
-    if (this.enabled === enabled) return
+    if (this.destroyed || this.enabled === enabled) return
 
     this.enabled = enabled
 
@@ -502,6 +523,10 @@ export class UserQueryMarkdownRenderer {
       this.stopWatch()
       this.stopWatch = null
     }
+    if (this.initialRescanTimer) {
+      clearTimeout(this.initialRescanTimer)
+      this.initialRescanTimer = null
+    }
     if (this.rescanTimer) {
       clearInterval(this.rescanTimer)
       this.rescanTimer = null
@@ -512,6 +537,8 @@ export class UserQueryMarkdownRenderer {
    * 销毁（移除注入的样式和事件监听）
    */
   destroy() {
+    this.destroyed = true
+    this.enabled = false
     this.stop()
     this.processedElements = new WeakMap()
     this.checkedTextSnapshots = new WeakMap()

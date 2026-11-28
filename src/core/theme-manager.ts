@@ -861,10 +861,12 @@ export class ThemeManager {
     }
 
     // 设置 body 属性，供插件自身样式选择器使用
-    if (currentMode === "dark") {
-      document.body.dataset.ghMode = "dark"
-    } else {
-      delete document.body.dataset.ghMode
+    if (document.body) {
+      if (currentMode === "dark") {
+        document.body.dataset.ghMode = "dark"
+      } else {
+        delete document.body.dataset.ghMode
+      }
     }
 
     // 在 :root 上设置变量（仅对预置主题有效）

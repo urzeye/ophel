@@ -188,25 +188,79 @@ export class LayoutManager {
     this.rebuildPanelAvoidanceMutationSelectors()
   }
 
+  private splitTopLevelSelectors(selector: string): string[] {
+    // 仅按顶层逗号拆分，保留括号（如 :is() / :has()）和属性引号内部的逗号
+    const branches: string[] = []
+    let start = 0
+    let depth = 0
+    let quote = ""
+    let escaped = false
+    for (let index = 0; index < selector.length; index++) {
+      const char = selector[index]
+      if (escaped) {
+        escaped = false
+        continue
+      }
+      if (char === "\\") {
+        escaped = true
+        continue
+      }
+      if (quote) {
+        if (char === quote) quote = ""
+        continue
+      }
+      if (char === '"' || char === "'") {
+        quote = char
+        continue
+      }
+      if (char === "(" || char === "[") depth++
+      else if (char === ")" || char === "]") depth--
+      else if (char === "," && depth === 0) {
+        const branch = selector.slice(start, index).trim()
+        if (branch) branches.push(branch)
+        start = index + 1
+      }
+    }
+    const tail = selector.slice(start).trim()
+    if (tail) branches.push(tail)
+    return branches
+  }
+
+  private buildSupportedSelectorList(selectors: Array<string | undefined | null>): string {
+    const probe = typeof document !== "undefined" ? document.createElement("div") : null
+    const valid = new Set<string>()
+    for (const raw of selectors) {
+      if (!raw?.trim()) continue
+      // 逐条校验独立分支，防止单条不被当前浏览器支持的选择器连坐导致整条合并选择器失效
+      for (const branch of this.splitTopLevelSelectors(raw)) {
+        if (probe) {
+          try {
+            probe.matches(branch)
+          } catch {
+            continue
+          }
+        }
+        valid.add(branch)
+      }
+    }
+    return Array.from(valid).join(", ")
+  }
+
   private rebuildPanelAvoidanceMutationSelectors() {
     this.panelAvoidanceSelectorPathname = window.location?.pathname ?? ""
-    this.panelAvoidanceContentSelector = [
+    this.panelAvoidanceContentSelector = this.buildSupportedSelectorList([
       ...this.siteAdapter.getChatContentSelectors(),
       this.siteAdapter.getUserQuerySelector(),
-    ]
-      .filter(Boolean)
-      .join(", ")
+    ])
     const config = this.panelAvoidanceConfig
-    this.panelAvoidanceLayoutSelector = [
+    this.panelAvoidanceLayoutSelector = this.buildSupportedSelectorList([
       config?.scopeSelector,
       ...(config?.obstacleSelectors || []),
       ...(config?.insetSelectors || []).flatMap((inset) => [
         inset.scopeSelector,
         ...(inset.obstacleSelectors || []),
       ]),
-    ]
-      .filter(Boolean)
-      .join(", ")
+    ])
   }
 
   private getLayoutCapability(): LayoutCapability | undefined {
@@ -259,7 +313,12 @@ export class LayoutManager {
   // ==================== 面板安全区避让 ====================
 
   startPanelAvoidance() {
-    if (!this.panelAvoidanceConfig || this.panelAvoidanceStarted) return
+    if (this.panelAvoidanceStarted) return
+
+    // 远程配置/站点包热更新后避让规则可能变化，启动前重读并重建选择器缓存
+    this.panelAvoidanceConfig = this.getPanelAvoidanceConfig()
+    if (!this.panelAvoidanceConfig) return
+    this.rebuildPanelAvoidanceMutationSelectors()
 
     this.panelAvoidanceStarted = true
     window.addEventListener("resize", this.schedulePanelAvoidanceUpdate)
@@ -373,12 +432,15 @@ export class LayoutManager {
 
     if (!this.userQueryWidthConfig?.enabled) {
       this.refreshShadowInjection()
+      this.schedulePanelAvoidanceUpdate()
       return
     }
 
     const css = this.generateUserQueryWidthCSS()
     this.userQueryWidthStyle = this.injectStyle(STYLE_IDS.USER_QUERY_WIDTH, css)
     this.refreshShadowInjection()
+    // 新注入的提问宽度样式位于 <head> 末尾，重排避让样式以保持级联优先级
+    this.schedulePanelAvoidanceUpdate()
   }
 
   // ==================== Zen Mode ====================
@@ -1361,39 +1423,9 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private scopePanelAvoidanceSelector(selector: string, marker: string): string {
-    // Split only top-level commas, preserving each branch's specificity and quoted/nested commas.
-    const branches: string[] = []
-    let start = 0
-    let depth = 0
-    let quote = ""
-    let escaped = false
-    for (let index = 0; index < selector.length; index++) {
-      const char = selector[index]
-      if (escaped) {
-        escaped = false
-        continue
-      }
-      if (char === "\\") {
-        escaped = true
-        continue
-      }
-      if (quote) {
-        if (char === quote) quote = ""
-        continue
-      }
-      if (char === '"' || char === "'") {
-        quote = char
-        continue
-      }
-      if (char === "(" || char === "[") depth++
-      else if (char === ")" || char === "]") depth--
-      else if (char === "," && depth === 0) {
-        branches.push(selector.slice(start, index).trim())
-        start = index + 1
-      }
-    }
-    branches.push(selector.slice(start).trim())
-    return branches.map((branch) => `${marker}:is(${branch}), ${marker} :is(${branch})`).join(", ")
+    return this.splitTopLevelSelectors(selector)
+      .map((branch) => `${marker}:is(${branch}), ${marker} :is(${branch})`)
+      .join(", ")
   }
 
   private clearPanelAvoidanceScopeMarkers(keep = new Set<HTMLElement>()) {
@@ -1784,6 +1816,24 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.panelAvoidanceScopeResizeObserver.observe(scope)
   }
 
+  private collectPanelAvoidanceObservedScopes(primaryScope: HTMLElement | null): HTMLElement[] {
+    const scopes: HTMLElement[] = []
+    const seen = new Set<HTMLElement>()
+    const addScope = (candidate: HTMLElement | null) => {
+      if (!candidate || seen.has(candidate)) return
+      seen.add(candidate)
+      scopes.push(candidate)
+    }
+
+    addScope(primaryScope)
+    for (const inset of this.panelAvoidanceConfig?.insetSelectors || []) {
+      if (!inset.scopeSelector) continue
+      // 复用帧内 panelAvoidanceScopeCache，不引入重复 DOM 查询，同时感知分屏子作用域宽度变化
+      addScope(this.findPanelAvoidanceScope(inset.scopeSelector))
+    }
+    return scopes
+  }
+
   private syncPanelAvoidanceStyle() {
     // 一个布局帧内多个 inset 复用同一测量；跨帧重新查找以支持路由和面板切换。
     this.panelAvoidanceScopeCache.clear()
@@ -1811,7 +1861,12 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
 
     const scopeRect = this.getPanelAvoidanceScopeRect(scope)
-    this.syncPanelAvoidanceObservers(panel, scope)
+    const observedScopes = this.collectPanelAvoidanceObservedScopes(scope)
+    if (observedScopes.length > 1) {
+      this.syncPanelAvoidanceObservers(panel, null, observedScopes)
+    } else {
+      this.syncPanelAvoidanceObservers(panel, observedScopes[0] ?? null)
+    }
 
     const reservation = panel ? this.getPanelReservation(panel, scopeRect) : null
     if (!panel) {

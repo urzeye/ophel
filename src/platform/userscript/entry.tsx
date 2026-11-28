@@ -8,7 +8,7 @@ import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster
 import { applyOphelPlatformFontClass } from "~utils/font"
 import { GUIDANCE_IDS, guidanceStorageKey } from "~utils/guidance"
 import { matchesHiddenPath } from "~utils/hidden-paths"
-import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
+import { EVENT_CLEAR_ALL_DATA, EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 
 import { USERSCRIPT_RESOURCE_DEFINITIONS } from "./resource-manifest"
 import { ensureUserscriptHostStyles } from "./text-resources"
@@ -477,6 +477,10 @@ async function init() {
         if (!parent) return
         if (shadowHost.parentElement !== parent) {
           parent.appendChild(shadowHost)
+          // 宿主被站点 Hydration 移除后重挂时，通知 ThemeManager 与 LayoutManager 补同步
+          if (shadowHost.shadowRoot) {
+            window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
+          }
         }
       }
 
@@ -516,6 +520,9 @@ async function init() {
       const container = document.createElement("div")
       container.id = "ophel-app-container"
       shadowRoot.appendChild(container)
+      if (shadowHost.isConnected) {
+        window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
+      }
 
       const UserscriptAppRoot = () => {
         const [currentAdapter, setCurrentAdapter] = React.useState<SiteAdapter | null>(() =>
@@ -670,9 +677,10 @@ async function init() {
   let activeModulesCleanup: (() => void) | null = null
   let initGeneration = 0
   let bindingIssueNoticeShown = false
-  // modules-init 首次动态加载后缓存 destroy 引用，teardown 时同步调用；
+  // modules-init 首次动态加载后缓存清理函数，teardown / clear-all 时同步调用；
   // 不依赖动态 import 的微任务顺序，尚未加载时无需清理
   let destroyCoreModulesFn: (() => void) | null = null
+  let handleClearAllDataFn: (() => void) | null = null
 
   const teardownActiveModules = () => {
     activeModulesCleanup?.()
@@ -727,6 +735,7 @@ async function init() {
         if (adapter.canClaimLegacySiteData()) {
           claimLegacySiteSettings(siteId, adapter.getSiteSettingsKey())
         }
+        const effectiveSettings = getSettingsState()
 
         // ========== 初始化所有核心模块（使用共享模块） ==========
         const {
@@ -734,12 +743,14 @@ async function init() {
           subscribeModuleUpdates,
           initUrlChangeObserver,
           destroyCoreModules,
+          handleClearAllData,
         } = await import("~core/modules-init")
         destroyCoreModulesFn = destroyCoreModules
+        handleClearAllDataFn = handleClearAllData
 
         const ctx = {
           adapter,
-          settings,
+          settings: effectiveSettings,
           siteId,
           isStale: () => generation !== initGeneration || activeAdapter !== adapter,
         }
@@ -807,6 +818,9 @@ async function init() {
   })
 
   const stopBroadcaster = startPageUrlChangeBroadcaster()
+  window.addEventListener(EVENT_CLEAR_ALL_DATA, () => {
+    handleClearAllDataFn?.()
+  })
   window.addEventListener(EVENT_PAGE_URL_CHANGE, () => {
     void initializeUserscriptModules()
   })

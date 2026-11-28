@@ -683,6 +683,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 }) => {
   const isPanelVisibleRef = useRef(isPanelVisible)
   isPanelVisibleRef.current = isPanelVisible
+  const hasMountedVisibilityRef = useRef(false)
   const triggerScrollSyncRef = useRef<(() => void) | null>(null)
   const triggerLocateCurrentRef = useRef<(() => void) | null>(null)
   // 获取设置 - 使用 Zustand Store
@@ -789,17 +790,23 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   })
 
   // Tab 激活状态管理：跟随面板可见性启停；从折叠态滑出恢复可见时先同步刷新大纲再同步滚动高亮，
-  // 若折叠态期间按下了 Alt+L（待定位标记仍保留），在展开与刷新完成后补执行定位。
+  // 若折叠态或未挂载期间按下了 Alt+L（待定位标记仍保留），在此统一消费并执行定位。
   useEffect(() => {
+    const isInitialMount = !hasMountedVisibilityRef.current
+    hasMountedVisibilityRef.current = true
     manager.setActive(isPanelVisible)
     let locateTimer: ReturnType<typeof setTimeout> | null = null
     if (isPanelVisible) {
       triggerScrollSyncRef.current?.()
       if (window.__ophelPendingLocateOutline) {
         window.__ophelPendingLocateOutline = false
-        locateTimer = setTimeout(() => {
-          triggerLocateCurrentRef.current?.()
-        }, 0)
+        // 首次挂载等待 100ms 确保虚拟列表完成测高，从边缘折叠恢复可见则立即在下一拍定位
+        locateTimer = setTimeout(
+          () => {
+            triggerLocateCurrentRef.current?.()
+          },
+          isInitialMount ? 100 : 0,
+        )
       }
     }
     return () => {
@@ -2093,7 +2100,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
   triggerLocateCurrentRef.current = handleLocateCurrent
 
-  // 监听快捷键触发的定位事件
+  // 监听快捷键触发的定位事件（挂载与折叠恢复的待定位标记已由上方可见性 effect 统一消费）
   useEffect(() => {
     const handleLocateEvent = () => {
       // 边缘吸附折叠态下按 Alt+L 时，onShowSnappedPanel 刚触发尚未完成可见态切换：
@@ -2104,14 +2111,6 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       // 清除全局标记
       window.__ophelPendingLocateOutline = false
       handleLocateCurrent()
-    }
-
-    // 检查挂载时是否有待处理的定位请求
-    if (window.__ophelPendingLocateOutline && isPanelVisibleRef.current) {
-      // 延迟执行，确保组件完全渲染
-      setTimeout(() => {
-        handleLocateEvent()
-      }, 100)
     }
 
     window.addEventListener("ophel:locateOutline", handleLocateEvent)

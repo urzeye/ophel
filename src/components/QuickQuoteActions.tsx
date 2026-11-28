@@ -485,7 +485,6 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       const messageSnapshots: Array<{
         message: HTMLElement
         visibleText: string
-        rawText: string
         scopeKey: string
         isKnown: boolean
       }> = []
@@ -511,7 +510,6 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         messageSnapshots.push({
           message,
           visibleText,
-          rawText,
           scopeKey,
           isKnown: knownElements.has(message) || knownKeys.has(scopeKey),
         })
@@ -612,12 +610,13 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         message.dataset.ghQuickQuoteRefs = Array.from(renderedIds).join(",")
       })
 
-      messageSnapshots.forEach(({ message, rawText, scopeKey }) => {
+      messageSnapshots.forEach(({ message, scopeKey }) => {
         knownElements.add(message)
         knownKeys.add(scopeKey)
         const entries = markerEntriesByMessage.get(message) || []
         if (!usesShadowDOM && entries.length === 0 && !message.dataset.ghQuickQuoteRefs) {
-          plainMessageSnapshots.set(message, rawText)
+          // 读取 removeQuickQuoteMarkerNodes 清理后的最新文本，避免残留标记被删后下轮多扫一次
+          plainMessageSnapshots.set(message, message.textContent || "")
         } else {
           plainMessageSnapshots.delete(message)
         }

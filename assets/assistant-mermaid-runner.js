@@ -397,5 +397,6 @@
     renderQueue = renderQueue
       .then(() => renderMermaid(payload))
       .then((didRender) => (didRender ? yieldToNextFrame() : undefined))
+      .catch(() => {})
   })
 })()

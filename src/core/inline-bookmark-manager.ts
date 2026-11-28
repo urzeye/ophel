@@ -510,13 +510,21 @@ export class InlineBookmarkManager {
       if (!this.adapter.isNewConversationLanding()) {
         pushItems(this.adapter.getInlineBookmarkItems(), "conversation")
       }
-      // 面板折叠/切 Tab 暂停大纲时，非对话文档源（如 Gemini Deep Research / Claude Artifact / NotebookLM）
-      // 直接从适配器按需拉取文档标题，保证页内收藏图标不滞后。
-      if (activeSourceId !== "conversation" && !this.outlineManager.getIsActive()) {
-        pushItems(
-          this.adapter.extractOutlineForSource(activeSourceId, 6, true, false),
-          activeSourceId,
-        )
+      // 面板折叠/切 Tab 暂停大纲时，OutlineManager 的 sourceObserver 也会停止；
+      // 动态文档源站点直接从适配器查询当前可用非对话文档源，确保折叠态新打开的文档仍能注入收藏图标。
+      if (!this.outlineManager.getIsActive()) {
+        if (this.adapter.supportsDynamicOutlineSources()) {
+          for (const source of this.adapter.getOutlineSources()) {
+            if (source.available && source.id !== "conversation") {
+              pushItems(this.adapter.extractOutlineForSource(source.id, 6, true, false), source.id)
+            }
+          }
+        } else if (activeSourceId !== "conversation") {
+          pushItems(
+            this.adapter.extractOutlineForSource(activeSourceId, 6, true, false),
+            activeSourceId,
+          )
+        }
       }
     }
     pushItems(this.outlineManager.getFlatItems(), activeSourceId)

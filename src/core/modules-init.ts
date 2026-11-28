@@ -112,6 +112,7 @@ function isAssistantMermaidEnabled(settings: Settings): boolean {
 
 export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise<void> {
   const { adapter, settings } = ctx
+  if (ctx.isStale?.()) return
 
   if (adapter.getAssistantMermaidSupportMode() !== "fallback") {
     modules.assistantMermaidRenderer?.stop()
@@ -131,6 +132,8 @@ export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise
 
   if (!assistantMermaidInitPromise) {
     assistantMermaidInitPromise = (async () => {
+      if (ctx.isStale?.()) return
+
       if (adapter.getAssistantMermaidSupportMode() !== "fallback") {
         return
       }
@@ -138,6 +141,8 @@ export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise
       if (!isAssistantMermaidEnabled(getSettingsState())) {
         return
       }
+
+      if (ctx.isStale?.()) return
 
       if (!modules.assistantMermaidRenderer) {
         modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
@@ -150,6 +155,16 @@ export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise
   }
 
   await assistantMermaidInitPromise
+
+  // 若先前在途的 initPromise 因过期上下文提前退出，当前有效上下文在此兜底初始化
+  if (
+    !ctx.isStale?.() &&
+    !modules.assistantMermaidRenderer &&
+    adapter.getAssistantMermaidSupportMode() === "fallback" &&
+    isAssistantMermaidEnabled(getSettingsState())
+  ) {
+    modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
+  }
 }
 
 /**
@@ -781,6 +796,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       adapter,
       settings: newSettings,
       siteId,
+      isStale: ctx.isStale,
     }).catch((error) => {
       console.error("[Ophel] Assistant Mermaid renderer update failed:", error)
     })

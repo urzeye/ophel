@@ -62,6 +62,7 @@ import { useTagsStore } from "~stores/tags-store"
 import { formatDateTime } from "~utils/format"
 import { getCurrentLocale, t } from "~utils/i18n"
 import {
+  EVENT_CLEAR_ALL_DATA,
   MSG_CHECK_PERMISSION,
   MSG_CLEAR_ALL_DATA,
   MSG_REQUEST_PERMISSIONS,
@@ -687,6 +688,9 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
       onConfirm: async () => {
         setConfirmConfig((prev) => ({ ...prev, show: false }))
         try {
+          // 同步通知当前页（扩展弹窗与油猴通用）丢弃未刷盘缓冲并停用观测/录制，避免清空后旧数据复活
+          window.dispatchEvent(new CustomEvent(EVENT_CLEAR_ALL_DATA))
+
           if (platform.type === "extension" && typeof chrome !== "undefined") {
             const response = await sendToBackground({ type: MSG_CLEAR_ALL_DATA })
             if (!response.success) {
