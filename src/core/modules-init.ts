@@ -579,6 +579,9 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     getSiteAutoHideInput(initialSettings, siteSettingsKey).enabled
 
   const handleSettingsUpdate = (newSettings: Settings) => {
+    // 异步初始化期间适配器可能已被停用或切换，过期上下文不得再重建或更新模块
+    if (ctx.isStale?.()) return
+
     if (newSettings.language && newSettings.language !== lastLanguage) {
       lastLanguage = newSettings.language
       setLanguage(newSettings.language)
@@ -783,9 +786,9 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   }
 
   const unsubscribe = subscribeSettings(handleSettingsUpdate)
-  // 若 initCoreModules 异步初始化窗口内设置已变化，立即补同步一次避免等到下次变更
+  // 若 initCoreModules 异步初始化窗口内设置已变化（且上下文未过期），立即补同步一次避免等到下次变更
   const latestSettings = getSettingsState()
-  if (latestSettings !== initialSettings) {
+  if (!ctx.isStale?.() && latestSettings !== initialSettings) {
     handleSettingsUpdate(latestSettings)
   }
 
