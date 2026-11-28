@@ -768,12 +768,20 @@ class DOMToolkitClass {
       if (!active) return
 
       try {
-        if ((addedNode as Element).matches?.(selector)) {
-          processNode(addedNode as Element, true)
-        }
-
-        if ((addedNode as ParentNode).querySelectorAll) {
-          ;(addedNode as ParentNode)
+        if (addedNode.nodeType === Node.ELEMENT_NODE) {
+          const element = addedNode as Element
+          if (element.matches(selector)) {
+            processNode(element, true)
+          }
+          // 叶节点不可能包含后代元素，直接跳过高开销的 querySelectorAll
+          if (element.childElementCount > 0) {
+            element.querySelectorAll(selector).forEach((node) => processNode(node, true))
+          }
+        } else if (
+          addedNode.nodeType === Node.DOCUMENT_FRAGMENT_NODE &&
+          (addedNode as DocumentFragment).childElementCount > 0
+        ) {
+          ;(addedNode as DocumentFragment)
             .querySelectorAll(selector)
             .forEach((node) => processNode(node, true))
         }
