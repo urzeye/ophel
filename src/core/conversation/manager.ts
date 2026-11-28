@@ -512,6 +512,8 @@ export class ConversationManager {
   // Gemini 老数据迁移：数字 cid(0/1/2...) -> 当前邮箱 cid
   private tryMigrateGeminiLegacyCidToEmail(): GeminiCidMigrationResult {
     if (this.siteAdapter.getSiteId() !== SITE_IDS.GEMINI) return "noop"
+    // 先把 120ms 观测微批刷进 store，避免迁移完成后旧 cid:"0" 缓冲条目反向覆写已迁移记录
+    this.flushObservedConversationChanges()
     const all = this.storedConversations
     const geminiEntries = Object.entries(all).filter(([_, conv]) => this.isGeminiConversation(conv))
     if (geminiEntries.length === 0) return "noop"
@@ -671,8 +673,12 @@ export class ConversationManager {
   }
 
   private syncSyncReviewContextTimer(): void {
-    // 仅在存在待核对记录且有订阅者时运行 1s 上下文检查，避免空闲态永久空转轮询
-    const shouldRun = this.syncReview !== null && this.syncReviewListeners.size > 0
+    // 仅在存在真实待核对/待撤销条目且有订阅者时运行 1s 上下文检查，
+    // 避免手动同步 0 缺失（syncReview 非空但 missingIds/undoCount 均为 0）后永久空转轮询
+    const shouldRun =
+      Boolean(
+        this.syncReview && (this.syncReview.missingIds.length > 0 || this.syncReview.undoCount > 0),
+      ) && this.syncReviewListeners.size > 0
     if (shouldRun && !this.syncReviewCheckTimer) {
       this.syncReviewCheckTimer = setInterval(() => this.pruneSyncReview(), 1000)
     } else if (!shouldRun && this.syncReviewCheckTimer) {
@@ -1122,6 +1128,8 @@ export class ConversationManager {
   }
 
   destroy() {
+    // 销毁前先刷出 120ms 缓冲队列，避免普通卸载/切站丢失刚观测到的会话变更
+    this.flushObservedConversationChanges()
     this.destroyed = true
     this.clearPendingObservedChanges()
     this.cancelSync()
@@ -1135,6 +1143,10 @@ export class ConversationManager {
       clearInterval(this.syncReviewCheckTimer)
       this.syncReviewCheckTimer = null
     }
+  }
+
+  private readonly handlePageHide = () => {
+    this.flushObservedConversationChanges()
   }
 
   updateSettings(settings: { syncUnpin: boolean; syncDelete?: boolean }) {
@@ -1155,6 +1167,7 @@ export class ConversationManager {
     }
 
     this.observerConfig = config
+    window.addEventListener("pagehide", this.handlePageHide)
 
     const startObserverRetry = (retryCount = 0) => {
       if (this.destroyed) return
@@ -1188,6 +1201,7 @@ export class ConversationManager {
   }
 
   stopSidebarObserver() {
+    window.removeEventListener("pagehide", this.handlePageHide)
     this.flushObservedConversationChanges()
     if (this.sidebarObserverStop) {
       this.sidebarObserverStop()
@@ -1373,7 +1387,14 @@ export class ConversationManager {
   private startPolling() {
     if (this.pollInterval) return
     this.pollInterval = setInterval(() => {
-      if (!this.observerConfig) return
+      if (
+        this.destroyed ||
+        this.syncTask ||
+        !this.observerConfig ||
+        this.siteAdapter.getCurrentCid() === undefined
+      ) {
+        return
+      }
       this.schedulePendingInitialSync()
       const config = this.observerConfig
       const elements = DOMToolkit.query(config.selector, {
@@ -1422,6 +1443,9 @@ export class ConversationManager {
     }
 
     this.titleWatcher.add(el, () => {
+      if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) {
+        return
+      }
       const config = this.observerConfig
       if (!config) return
 
@@ -1469,10 +1493,7 @@ export class ConversationManager {
   }
 
   getConversations(folderId?: string) {
-    // 按当前站点和团队过滤
-    const currentCid = this.siteAdapter.getCurrentCid?.() || null
-
-    let result = Object.values(this.conversations).filter((c) => this.matchesCid(c, currentCid))
+    let result = Object.values(this.getAllConversations())
 
     if (folderId) {
       result = result.filter((c) => c.folderId === folderId)
@@ -1726,7 +1747,7 @@ export class ConversationManager {
   }
 
   getConversation(convId: string): Conversation | undefined {
-    return this.conversations[convId]
+    return this.getEffectiveObservedConversation(convId)
   }
 
   getLastUsedFolderId(): string {
@@ -1734,7 +1755,7 @@ export class ConversationManager {
   }
 
   /**
-   * 获取当前站点/团队的所有对话
+   * 获取当前站点/团队的所有对话（无副作用合并 120ms 微批观测队列，避免读写分裂与 render 期 setState）
    */
   getAllConversations(): Record<string, Conversation> {
     const currentCid = this.siteAdapter.getCurrentCid?.() || null
@@ -1742,9 +1763,22 @@ export class ConversationManager {
 
     for (const [id, conv] of Object.entries(this.conversations)) {
       if (this.matchesCid(conv, currentCid)) {
-        result[id] = conv
+        const pendingUpdate =
+          this.pendingObservedUpdates.size > 0
+            ? this.pendingObservedUpdates.get(this.getConversationStorageKey(id))
+            : undefined
+        result[id] = pendingUpdate ? { ...conv, ...pendingUpdate } : conv
       }
     }
+
+    if (this.pendingObservedUpserts.size > 0) {
+      for (const [id, conv] of this.pendingObservedUpserts) {
+        if (this.matchesCid(conv, currentCid)) {
+          result[id] = conv
+        }
+      }
+    }
+
     return result
   }
 
