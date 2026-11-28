@@ -1678,6 +1678,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
                 conversationManager={conversationManager}
                 onJumpBefore={saveAnchor}
                 onJumped={onNavigate}
+                isPanelVisible={isDrawer || !edgeSnapState || isEdgePeeking || isLauncherPeeking}
                 showUserQueryToggle={canShowOutlineUserQueries}
                 allowBookmarks={adapter?.supportsOutlineBookmarks() ?? true}
                 allowConversationExport={

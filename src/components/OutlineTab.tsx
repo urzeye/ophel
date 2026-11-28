@@ -48,6 +48,8 @@ interface OutlineTabProps {
   onJumpBefore?: () => void
   // 点击大纲条目并已滚动到目标后调用；触屏抽屉据此收起，让用户看到跳转结果
   onJumped?: () => void
+  // 面板当前是否处于可见展开/呼出状态（边缘吸附折叠态下跳过后台 getClientRects 重排）
+  isPanelVisible?: boolean
   showUserQueryToggle?: boolean
   allowConversationExport?: boolean
   allowBookmarks?: boolean
@@ -674,10 +676,21 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   conversationManager,
   onJumpBefore,
   onJumped,
+  isPanelVisible = true,
   showUserQueryToggle = true,
   allowConversationExport = true,
   allowBookmarks = true,
 }) => {
+  const isPanelVisibleRef = useRef(isPanelVisible)
+  isPanelVisibleRef.current = isPanelVisible
+  const triggerScrollSyncRef = useRef<(() => void) | null>(null)
+
+  // 面板从边缘折叠态恢复可见时，立刻补同步一次大纲高亮
+  useEffect(() => {
+    if (isPanelVisible) {
+      triggerScrollSyncRef.current?.()
+    }
+  }, [isPanelVisible])
   // 获取设置 - 使用 Zustand Store
   const { settings } = useSettingsStore()
   const currentSettings = settings
@@ -1319,6 +1332,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
     const handleResize = () => {
       manager.markScrollPositionsStale()
+      if (!isPanelVisibleRef.current || document.hidden) return
       handleScroll()
     }
 
@@ -1330,15 +1344,25 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
           return
         if (contentSyncTimer !== null) return
 
-        // 内容更新合批重测，真实滚动仍逐帧同步；不能每个 token 都重测整份大纲。
+        // 面板折叠在边缘或页面不可见时仅标脏，待恢复可见或手动滚动时再统一重测
+        if (!isPanelVisibleRef.current || document.hidden) {
+          manager.markScrollPositionsStale()
+          return
+        }
+
+        // 流式生成期拉长节流间隔，避免每 100ms 对全部历史大纲节点触发 getClientRects 重排；
+        // 真实用户滚动仍由 scroll 事件逐帧同步。
+        const syncDelay = manager.isSiteGenerating() ? 750 : 220
         contentSyncTimer = setTimeout(() => {
           contentSyncTimer = null
           manager.markScrollPositionsStale()
+          if (!isPanelVisibleRef.current || document.hidden) return
           handleScroll()
-        }, 100)
+        }, syncDelay)
       })
 
-      observer.observe(root, { childList: true, subtree: true, characterData: true })
+      // 仅监听结构增删：流式字符追加不会移动上方历史标题坐标，无需为高亮同步监听 characterData
+      observer.observe(root, { childList: true, subtree: true })
       mutationObservers.set(root, observer)
     }
 
@@ -1383,7 +1407,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     }
 
     const runScrollSync = () => {
-      if (!scrollContainer) return
+      if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
 
       const activeNode = manager.findMountedActiveNode(scrollContainer)
       const idx = activeNode?.index ?? null
@@ -1422,6 +1446,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     }
 
     const handleScroll = () => {
+      if (!isPanelVisibleRef.current || document.hidden) return
       if (scrollSyncFrame !== null) return
 
       scrollSyncFrame = requestAnimationFrame(() => {
@@ -1430,16 +1455,26 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       })
     }
 
+    triggerScrollSyncRef.current = handleScroll
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && isPanelVisibleRef.current) {
+        handleScroll()
+      }
+    }
+
     const initListener = () => {
       const container = manager.getScrollContainer()
       if (container) {
         scrollContainer = container
         scrollContainer.addEventListener("scroll", handleScroll, { passive: true })
         window.addEventListener("resize", handleResize, { passive: true })
+        document.addEventListener("visibilitychange", handleVisibilityChange)
         attachMutationObservers(container)
         if (typeof ResizeObserver !== "undefined") {
           resizeObserver = new ResizeObserver(() => {
             manager.markScrollPositionsStale()
+            if (!isPanelVisibleRef.current || document.hidden) return
             handleScroll()
           })
           resizeObserver.observe(scrollContainer)
@@ -1459,10 +1494,12 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     initListener()
 
     return () => {
+      triggerScrollSyncRef.current = null
       if (scrollContainer) {
         scrollContainer.removeEventListener("scroll", handleScroll)
       }
       window.removeEventListener("resize", handleResize)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
       if (scrollSyncFrame !== null) {
         cancelAnimationFrame(scrollSyncFrame)
         scrollSyncFrame = null

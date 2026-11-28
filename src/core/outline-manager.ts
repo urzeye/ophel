@@ -635,6 +635,10 @@ export class OutlineManager {
     this.scrollPositionsStale = true
   }
 
+  isSiteGenerating(): boolean {
+    return this.siteAdapter.isGenerating()
+  }
+
   // 收藏模式
   setBookmarkMode(enabled: boolean) {
     if (enabled && !this.siteAdapter.supportsOutlineBookmarks()) return
