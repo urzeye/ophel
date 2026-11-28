@@ -1127,9 +1127,11 @@ export class ConversationManager {
     return this.siteAdapter.getSidebarScrollContainer() !== null
   }
 
-  destroy() {
-    // 销毁前先刷出 120ms 缓冲队列，避免普通卸载/切站丢失刚观测到的会话变更
-    this.flushObservedConversationChanges()
+  destroy(options?: { discardPending?: boolean }) {
+    if (!options?.discardPending) {
+      // 普通卸载/切站前先刷出 120ms 缓冲队列；清空全部数据时明确丢弃，避免旧对话复活
+      this.flushObservedConversationChanges()
+    }
     this.destroyed = true
     this.clearPendingObservedChanges()
     this.cancelSync()

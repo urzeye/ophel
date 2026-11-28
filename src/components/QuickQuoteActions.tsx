@@ -659,7 +659,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       for (const node of nodes) {
         if (!(node instanceof Element)) continue
         if (node.tagName === "A") return true
-        if (node.childElementCount > 0 && node.querySelector("a[href]") !== null) return true
+        if (node.childElementCount > 0 && node.querySelector("a") !== null) return true
       }
       return false
     }

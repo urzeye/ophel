@@ -2759,7 +2759,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       sendResponse: (response: { success: boolean }) => void,
     ) => {
       if (message?.type === MSG_CLEAR_ALL_DATA) {
-        conversationManager.destroy()
+        // extension-bootstrap 可能已先一步清空 Store，此处必须丢弃未刷盘的 120ms 缓冲避免旧对话复活
+        conversationManager.destroy({ discardPending: true })
         sendResponse({ success: true })
         return true
       }

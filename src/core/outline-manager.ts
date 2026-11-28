@@ -167,7 +167,8 @@ export class OutlineManager {
   ) {
     this.siteAdapter = adapter
     this.previousSessionId = adapter.getSessionId()
-    this.settings = settings
+    // 浅拷贝避免 setShowUserQueries 原地修改 settings-store 嵌套对象破坏 WeakMap 序列化缓存
+    this.settings = { ...settings }
     this.onExpandLevelChange = onExpandLevelChange
     this.onShowUserQueriesChange = onShowUserQueriesChange
     this.sources = this.normalizeSources(this.siteAdapter.getOutlineSources())
@@ -308,7 +309,7 @@ export class OutlineManager {
 
   updateSettings(newSettings: Settings["features"]["outline"]) {
     const updateIntervalChanged = this.settings.updateInterval !== newSettings.updateInterval
-    this.settings = newSettings
+    this.settings = { ...newSettings }
     if (updateIntervalChanged && this.periodicOutlineRefreshTimer) {
       this.stopPeriodicOutlineRefreshFallback()
     }

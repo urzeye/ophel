@@ -296,6 +296,8 @@ export class InlineBookmarkManager {
           existingIcon.dataset.level = String(item.level)
           existingIcon.dataset.text = item.text
           this.injectedSignatures.set(element, signature)
+        } else if (existingIcon.dataset.text !== item.text) {
+          existingIcon.dataset.text = item.text
         }
 
         const hasBookmarkedClass = existingIcon.classList.contains(ICON_BOOKMARKED_CLASS)

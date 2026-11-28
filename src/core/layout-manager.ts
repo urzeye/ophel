@@ -1811,9 +1811,6 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
 
     const scopeRect = this.getPanelAvoidanceScopeRect(scope)
-    if (scope) {
-      this.panelAvoidanceScopeWidths.set(scope, Math.round(scopeRect.width))
-    }
     this.syncPanelAvoidanceObservers(panel, scope)
 
     const reservation = panel ? this.getPanelReservation(panel, scopeRect) : null
@@ -1864,9 +1861,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       const existing = this.panelAvoidanceScopeMarkers.get(scope)
       const token = existing?.token ?? `pane-${++panelAvoidanceScopeToken}`
       const marker = `[${PANEL_AVOIDANCE_SCOPE_ATTR}="${token}"]`
-      const scopeRect = this.getPanelAvoidanceScopeRect(scope)
-      this.panelAvoidanceScopeWidths.set(scope, Math.round(scopeRect.width))
-      const reservation = this.getPanelReservation(panel, scopeRect)
+      const reservation = this.getPanelReservation(panel, this.getPanelAvoidanceScopeRect(scope))
       const css = this.generatePanelAvoidanceCSS(panel, reservation, true, scope, marker).trim()
       if (!css) continue
 
@@ -2042,7 +2037,6 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
         // 过滤发送按钮切换、加载动画、输入框交互等高频局部属性噪声（水平挤压由 ResizeObserver 兜底）。
         if (
           this.safeElementMatches(target, layoutSelector) ||
-          this.safeElementClosest(target, layoutSelector) !== null ||
           (target.childElementCount > 0 &&
             this.safeElementQuerySelector(target, layoutSelector) !== null)
         ) {

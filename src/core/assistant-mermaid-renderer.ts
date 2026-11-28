@@ -627,9 +627,6 @@ export class AssistantMermaidRenderer {
 
   private rescan() {
     if (document.hidden || !document.hasFocus()) return
-    // Shadow DOM 站点生成期间直接跳过 2s 周期重扫（下个 2s 周期会自动复查），
-    // 避免把 N 条历史回复全量入队并触发 N 次全页递归 isGenerating() 扫描与 deferral timer。
-    if (this.isSiteGenerating()) return
 
     const selector = this.getAssistantSelector()
     if (!selector) return
@@ -653,12 +650,22 @@ export class AssistantMermaidRenderer {
       this.responseUpdateTimer = null
       if (!this.enabled) return
 
-      // 每个批次只检测一次生成态，避免 Gemini Enterprise 等 Shadow DOM 站点对同批 N 条回复重复递归扫描全页
-      const isGenerating = this.isSiteGenerating()
+      // 非 Shadow DOM 站点 isGenerating() 为 O(1) 选择器查询，可每批前置检测一次跳过流式重扫；
+      // Shadow DOM 站点（如 Gemini Enterprise）isGenerating() 需递归全页 Shadow DOM，
+      // 必须懒测（仅当真实命中未渲染的 Mermaid 块时才检测并在同批复用），确保无图对话 0 次调用。
+      const usesShadowDOM = this.adapter.usesShadowDOM()
+      let batchGenerating: boolean | undefined = usesShadowDOM ? undefined : this.isSiteGenerating()
+      const getBatchGenerating = () => {
+        if (batchGenerating === undefined) {
+          batchGenerating = this.isSiteGenerating()
+        }
+        return batchGenerating
+      }
+
       let processed = 0
       for (const element of this.pendingResponses) {
         this.pendingResponses.delete(element)
-        if (element.isConnected) this.processResponseElement(element, isGenerating)
+        if (element.isConnected) this.processResponseElement(element, getBatchGenerating)
         if (++processed >= RESPONSES_PER_BATCH) break
       }
       // 长历史分批处理并让出主线程；持续输出不会反复重置定时器、饿死待处理内容。
@@ -677,15 +684,14 @@ export class AssistantMermaidRenderer {
     this.generationDeferralTimers.set(response, timer)
   }
 
-  private processResponseElement(element: Element, isGenerating?: boolean) {
+  private processResponseElement(element: Element, getIsGenerating?: () => boolean) {
     if (!this.enabled || this.adapter.getAssistantMermaidSupportMode() !== "fallback") {
       return
     }
 
-    // 在扫描整条回复的代码块之前先判断生成态：流式输出期间直接延后，
-    // 避免每 200ms 重复遍历所有 <pre><code> 并提取大段代码文本。
-    const generating = isGenerating ?? this.isSiteGenerating()
-    if (generating) {
+    // 非 Shadow DOM 站点在扫描整条回复前先判生成态：流式输出期间直接延后，
+    // 避免每 200ms 重复遍历 <pre><code>；Shadow DOM 站点留到命中未渲染 Mermaid 块时再懒测。
+    if (!this.adapter.usesShadowDOM() && (getIsGenerating?.() ?? this.isSiteGenerating())) {
       this.deferResponseUntilGenerationSettled(element)
       return
     }
@@ -697,7 +703,7 @@ export class AssistantMermaidRenderer {
 
     const blocks = this.adapter.getAssistantMermaidBlocks(element as ParentNode)
     blocks.forEach(({ element: block, source }) => {
-      void this.processMermaidBlock(block, source, element, generating)
+      void this.processMermaidBlock(block, source, element, getIsGenerating)
     })
   }
 
@@ -714,7 +720,7 @@ export class AssistantMermaidRenderer {
     block: HTMLElement,
     source: string,
     response: Element,
-    isGenerating?: boolean,
+    getIsGenerating?: () => boolean,
   ) {
     if (!this.enabled || !block.isConnected) return
 
@@ -743,7 +749,7 @@ export class AssistantMermaidRenderer {
     // 流式输出期间源码持续增长：现在渲染必然很快过期，且不完整源码大多
     // parse 失败，每个批次都重渲染是流式期间的主要开销。延迟到生成结束后
     // 再渲染（定时器触发时重新入队，若仍在生成会继续顺延）。
-    if (isGenerating ?? this.isSiteGenerating()) {
+    if (getIsGenerating?.() ?? this.isSiteGenerating()) {
       this.deferResponseUntilGenerationSettled(response)
       return
     }
@@ -786,9 +792,9 @@ export class AssistantMermaidRenderer {
       if (preview.getAttribute(PREVIEW_TOKEN_ATTR) !== requestId) {
         return
       }
-      // 若 runner 未命中容器返回静默成功而实际未注入 SVG，绝不隐藏原代码块造成白屏
+      // 若 runner 未命中容器返回静默成功而实际未注入 SVG，抛可重试错误走原有 2 次自动重试，绝不隐藏原代码块造成白屏
       if (!preview.querySelector("svg")) {
-        return
+        throw new Error("Mermaid preview container not found")
       }
 
       panel.hidden = false
