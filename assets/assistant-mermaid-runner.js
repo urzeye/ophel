@@ -136,6 +136,16 @@
       return directMatch
     }
 
+    // 分享图片导出将离屏文档挂载在 [data-ophel-export-renderer="true"] 的 open ShadowRoot 中；
+    // 优先通过该固定宿主 O(1) 查找，既保证含 Mermaid 的图片导出可用，又无需回退全页遍历。
+    const exportHosts = document.querySelectorAll('[data-ophel-export-renderer="true"]')
+    for (const exportHost of exportHosts) {
+      const exportMatch = exportHost.shadowRoot?.querySelector(selector)
+      if (exportMatch) {
+        return exportMatch
+      }
+    }
+
     // 非 Shadow DOM 站点在主文档未命中（例如过期请求容器已被宿主移除）时直接返回，
     // 避免回退执行 document.querySelectorAll("*") 遍历全页数万节点。
     if (allowShadowLookup === false) {

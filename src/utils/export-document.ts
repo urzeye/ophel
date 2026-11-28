@@ -163,6 +163,8 @@ async function prepareDiagrams(root: HTMLElement, theme: "light" | "dark", signa
           source: code.textContent || "",
           theme: theme === "dark" ? "dark" : "default",
           exportImage: true,
+          // 导出容器位于 [data-ophel-export-renderer="true"] 的 ShadowRoot 中，
+          // runner 会优先通过导出宿主快速路径命中，无需回退全页 querySelectorAll("*") 遍历
           allowShadowLookup: false,
         },
         signal,

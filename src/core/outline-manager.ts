@@ -195,6 +195,19 @@ export class OutlineManager {
     return this.isActive && this.isPageVisible
   }
 
+  /**
+   * 供外部消费方（快捷键跳转、非对话大纲导出等）在非活跃态按需同步刷新，
+   * 并一并消费暂存的生成后重建标记。
+   */
+  ensureFresh() {
+    if (this.destroyed || !this.settings.enabled || this.getIsActive()) return
+    if (this.pendingPostGenerationRefresh) {
+      this.pendingPostGenerationRefresh = false
+      this.treeKey = ""
+    }
+    this.refresh(undefined, true)
+  }
+
   // 设置 Tab 激活状态（由 OutlineTab 调用）
   setActive(active: boolean) {
     this.setActiveConsumer("outlineTab", active)

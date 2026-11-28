@@ -257,10 +257,8 @@ export function useShortcuts({
     async (direction: "prev" | "next") => {
       if (!outlineManager) return
 
-      // 面板折叠或停留在其他 Tab 时大纲暂停了后台更新，按键跳转前先同步拉取最新树
-      if (!outlineManager.getIsActive()) {
-        outlineManager.refresh(undefined, true)
-      }
+      // 面板折叠或停留在其他 Tab 时大纲暂停了后台更新，按键跳转前先同步拉取最新树（含消费待重建标记）
+      outlineManager.ensureFresh()
 
       // 获取大纲状态
       const state = outlineManager.getState()
