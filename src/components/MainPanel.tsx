@@ -1262,6 +1262,12 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     isHoverWidthActive && !isPanelResizing && panelWidth > basePanelWidth
   const panelAnchorSide = resizeHandleSide === "left" ? "right" : "left"
 
+  // 面板在 Shadow DOM 内挂载/卸载时不会冒泡到主文档 body observer，
+  // 在 React commit 完成后主动通知 LayoutManager 重新绑定 panel 观察器并重算避让。
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent("ophel:panelAvoidanceSync"))
+  }, [isOpen, isDrawer])
+
   if (!isOpen) return null
 
   // 抽屉的定位、尺寸都由 .is-drawer 样式接管（!important 盖过拖拽等逻辑写入的行内定位），

@@ -574,6 +574,8 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   let lastPanelAvoidanceEnabled =
     Boolean(adapter.getPanelAvoidanceConfig()) &&
     getSitePanelAvoidance(initialSettings, siteSettingsKey).enabled
+  let lastPanelExpanded = initialSettings.panel?.panelExpanded
+  let lastPanelMode = initialSettings.panel?.panelMode
   let lastAutoHideInputEnabled =
     Boolean(adapter.getAutoHideInputConfig()) &&
     getSiteAutoHideInput(initialSettings, siteSettingsKey).enabled
@@ -643,6 +645,8 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     const nextPageWidthKey = JSON.stringify(newSitePageWidth)
     const nextUserQueryWidthKey = JSON.stringify(newUserQueryWidth)
     const nextZenModeKey = JSON.stringify(newSiteZenMode)
+    const nextPanelExpanded = newSettings.panel?.panelExpanded
+    const nextPanelMode = newSettings.panel?.panelMode
 
     if (modules.layoutManager) {
       // 仅在对应布局切片真实变更时才更新 LayoutManager，避免修改无关设置触发整页样式重建与避让重测
@@ -657,6 +661,11 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
         } else {
           modules.layoutManager.stopPanelAvoidance()
         }
+      }
+      if (nextPanelExpanded !== lastPanelExpanded || nextPanelMode !== lastPanelMode) {
+        lastPanelExpanded = nextPanelExpanded
+        lastPanelMode = nextPanelMode
+        modules.layoutManager.refreshPanelAvoidance()
       }
       if (nextUserQueryWidthKey !== lastUserQueryWidthKey) {
         lastUserQueryWidthKey = nextUserQueryWidthKey
@@ -687,6 +696,8 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       lastZenModeKey = nextZenModeKey
       lastCleanModeEnabled = newCleanModeEnabled
       lastPanelAvoidanceEnabled = panelAvoidanceEnabled
+      lastPanelExpanded = nextPanelExpanded
+      lastPanelMode = nextPanelMode
       lastAutoHideInputEnabled = newAutoHideInputEnabled
 
       modules.layoutManager = new LayoutManager(adapter, newSitePageWidth)

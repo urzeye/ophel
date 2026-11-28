@@ -264,6 +264,8 @@ export class LayoutManager {
     this.panelAvoidanceStarted = true
     window.addEventListener("resize", this.schedulePanelAvoidanceUpdate)
     window.visualViewport?.addEventListener("resize", this.schedulePanelAvoidanceUpdate)
+    window.addEventListener("ophel:shadowHostMounted", this.schedulePanelAvoidanceUpdate)
+    window.addEventListener("ophel:panelAvoidanceSync", this.schedulePanelAvoidanceUpdate)
     document.addEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
 
     if (document.body) {
@@ -272,11 +274,16 @@ export class LayoutManager {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["class", "style", "hidden", "aria-hidden", "data-state"],
+        attributeFilter: ["class", "style", "hidden", "aria-hidden", "inert", "data-state"],
       })
     }
 
     this.refreshShadowInjection()
+    this.schedulePanelAvoidanceUpdate()
+  }
+
+  /** 面板展开/模式切换等轻量触发入口：不重算页面宽度，仅重调度避让测量 */
+  refreshPanelAvoidance() {
     this.schedulePanelAvoidanceUpdate()
   }
 
@@ -289,6 +296,8 @@ export class LayoutManager {
     this.panelAvoidanceStarted = false
     window.removeEventListener("resize", this.schedulePanelAvoidanceUpdate)
     window.visualViewport?.removeEventListener("resize", this.schedulePanelAvoidanceUpdate)
+    window.removeEventListener("ophel:shadowHostMounted", this.schedulePanelAvoidanceUpdate)
+    window.removeEventListener("ophel:panelAvoidanceSync", this.schedulePanelAvoidanceUpdate)
     document.removeEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
 
     if (this.panelAvoidanceRaf !== null) {
@@ -1726,10 +1735,8 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       const prevWidth = this.panelAvoidanceScopeWidths.get(entry.target)
       this.panelAvoidanceScopeWidths.set(entry.target, nextWidth)
 
-      if (
-        (prevWidth === undefined && !this.panelAvoidanceStyle) ||
-        (prevWidth !== undefined && prevWidth !== nextWidth)
-      ) {
+      // 首次见到未知 scope（prevWidth === undefined）或水平宽度真实变化时触发重测
+      if (prevWidth === undefined || prevWidth !== nextWidth) {
         widthChanged = true
       }
     }
@@ -1751,7 +1758,6 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.panelAvoidanceScopeResizeObserver = null
     this.panelAvoidanceObservedScope = null
     this.panelAvoidanceObservedScopes = scopes
-    this.panelAvoidanceScopeWidths = new WeakMap()
     if (!scopes.length || typeof ResizeObserver === "undefined") return
 
     // Reuse the scope observer for all opted-in panes; no observer is allocated per pane.
@@ -1769,7 +1775,6 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.panelAvoidanceScopeResizeObserver = null
     this.panelAvoidanceObservedScope = scope
     this.panelAvoidanceObservedScopes = []
-    this.panelAvoidanceScopeWidths = new WeakMap()
 
     if (!scope || typeof ResizeObserver === "undefined") return
 
@@ -1806,6 +1811,9 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
 
     const scopeRect = this.getPanelAvoidanceScopeRect(scope)
+    if (scope) {
+      this.panelAvoidanceScopeWidths.set(scope, Math.round(scopeRect.width))
+    }
     this.syncPanelAvoidanceObservers(panel, scope)
 
     const reservation = panel ? this.getPanelReservation(panel, scopeRect) : null
@@ -1856,7 +1864,9 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       const existing = this.panelAvoidanceScopeMarkers.get(scope)
       const token = existing?.token ?? `pane-${++panelAvoidanceScopeToken}`
       const marker = `[${PANEL_AVOIDANCE_SCOPE_ATTR}="${token}"]`
-      const reservation = this.getPanelReservation(panel, this.getPanelAvoidanceScopeRect(scope))
+      const scopeRect = this.getPanelAvoidanceScopeRect(scope)
+      this.panelAvoidanceScopeWidths.set(scope, Math.round(scopeRect.width))
+      const reservation = this.getPanelReservation(panel, scopeRect)
       const css = this.generatePanelAvoidanceCSS(panel, reservation, true, scope, marker).trim()
       if (!css) continue
 
@@ -1900,6 +1910,30 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
   }
 
+  private safeElementMatches(element: Element, selector: string): boolean {
+    try {
+      return element.matches(selector)
+    } catch {
+      return false
+    }
+  }
+
+  private safeElementQuerySelector(element: Element, selector: string): Element | null {
+    try {
+      return element.querySelector(selector)
+    } catch {
+      return null
+    }
+  }
+
+  private safeElementClosest(element: Element, selector: string): Element | null {
+    try {
+      return element.closest(selector)
+    } catch {
+      return null
+    }
+  }
+
   private isOphelOwnedNode(node: Node): boolean {
     if (!(node instanceof Element)) return false
     return (
@@ -1909,9 +1943,9 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private nodeMatchesOrContainsSelector(node: Node, selector: string): boolean {
-    return (
-      node instanceof Element && (node.matches(selector) || node.querySelector(selector) !== null)
-    )
+    if (!(node instanceof Element)) return false
+    if (this.safeElementMatches(node, selector)) return true
+    return node.childElementCount > 0 && this.safeElementQuerySelector(node, selector) !== null
   }
 
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
@@ -1921,9 +1955,11 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
     const contentSelector = this.panelAvoidanceContentSelector
     const layoutSelector = this.panelAvoidanceLayoutSelector
+    const hasConnectedPanel = Boolean(this.panelAvoidanceObservedPanel?.isConnected)
     const hasConnectedScope =
       Boolean(this.panelAvoidanceObservedScope?.isConnected) ||
       this.panelAvoidanceObservedScopes.some((scope) => scope.isConnected)
+    const usesShadowDOM = this.siteAdapter.usesShadowDOM()
 
     const affectsLayout = mutations.some((mutation) => {
       const target =
@@ -1939,10 +1975,20 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
         let allElementChangesAreChatContent = Boolean(contentSelector)
         let touchesLayoutSelector = false
 
-        const inspectNodes = (nodes: NodeList) => {
+        const inspectNodes = (nodes: NodeList, isAdded: boolean) => {
           for (const node of nodes) {
             if (!(node instanceof Element)) continue
             hasElementChange = true
+
+            // 尚未挂载到主面板时，放行 Ophel 面板 Shadow Host（plasmo-csui / #ophel-userscript-root）的首次/延迟挂载
+            if (
+              isAdded &&
+              !hasConnectedPanel &&
+              this.safeElementMatches(node, OPHEL_PANEL_SHADOW_HOST_SELECTOR)
+            ) {
+              touchesLayoutSelector = true
+              return
+            }
 
             if (this.isOphelOwnedNode(node)) continue
             allElementChangesAreOphel = false
@@ -1952,40 +1998,53 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
               return
             }
 
+            // 仅把本身即聊天消息的节点视为纯聊天内容，避免包含 .markdown 的外部浮层/侧栏被误判跳过
             if (
               allElementChangesAreChatContent &&
-              !this.nodeMatchesOrContainsSelector(node, contentSelector)
+              !this.safeElementMatches(node, contentSelector)
             ) {
               allElementChangesAreChatContent = false
             }
           }
         }
 
-        inspectNodes(mutation.addedNodes)
+        inspectNodes(mutation.addedNodes, true)
         if (!touchesLayoutSelector) {
-          inspectNodes(mutation.removedNodes)
+          inspectNodes(mutation.removedNodes, false)
         }
 
         if (touchesLayoutSelector) return true
         // 纯文本节点变更或仅增删 Ophel 自身辅助节点，不影响布局
         if (!hasElementChange || allElementChangesAreOphel) return false
         // 在已有正文内部或向对话流容器直接追加/更新消息节点（且不含障碍/作用域元素），不触发重测
-        if (contentSelector && target.closest(contentSelector)) return false
+        if (contentSelector && this.safeElementClosest(target, contentSelector)) return false
         if (hasConnectedScope && allElementChangesAreChatContent) return false
         return true
       }
 
       // attributes 变更
-      if (contentSelector && target.closest(contentSelector)) {
-        return Boolean(layoutSelector && target.matches(layoutSelector))
+      if (contentSelector && this.safeElementClosest(target, contentSelector)) {
+        return Boolean(layoutSelector && this.safeElementMatches(target, layoutSelector))
       }
 
       if (layoutSelector && hasConnectedScope) {
+        // Shadow DOM 站点（如 Gemini Enterprise）的 panelScope 位于 ShadowRoot 内，light DOM 无法命中 layoutSelector
+        if (usesShadowDOM) return true
+        // aria-hidden / inert / hidden 是侧栏与预览面板显隐的低频语义属性（含 Claude :has() 子节点与 DeepSeek 关闭态），直接放行
+        if (
+          mutation.attributeName === "aria-hidden" ||
+          mutation.attributeName === "inert" ||
+          mutation.attributeName === "hidden"
+        ) {
+          return true
+        }
         // 已挂载活跃 scope 时：仅响应布局/障碍元素自身、其祖先容器或顶级导航/侧边栏容器的属性变化，
         // 过滤发送按钮切换、加载动画、输入框交互等高频局部属性噪声（水平挤压由 ResizeObserver 兜底）。
         if (
-          target.matches(layoutSelector) ||
-          (target.childElementCount > 0 && target.querySelector(layoutSelector) !== null)
+          this.safeElementMatches(target, layoutSelector) ||
+          this.safeElementClosest(target, layoutSelector) !== null ||
+          (target.childElementCount > 0 &&
+            this.safeElementQuerySelector(target, layoutSelector) !== null)
         ) {
           return true
         }
@@ -2038,12 +2097,13 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     const style = existing || document.createElement("style")
 
     style.id = id
-    if (style.textContent !== css) {
+    const cssChanged = style.textContent !== css
+    if (cssChanged) {
       style.textContent = css
     }
 
-    // 仅在未挂载到 head 或被页面宽度/提问宽度样式排到前面时才调整位置；
-    // 避免因宿主往 head 追加其他 style/script 而在 CSS 无变化时反复拔插触发整页重排。
+    // 仅在未挂载到 head、CSS 内容真实变更、或被页面宽度/提问宽度样式排到前面时才移至末尾；
+    // 避免 CSS 无变化时每帧拔插触发整页样式重算，同时在 CSS 更新时保持 <head> 末尾级联优先级。
     const isBehindWidthStyle = (widthStyle: HTMLStyleElement | null) =>
       Boolean(
         widthStyle?.isConnected &&
@@ -2052,6 +2112,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       )
     if (
       style.parentElement !== document.head ||
+      cssChanged ||
       isBehindWidthStyle(this.pageWidthStyle) ||
       isBehindWidthStyle(this.userQueryWidthStyle)
     ) {
