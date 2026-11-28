@@ -362,8 +362,7 @@ const isExtension =
   chrome.storage?.onChanged
 
 if (isExtension) {
-  // 缓存当前 persistedSettings 引用对应的规范化串及最近处理过的原始值，减少多标签页同步开销
-  let lastHandledRawValue: unknown = null
+  // 按 Settings 对象引用缓存规范化串，避免跨上下文同步每次对本地状态重复递归序列化
   const sortedSettingsCache = new WeakMap<Settings, string>()
   const getCachedSortedSettings = (settings: Settings): string => {
     let serialized = sortedSettingsCache.get(settings)
@@ -381,8 +380,6 @@ if (isExtension) {
     const newValue = changes.settings.newValue
     if (!newValue) return
     if (changes.settings.oldValue !== undefined && changes.settings.oldValue === newValue) return
-    if (newValue === lastHandledRawValue) return
-    lastHandledRawValue = newValue
 
     try {
       // 解析 Zustand persist 格式的数据

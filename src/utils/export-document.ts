@@ -163,6 +163,7 @@ async function prepareDiagrams(root: HTMLElement, theme: "light" | "dark", signa
           source: code.textContent || "",
           theme: theme === "dark" ? "dark" : "default",
           exportImage: true,
+          allowShadowLookup: false,
         },
         signal,
       )

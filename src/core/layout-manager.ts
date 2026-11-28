@@ -46,7 +46,7 @@ const OPHEL_UI_HOST_SELECTOR =
 const OPHEL_PANEL_SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
 /** Ophel 注入到宿主页内容区的辅助节点（不会改变页面主布局安全区） */
 const OPHEL_INJECTED_CONTENT_SELECTOR =
-  ".gh-inline-bookmark-icon, .gh-table-copy-btn, .gh-user-query-markdown, .gh-quick-quote-chip-row, .ophel-assistant-mermaid-panel"
+  ".gh-inline-bookmark, .gh-table-copy-btn, .gh-user-query-markdown, .gh-quick-quote-chip-row, .gh-assistant-mermaid"
 /** 指针距视口底部 <= 该值时显示输入框（站点可用 config.revealDistancePx 覆盖） */
 const DEFAULT_AUTO_HIDE_REVEAL_DISTANCE_PX = 210
 /** 指针距视口底部 >= 该值时隐藏输入框；与显示阈值形成迟滞区间避免抖动 */
@@ -1726,7 +1726,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       const prevWidth = this.panelAvoidanceScopeWidths.get(entry.target)
       this.panelAvoidanceScopeWidths.set(entry.target, nextWidth)
 
-      if (prevWidth !== undefined && prevWidth !== nextWidth) {
+      if (
+        (prevWidth === undefined && !this.panelAvoidanceStyle) ||
+        (prevWidth !== undefined && prevWidth !== nextWidth)
+      ) {
         widthChanged = true
       }
     }
@@ -1980,7 +1983,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       if (layoutSelector && hasConnectedScope) {
         // 已挂载活跃 scope 时：仅响应布局/障碍元素自身、其祖先容器或顶级导航/侧边栏容器的属性变化，
         // 过滤发送按钮切换、加载动画、输入框交互等高频局部属性噪声（水平挤压由 ResizeObserver 兜底）。
-        if (target.matches(layoutSelector) || target.querySelector(layoutSelector) !== null) {
+        if (
+          target.matches(layoutSelector) ||
+          (target.childElementCount > 0 && target.querySelector(layoutSelector) !== null)
+        ) {
           return true
         }
         const tag = target.tagName

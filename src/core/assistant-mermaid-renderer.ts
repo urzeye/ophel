@@ -483,7 +483,16 @@ export class AssistantMermaidRenderer {
     })
 
     const contentObserver = new MutationObserver((mutations) => {
-      const changedResponses = collectChangedElements(mutations, selector, PANEL_SELECTOR)
+      // 保留 characterData 以兼容单文本节点原地追加代码块源码的站点，
+      // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块内的 characterData。
+      const relevantMutations = mutations.filter((mutation) => {
+        if (mutation.type !== "characterData") return true
+        const parent = mutation.target.parentElement
+        return Boolean(parent?.closest("pre, code, [data-language], [data-test-language]"))
+      })
+      if (relevantMutations.length === 0) return
+
+      const changedResponses = collectChangedElements(relevantMutations, selector, PANEL_SELECTOR)
       if (changedResponses.size > 0) {
         this.queueResponses(changedResponses)
       }
@@ -491,6 +500,7 @@ export class AssistantMermaidRenderer {
     contentObserver.observe(document.body, {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
       attributeFilter: ["class", "data-language", "data-test-language"],
     })

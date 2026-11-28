@@ -105,7 +105,9 @@ export class UserQueryMarkdownRenderer {
     ShadowRoot,
     { highlight: boolean; math: boolean; listenerAttached: boolean }
   >()
+  private requestedShadowStyles = new WeakMap<ShadowRoot, { highlight: boolean; math: boolean }>()
   private globalStyleState = { base: false, highlight: false, math: false }
+  private requestedGlobalStyle = { highlight: false, math: false }
   private codeCopyHandler: ((e: MouseEvent) => void) | null = null
 
   constructor(adapter: SiteAdapter, enabled: boolean) {
@@ -149,24 +151,36 @@ export class UserQueryMarkdownRenderer {
    * 按需注入样式到 document.head（仅在真正渲染出 Markdown/代码/公式时追加对应样式段）
    */
   private async injectGlobalStyles(needs: { highlight: boolean; math: boolean }) {
-    const nextHighlight = this.globalStyleState.highlight || needs.highlight
-    const nextMath = this.globalStyleState.math || needs.math
+    // 在 await 之前单调累积需求，避免同帧并发命中“代码块 + 公式”时后完成的写入把先完成的样式段冲掉
+    this.requestedGlobalStyle.highlight = this.requestedGlobalStyle.highlight || needs.highlight
+    this.requestedGlobalStyle.math = this.requestedGlobalStyle.math || needs.math
+
+    const targetHighlight = this.requestedGlobalStyle.highlight
+    const targetMath = this.requestedGlobalStyle.math
     const existing = document.getElementById(STYLE_ID)
 
     if (
       existing &&
       this.globalStyleState.base &&
-      this.globalStyleState.highlight === nextHighlight &&
-      this.globalStyleState.math === nextMath
+      this.globalStyleState.highlight === targetHighlight &&
+      this.globalStyleState.math === targetMath
     ) {
       return
     }
 
     const styleText = await this.getStyleText({
-      includeHighlight: nextHighlight,
-      includeMath: nextMath,
+      includeHighlight: targetHighlight,
+      includeMath: targetMath,
     })
     if (!this.enabled) return
+
+    // 若 await 期间有更高样式需求进入，交由包含完整需求的最新一轮写入，避免旧快照反覆盖
+    if (
+      this.requestedGlobalStyle.highlight !== targetHighlight ||
+      this.requestedGlobalStyle.math !== targetMath
+    ) {
+      return
+    }
 
     let style = document.getElementById(STYLE_ID)
     if (!style) {
@@ -180,8 +194,8 @@ export class UserQueryMarkdownRenderer {
     }
     this.globalStyleState = {
       base: true,
-      highlight: nextHighlight,
-      math: nextMath,
+      highlight: targetHighlight,
+      math: targetMath,
     }
   }
 
@@ -192,25 +206,39 @@ export class UserQueryMarkdownRenderer {
     shadowRoot: ShadowRoot,
     needs: { highlight: boolean; math: boolean },
   ) {
+    const prevRequested = this.requestedShadowStyles.get(shadowRoot)
+    const targetHighlight = Boolean(prevRequested?.highlight || needs.highlight)
+    const targetMath = Boolean(prevRequested?.math || needs.math)
+    this.requestedShadowStyles.set(shadowRoot, {
+      highlight: targetHighlight,
+      math: targetMath,
+    })
+
     const prevState = this.injectedShadowRoots.get(shadowRoot)
-    const nextHighlight = Boolean(prevState?.highlight || needs.highlight)
-    const nextMath = Boolean(prevState?.math || needs.math)
     const existingStyle = shadowRoot.querySelector(`#${STYLE_ID}`)
 
     if (
       existingStyle &&
       prevState &&
-      prevState.highlight === nextHighlight &&
-      prevState.math === nextMath
+      prevState.highlight === targetHighlight &&
+      prevState.math === targetMath
     ) {
       return
     }
 
     const styleText = await this.getStyleText({
-      includeHighlight: nextHighlight,
-      includeMath: nextMath,
+      includeHighlight: targetHighlight,
+      includeMath: targetMath,
     })
     if (!this.enabled) return
+
+    const latestRequested = this.requestedShadowStyles.get(shadowRoot)
+    if (
+      latestRequested &&
+      (latestRequested.highlight !== targetHighlight || latestRequested.math !== targetMath)
+    ) {
+      return
+    }
 
     let style = shadowRoot.querySelector(`#${STYLE_ID}`)
     if (style) {
@@ -224,14 +252,14 @@ export class UserQueryMarkdownRenderer {
       shadowRoot.prepend(style)
     }
 
-    const listenerAttached = Boolean(prevState?.listenerAttached)
+    const listenerAttached = Boolean(this.injectedShadowRoots.get(shadowRoot)?.listenerAttached)
     // Shadow DOM 内的事件监听（因为 document 级别的事件无法穿透 Shadow DOM）
     if (!listenerAttached) {
       shadowRoot.addEventListener("click", (e: Event) => this.handleCodeCopy(e))
     }
     this.injectedShadowRoots.set(shadowRoot, {
-      highlight: nextHighlight,
-      math: nextMath,
+      highlight: targetHighlight,
+      math: targetMath,
       listenerAttached: true,
     })
   }
@@ -440,7 +468,9 @@ export class UserQueryMarkdownRenderer {
     this.processedElements = new WeakMap()
     this.checkedTextSnapshots = new WeakMap()
     this.injectedShadowRoots = new WeakMap()
+    this.requestedShadowStyles = new WeakMap()
     this.globalStyleState = { base: false, highlight: false, math: false }
+    this.requestedGlobalStyle = { highlight: false, math: false }
 
     // 移除全局样式
     const style = document.getElementById(STYLE_ID)
