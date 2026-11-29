@@ -67,6 +67,29 @@ const QUICK_QUOTE_PRIMARY_CHAIN_LIMIT = 3
 const QUICK_QUOTE_CHIP_ROW_SELECTOR = ".gh-quick-quote-chip-row"
 const QUICK_QUOTE_CHIP_SELECTOR = "button.gh-quick-quote-chip"
 
+/**
+ * 收集受 mutation 影响的用户消息并使其快照缓存失效（含等待期内纯文本与非 <a> 子节点变化）。
+ */
+export function invalidateQuickQuoteSnapshotsForMutations(
+  mutations: MutationRecord[],
+  userQuerySelector: string,
+  plainMessageSnapshots: WeakMap<HTMLElement, string>,
+  options?: { shadow?: boolean; ignoreSelector?: string },
+): Set<Element> {
+  const invalidatedElements = collectChangedElements(
+    mutations,
+    userQuerySelector,
+    options?.ignoreSelector || QUICK_QUOTE_CHIP_ROW_SELECTOR,
+    { shadow: options?.shadow },
+  )
+  invalidatedElements.forEach((el) => {
+    if (el instanceof HTMLElement) {
+      plainMessageSnapshots.delete(el)
+    }
+  })
+  return invalidatedElements
+}
+
 const canUseOphelQuickQuote = (
   enabledSetting: boolean,
   adapterMode: QuickQuoteSupportMode,
@@ -422,6 +445,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
   const quoteReferenceRegistryRef = useRef(new Map<string, PromptQuoteReference>())
   const knownUserMessageElementsRef = useRef(new WeakSet<HTMLElement>())
   const knownUserMessageKeysRef = useRef(new Set<string>())
+  const plainMessageSnapshotsRef = useRef(new WeakMap<HTMLElement, string>())
   const hasRenderedOnceRef = useRef(false)
   const renderedSessionIdRef = useRef<string | null>(null)
 
@@ -445,6 +469,9 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     removeRenderedChips()
     knownUserMessageElementsRef.current = new WeakSet<HTMLElement>()
     knownUserMessageKeysRef.current = new Set<string>()
+    plainMessageSnapshotsRef.current = new WeakMap<HTMLElement, string>()
+    quoteReferenceRegistryRef.current.clear()
+    renderedSessionIdRef.current = null
     hasRenderedOnceRef.current = false
   }, [removeRenderedChips])
 
@@ -464,6 +491,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         renderedSessionIdRef.current = sessionId
         knownUserMessageElementsRef.current = new WeakSet<HTMLElement>()
         knownUserMessageKeysRef.current = new Set<string>()
+        plainMessageSnapshotsRef.current = new WeakMap<HTMLElement, string>()
         quoteReferenceRegistryRef.current.clear()
         hasRenderedOnceRef.current = false
       }
@@ -477,6 +505,8 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         }) as Element[]) || []
       const knownElements = knownUserMessageElementsRef.current
       const knownKeys = knownUserMessageKeysRef.current
+      const plainMessageSnapshots = plainMessageSnapshotsRef.current
+      const usesShadowDOM = adapter.usesShadowDOM()
       const messageSnapshots: Array<{
         message: HTMLElement
         visibleText: string
@@ -487,11 +517,21 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       userMessages.forEach((message, index) => {
         if (!(message instanceof HTMLElement)) return
 
+        const rawText = message.textContent || ""
+        // 历史已验证不含引用标记的普通提问且文本未变更时直接跳过，避免长对话每轮对旧消息重复 cloneNode 提取文本；
+        // Shadow DOM 站点（如 Gemini Enterprise）真实文本在 ShadowRoot 内，外层 textContent 恒空，不走该快路径。
+        if (
+          !usesShadowDOM &&
+          hasRenderedOnceRef.current &&
+          knownElements.has(message) &&
+          !message.dataset.ghQuickQuoteRefs &&
+          plainMessageSnapshots.get(message) === rawText
+        ) {
+          return
+        }
+
         const visibleText = adapter.extractUserQueryText(message)
-        const scopeKey = createQuickQuoteMessageScopeKey(
-          index,
-          visibleText || message.textContent || "",
-        )
+        const scopeKey = createQuickQuoteMessageScopeKey(index, visibleText || rawText)
         messageSnapshots.push({
           message,
           visibleText,
@@ -499,6 +539,11 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
           isKnown: knownElements.has(message) || knownKeys.has(scopeKey),
         })
       })
+
+      if (messageSnapshots.length === 0) {
+        hasRenderedOnceRef.current = true
+        return
+      }
 
       const markerEntriesByMessage = new Map<
         HTMLElement,
@@ -593,6 +638,13 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       messageSnapshots.forEach(({ message, scopeKey }) => {
         knownElements.add(message)
         knownKeys.add(scopeKey)
+        const entries = markerEntriesByMessage.get(message) || []
+        if (!usesShadowDOM && entries.length === 0 && !message.dataset.ghQuickQuoteRefs) {
+          // 读取 removeQuickQuoteMarkerNodes 清理后的最新文本，避免残留标记被删后下轮多扫一次
+          plainMessageSnapshots.set(message, message.textContent || "")
+        } else {
+          plainMessageSnapshots.delete(message)
+        }
       })
       hasRenderedOnceRef.current = true
     } finally {
@@ -618,27 +670,47 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     // 初始渲染
     renderReferenceChips()
 
+    const usesShadowDOM = adapter.usesShadowDOM()
     const responseSelector = adapter.getResponseContainerSelector()
     const target =
       adapter.getObserveTarget() ||
-      (responseSelector ? document.querySelector(responseSelector) : null) ||
+      (responseSelector
+        ? (DOMToolkit.query(responseSelector, { shadow: usesShadowDOM }) as Element | null)
+        : null) ||
       document.body
 
     const userQuerySelector = adapter.getUserQuerySelector()
     if (!userQuerySelector) return
 
     const observer = new MutationObserver((mutations) => {
+      // 等待期内：非 Shadow DOM 站点仅失效受影响快照后早退，Shadow DOM 站点不使用快照快路径直接早退
+      if (renderTimeoutRef.current !== null) {
+        if (!usesShadowDOM) {
+          invalidateQuickQuoteSnapshotsForMutations(
+            mutations,
+            userQuerySelector,
+            plainMessageSnapshotsRef.current,
+            { shadow: false, ignoreSelector: QUICK_QUOTE_CHIP_ROW_SELECTOR },
+          )
+        }
+        return
+      }
       // 引用标记只存在于用户消息，AI 逐字输出和我们自己的 chip 不需要重扫历史。
-      if (
-        collectChangedElements(mutations, userQuerySelector, QUICK_QUOTE_CHIP_ROW_SELECTOR).size > 0
-      ) {
+      const changedElements = invalidateQuickQuoteSnapshotsForMutations(
+        mutations,
+        userQuerySelector,
+        plainMessageSnapshotsRef.current,
+        { shadow: usesShadowDOM, ignoreSelector: QUICK_QUOTE_CHIP_ROW_SELECTOR },
+      )
+      if (changedElements.size > 0) {
         debouncedRender()
       }
     })
 
+    // 引用标记只出现在文本、子节点或 a[href][title]，不监听高频的 class/style 属性变更
     observer.observe(target, {
       attributes: true,
-      attributeFilter: ["class", "style", "href", "title"],
+      attributeFilter: ["href", "title"],
       characterData: true,
       childList: true,
       subtree: true,

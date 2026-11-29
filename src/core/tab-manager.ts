@@ -85,7 +85,8 @@ export class TabManager {
 
   constructor(adapter: SiteAdapter, settings: Settings["tab"]) {
     this.adapter = adapter
-    this.settings = settings
+    // 浅拷贝避免后续 setInterval 原地修改 renameInterval 污染 Zustand settings 对象
+    this.settings = { ...settings }
 
     // 绑定事件处理函数
     this.boundHandleMessage = this.handleMessage.bind(this)
@@ -114,7 +115,7 @@ export class TabManager {
       notificationRepeatCount: this.settings.notificationRepeatCount,
       notificationRepeatInterval: this.settings.notificationRepeatInterval,
     }
-    this.settings = settings
+    this.settings = { ...settings }
 
     if (
       oldNotificationSettings.showNotification !== this.settings.showNotification ||
@@ -716,7 +717,8 @@ export class TabManager {
     confirmIfGenerating()
 
     if (!this.currentNetworkGenerationConfirmed) {
-      this.generationConfirmationIntervalId = window.setInterval(confirmIfGenerating, 200)
+      // 350ms 兼顾及时确认生成态与降低 isGenerating() 高频重排开销
+      this.generationConfirmationIntervalId = window.setInterval(confirmIfGenerating, 350)
     }
   }
 
@@ -771,7 +773,8 @@ export class TabManager {
 
     poll()
     if (this.currentGenerationUsesDomCompletion) {
-      this.domCompletionIntervalId = window.setInterval(poll, 150)
+      // 350ms 兼顾生成完成通知时效与降低 isGenerating() 高频探测开销
+      this.domCompletionIntervalId = window.setInterval(poll, 350)
     }
   }
 

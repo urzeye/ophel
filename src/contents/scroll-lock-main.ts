@@ -160,13 +160,20 @@ if (!window.__ophelScrollLockInitialized) {
         return descriptor.get ? descriptor.get.call(this) : 0
       },
       set: function (value: number) {
+        // 快速路径：两种滚动锁均未激活时直接透传，避免读取 scrollWidth/scrollHeight 触发强制同步重排
+        const lockTarget = getPositionLockTarget()
+        if (lockTarget === null && !window.__ophelScrollLockEnabled) {
+          if (descriptor.set) {
+            descriptor.set.call(this, value)
+          }
+          return
+        }
         // 水平滚动容器（如图片轮播）：直接放行，不干扰水平滚动组件
         if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
           if (descriptor.set) descriptor.set.call(this, value)
           return
         }
         // 精确位置锁：强制回到目标位置
-        const lockTarget = getPositionLockTarget()
         if (lockTarget !== null) {
           if (Math.abs(value - lockTarget) > 10) {
             // 记录拦截时间戳，供 Position Keeper 自适应判断何时释放
@@ -175,13 +182,6 @@ if (!window.__ophelScrollLockInitialized) {
             return
           }
           if (descriptor.set) descriptor.set.call(this, value)
-          return
-        }
-        // 如果劫持未启用，直接设置
-        if (!window.__ophelScrollLockEnabled) {
-          if (descriptor.set) {
-            descriptor.set.call(this, value)
-          }
           return
         }
 
@@ -214,6 +214,11 @@ if (!window.__ophelScrollLockInitialized) {
     ) {
       return originalElementScrollTo.apply(this, arguments as any)
     }
+    // 快速路径：未启用任何滚动锁时直接透传，避免触发强制同步布局
+    const lockTarget = getPositionLockTarget()
+    if (lockTarget === null && !window.__ophelScrollLockEnabled) {
+      return originalElementScrollTo.apply(this, arguments as any)
+    }
     // 如果是纯水平滚动（仅设置 left，无 top），直接放行
     if (typeof optionsOrX === "object" && optionsOrX !== null) {
       if (optionsOrX.left !== undefined && optionsOrX.top === undefined) {
@@ -224,13 +229,9 @@ if (!window.__ophelScrollLockInitialized) {
     if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
       return originalElementScrollTo.apply(this, arguments as any)
     }
-    // 如果劫持未启用，直接调用原始 API
-    if (getPositionLockTarget() !== null) {
+    if (lockTarget !== null) {
       recordPositionLockBlock()
       return
-    }
-    if (!window.__ophelScrollLockEnabled) {
-      return originalElementScrollTo.apply(this, arguments as any)
     }
 
     // 解析目标 Y 位置
@@ -266,6 +267,11 @@ if (!window.__ophelScrollLockInitialized) {
     ) {
       return originalElementScroll.apply(this, arguments as any)
     }
+    // 快速路径：未启用任何滚动锁时直接透传，避免触发强制同步布局
+    const lockTarget = getPositionLockTarget()
+    if (lockTarget === null && !window.__ophelScrollLockEnabled) {
+      return originalElementScroll.apply(this, arguments as any)
+    }
     // 如果是纯水平滚动（仅设置 left，无 top），直接放行
     if (typeof optionsOrX === "object" && optionsOrX !== null) {
       if (optionsOrX.left !== undefined && optionsOrX.top === undefined) {
@@ -276,13 +282,9 @@ if (!window.__ophelScrollLockInitialized) {
     if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
       return originalElementScroll.apply(this, arguments as any)
     }
-    // 如果劫持未启用，直接调用原始 API
-    if (getPositionLockTarget() !== null) {
+    if (lockTarget !== null) {
       recordPositionLockBlock()
       return
-    }
-    if (!window.__ophelScrollLockEnabled) {
-      return originalElementScroll.apply(this, arguments as any)
     }
 
     // 解析目标 Y 位置
@@ -318,6 +320,11 @@ if (!window.__ophelScrollLockInitialized) {
     ) {
       return originalElementScrollBy.apply(this, arguments as any)
     }
+    // 快速路径：未启用任何滚动锁时直接透传，避免触发强制同步布局
+    const lockTarget = getPositionLockTarget()
+    if (lockTarget === null && !window.__ophelScrollLockEnabled) {
+      return originalElementScrollBy.apply(this, arguments as any)
+    }
     // 如果是纯水平滚动（仅设置 left，无 top），直接放行
     if (typeof optionsOrX === "object" && optionsOrX !== null) {
       if (optionsOrX.left !== undefined && optionsOrX.top === undefined) {
@@ -328,13 +335,9 @@ if (!window.__ophelScrollLockInitialized) {
     if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
       return originalElementScrollBy.apply(this, arguments as any)
     }
-    // 如果劫持未启用，直接调用原始 API
-    if (getPositionLockTarget() !== null) {
+    if (lockTarget !== null) {
       recordPositionLockBlock()
       return
-    }
-    if (!window.__ophelScrollLockEnabled) {
-      return originalElementScrollBy.apply(this, arguments as any)
     }
 
     // 解析 Y 偏移量

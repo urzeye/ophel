@@ -117,6 +117,8 @@ export const mountShadowHost: PlasmoMountShadowHost = ({
   const doMount = () => {
     if (!shadowHost.parentElement) {
       document.body.appendChild(shadowHost)
+      // 延迟挂载站点（ChatGPT/Claude/Grok/DeepSeek/Yuanbao）挂入 body 后主动通知 ThemeManager 与 LayoutManager 补同步
+      window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
     }
   }
 

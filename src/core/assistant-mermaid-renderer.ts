@@ -1,4 +1,8 @@
-import { normalizeAssistantMermaidSource, type SiteAdapter } from "~adapters/base"
+import {
+  ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR,
+  normalizeAssistantMermaidSource,
+  type SiteAdapter,
+} from "~adapters/base"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { collectChangedElements } from "~utils/dom-mutations"
 import { t } from "~utils/i18n"
@@ -295,6 +299,7 @@ export class AssistantMermaidRenderer {
   private fullscreenChangeHandler: (() => void) | null = null
   private runtimeController = new AbortController()
   private processedBlocks = new WeakMap<HTMLElement, string>()
+  private processedSources = new WeakMap<HTMLElement, string>()
   private renderingBlocks = new WeakMap<HTMLElement, { key: string; requestId: string }>()
   private blockPanels = new WeakMap<HTMLElement, HTMLElement>()
   private panelBlocks = new WeakMap<HTMLElement, HTMLElement>()
@@ -362,6 +367,7 @@ export class AssistantMermaidRenderer {
     this.runtimeController.abort(new Error("Assistant Mermaid renderer stopped"))
 
     this.processedBlocks = new WeakMap()
+    this.processedSources = new WeakMap()
     this.renderingBlocks = new WeakMap()
     this.blockPanels = new WeakMap()
     this.panelBlocks = new WeakMap()
@@ -461,32 +467,53 @@ export class AssistantMermaidRenderer {
       )
     }
     let currentTheme = this.getMermaidTheme()
-    const observer = new MutationObserver((mutations) => {
-      if (
-        mutations.some(
-          ({ target }) => target === document.documentElement || target === document.body,
-        )
-      ) {
-        const nextTheme = this.getMermaidTheme()
-        if (nextTheme !== currentTheme) {
-          currentTheme = nextTheme
-          queueAllResponses()
-        }
+    const checkThemeChange = () => {
+      const nextTheme = this.getMermaidTheme()
+      if (nextTheme !== currentTheme) {
+        currentTheme = nextTheme
+        queueAllResponses()
       }
-      this.queueResponses(collectChangedElements(mutations, selector, PANEL_SELECTOR))
+    }
+
+    // 主题监听与内容监听拆分：仅观察 html/body 顶层属性避免与内容树混杂
+    const themeObserver = new MutationObserver(() => {
+      checkThemeChange()
     })
-    observer.observe(document.body, {
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "dark-theme", "data-theme"],
+    })
+    themeObserver.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["class", "dark-theme", "data-theme"],
+    })
+
+    const contentObserver = new MutationObserver((mutations) => {
+      // 保留 characterData 以兼容单文本节点原地追加代码块源码的站点，
+      // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块容器内的 characterData。
+      const relevantMutations = mutations.filter((mutation) => {
+        if (mutation.type !== "characterData") return true
+        const parent = mutation.target.parentElement
+        return Boolean(parent?.closest(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR))
+      })
+      if (relevantMutations.length === 0) return
+
+      const changedResponses = collectChangedElements(relevantMutations, selector, PANEL_SELECTOR)
+      if (changedResponses.size > 0) {
+        this.queueResponses(changedResponses)
+      }
+    })
+    contentObserver.observe(document.body, {
       childList: true,
       subtree: true,
       characterData: true,
       attributes: true,
       attributeFilter: ["class", "data-language", "data-test-language"],
     })
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["class", "dark-theme"],
-    })
-    this.stopWatch = () => observer.disconnect()
+    this.stopWatch = () => {
+      themeObserver.disconnect()
+      contentObserver.disconnect()
+    }
 
     queueAllResponses()
     // Shadow Root 的延迟挂载不可被 body observer 捕获，仅这类站点保留发现轮询。
@@ -626,10 +653,22 @@ export class AssistantMermaidRenderer {
       this.responseUpdateTimer = null
       if (!this.enabled) return
 
+      // 非 Shadow DOM 站点 isGenerating() 为 O(1) 选择器查询，可每批前置检测一次跳过流式重扫；
+      // Shadow DOM 站点（如 Gemini Enterprise）isGenerating() 需递归全页 Shadow DOM，
+      // 必须懒测（仅当真实命中未渲染的 Mermaid 块时才检测并在同批复用），确保无图对话 0 次调用。
+      const usesShadowDOM = this.adapter.usesShadowDOM()
+      let batchGenerating: boolean | undefined = usesShadowDOM ? undefined : this.isSiteGenerating()
+      const getBatchGenerating = () => {
+        if (batchGenerating === undefined) {
+          batchGenerating = this.isSiteGenerating()
+        }
+        return batchGenerating
+      }
+
       let processed = 0
       for (const element of this.pendingResponses) {
         this.pendingResponses.delete(element)
-        if (element.isConnected) this.processResponseElement(element)
+        if (element.isConnected) this.processResponseElement(element, getBatchGenerating)
         if (++processed >= RESPONSES_PER_BATCH) break
       }
       // 长历史分批处理并让出主线程；持续输出不会反复重置定时器、饿死待处理内容。
@@ -637,7 +676,18 @@ export class AssistantMermaidRenderer {
     }, delay)
   }
 
-  private processResponseElement(element: Element) {
+  private deferResponseUntilGenerationSettled(response: Element) {
+    if (this.generationDeferralTimers.has(response)) return
+    const timer = window.setTimeout(() => {
+      this.generationDeferralTimers.delete(response)
+      if (this.enabled && response.isConnected) {
+        this.queueResponses([response])
+      }
+    }, RESCAN_INTERVAL)
+    this.generationDeferralTimers.set(response, timer)
+  }
+
+  private processResponseElement(element: Element, getIsGenerating?: () => boolean) {
     if (!this.enabled || this.adapter.getAssistantMermaidSupportMode() !== "fallback") {
       return
     }
@@ -649,7 +699,7 @@ export class AssistantMermaidRenderer {
 
     const blocks = this.adapter.getAssistantMermaidBlocks(element as ParentNode)
     blocks.forEach(({ element: block, source }) => {
-      void this.processMermaidBlock(block, source, element)
+      void this.processMermaidBlock(block, source, element, getIsGenerating)
     })
   }
 
@@ -662,7 +712,12 @@ export class AssistantMermaidRenderer {
     }
   }
 
-  private async processMermaidBlock(block: HTMLElement, source: string, response: Element) {
+  private async processMermaidBlock(
+    block: HTMLElement,
+    source: string,
+    response: Element,
+    getIsGenerating?: () => boolean,
+  ) {
     if (!this.enabled || !block.isConnected) return
 
     const blockRoot = block.getRootNode()
@@ -687,19 +742,16 @@ export class AssistantMermaidRenderer {
     if (rendering?.key === processedKey) return
     if (!rendering && this.processedBlocks.get(block) === processedKey) return
 
+    const cachedPanel = this.blockPanels.get(block)
+    const isThemeOnlyUpdateForRenderedBlock =
+      this.processedSources.get(block) === renderSource && Boolean(cachedPanel?.isConnected)
+
     // 流式输出期间源码持续增长：现在渲染必然很快过期，且不完整源码大多
     // parse 失败，每个批次都重渲染是流式期间的主要开销。延迟到生成结束后
     // 再渲染（定时器触发时重新入队，若仍在生成会继续顺延）。
-    if (this.isSiteGenerating()) {
-      if (!this.generationDeferralTimers.has(response)) {
-        const timer = window.setTimeout(() => {
-          this.generationDeferralTimers.delete(response)
-          if (this.enabled && response.isConnected) {
-            this.queueResponses([response])
-          }
-        }, RESCAN_INTERVAL)
-        this.generationDeferralTimers.set(response, timer)
-      }
+    // 但若历史块已成功渲染过且源码未变（仅主题切换），应立即重绘而非延后。
+    if (!isThemeOnlyUpdateForRenderedBlock && (getIsGenerating?.() ?? this.isSiteGenerating())) {
+      this.deferResponseUntilGenerationSettled(response)
       return
     }
 
@@ -725,7 +777,13 @@ export class AssistantMermaidRenderer {
         return
 
       await requestMermaidRender(
-        { requestId, previewId, source: renderSource, theme },
+        {
+          requestId,
+          previewId,
+          source: renderSource,
+          theme,
+          allowShadowLookup: this.adapter.usesShadowDOM() || blockRoot instanceof ShadowRoot,
+        },
         this.runtimeController.signal,
       )
       if (!this.enabled || !block.isConnected) return
@@ -735,6 +793,10 @@ export class AssistantMermaidRenderer {
       if (preview.getAttribute(PREVIEW_TOKEN_ATTR) !== requestId) {
         return
       }
+      // 若 runner 未命中容器返回静默成功而实际未注入 SVG，抛可重试错误走原有 2 次自动重试，绝不隐藏原代码块造成白屏
+      if (!preview.querySelector("svg")) {
+        throw new Error("Mermaid preview container not found")
+      }
 
       panel.hidden = false
       panel.dataset.source = renderSource
@@ -743,6 +805,7 @@ export class AssistantMermaidRenderer {
       this.setZoomEnabled(panel, true)
       this.applyPreviewZoom(panel, DEFAULT_PREVIEW_ZOOM)
       this.processedBlocks.set(block, processedKey)
+      this.processedSources.set(block, renderSource)
       this.retryAttempts.delete(block)
       this.setView(block, panel, currentView)
     } catch (error) {
@@ -761,6 +824,7 @@ export class AssistantMermaidRenderer {
       if (shouldRetryMermaidRender(error) && attempts.count < MAX_RENDER_RETRIES) {
         attempts.count++
         this.processedBlocks.delete(block)
+        this.processedSources.delete(block)
         this.cleanupPanel(block)
         // 重试只重新读取受影响的回复，不用历史轮询，也不复用可能已过期的源码。
         this.retryTimers.set(
@@ -774,6 +838,7 @@ export class AssistantMermaidRenderer {
         )
       } else {
         this.processedBlocks.set(block, processedKey)
+        this.processedSources.delete(block)
         this.applyRenderFallback(block, panel, renderSource)
       }
     } finally {
@@ -1432,6 +1497,11 @@ export class AssistantMermaidRenderer {
     if (panel?.isConnected) {
       panel.remove()
     }
+    this.blockPanels.delete(block)
+    if (panel) {
+      this.panelBlocks.delete(panel)
+    }
+    this.processedSources.delete(block)
 
     block.style.display = block.getAttribute(ORIGINAL_DISPLAY_ATTR) || ""
     block.removeAttribute(BLOCK_MANAGED_ATTR)

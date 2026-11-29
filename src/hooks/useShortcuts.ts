@@ -211,13 +211,18 @@ export function useShortcuts({
   // 刷新大纲
   const refreshOutline = useCallback(() => {
     if (!outlineManager) return
-    outlineManager.refresh()
+    if (!outlineManager.getIsActive()) {
+      outlineManager.ensureFresh()
+    } else {
+      outlineManager.refresh(undefined, true)
+    }
     showToast(t("outlineRefreshed"))
   }, [outlineManager])
 
   // 展开/折叠大纲
   const toggleOutlineExpand = useCallback(() => {
     if (!outlineManager) return
+    outlineManager.ensureFresh()
     const state = outlineManager.getState()
     if (state.isAllExpanded) {
       outlineManager.collapseAll()
@@ -229,25 +234,33 @@ export function useShortcuts({
   // 展开到指定层级
   const expandToLevel = useCallback(
     (level: number) => {
-      outlineManager?.setLevel(level)
+      if (!outlineManager) return
+      outlineManager.ensureFresh()
+      outlineManager.setLevel(level)
     },
     [outlineManager],
   )
 
   // 切换显示用户问题
   const toggleUserQueries = useCallback(() => {
-    outlineManager?.toggleGroupMode()
+    if (!outlineManager) return
+    outlineManager.ensureFresh()
+    outlineManager.toggleGroupMode({ immediate: true })
   }, [outlineManager])
 
   // 切换显示用户收藏
   const toggleBookmarks = useCallback(() => {
-    outlineManager?.toggleBookmarkMode()
+    if (!outlineManager) return
+    outlineManager.ensureFresh()
+    outlineManager.toggleBookmarkMode()
   }, [outlineManager])
 
   // 只显示用户问题
   const onlyUserQueries = useCallback(() => {
-    outlineManager?.setShowUserQueries(true)
-    outlineManager?.setLevel(0)
+    if (!outlineManager) return
+    outlineManager.ensureFresh()
+    outlineManager.setShowUserQueries(true, { immediate: true })
+    outlineManager.setLevel(0)
   }, [outlineManager])
 
   // 上一个/下一个标题
@@ -256,6 +269,9 @@ export function useShortcuts({
   const navigateHeading = useCallback(
     async (direction: "prev" | "next") => {
       if (!outlineManager) return
+
+      // 面板折叠或停留在其他 Tab 时大纲暂停了后台更新，按键跳转前先同步拉取最新树（含消费待重建标记）
+      outlineManager.ensureFresh()
 
       // 获取大纲状态
       const state = outlineManager.getState()

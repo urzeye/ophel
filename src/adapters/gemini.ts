@@ -214,6 +214,7 @@ class GeminiMyStuffEnhancer {
   private mediaByThumbnail = new Map<string, GeminiMyStuffRecord[]>()
   private documentByTimestamp = new Map<number, GeminiMyStuffRecord[]>()
   private documentByTitle = new Map<string, GeminiMyStuffRecord[]>()
+  private stopMediaCardWatch: (() => void) | null = null
 
   constructor(private readonly options: GeminiMyStuffEnhancerOptions) {}
 
@@ -222,9 +223,6 @@ class GeminiMyStuffEnhancer {
     this.started = true
 
     this.injectStyles()
-    DOMToolkit.each(this.options.getConfig().sitePrivateSelectors.myStuffMediaCard, (element) =>
-      this.enhanceMediaCard(element),
-    )
 
     document.addEventListener("click", this.handleDocumentClick, true)
     window.addEventListener("message", this.handleWindowMessage)
@@ -296,9 +294,21 @@ class GeminiMyStuffEnhancer {
     const active = this.isMyStuffPath()
     document.documentElement.classList.toggle(GEMINI_MYSTUFF_ACTIVE_CLASS, active)
 
-    if (!active) return
+    if (!active) {
+      this.stopMediaCardWatch?.()
+      this.stopMediaCardWatch = null
+      return
+    }
 
-    this.enhanceExistingMediaCards()
+    if (!this.stopMediaCardWatch) {
+      // 仅在 /mystuff 与 /library 路由下挂载 DOMToolkit.each，普通聊天页零开销
+      this.stopMediaCardWatch = DOMToolkit.each(
+        this.options.getConfig().sitePrivateSelectors.myStuffMediaCard,
+        (element) => this.enhanceMediaCard(element),
+      )
+    } else {
+      this.enhanceExistingMediaCards()
+    }
     void this.requestSync(force, this.getKindsForCurrentPath()).catch(() => {
       // 点击时会再强制拉一次，这里静默即可
     })

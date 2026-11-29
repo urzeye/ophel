@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### ✨ Improvements
+
+- **Chat and panel performance** — Reduced repeated page and outline updates during AI replies and stopped background work while the panel is collapsed or Global Search is closed, easing lag in long chats and diagram-heavy pages. (#1094)
+
 ---
 
 ## [1.3.7][1.3.7] - 2026-11-28

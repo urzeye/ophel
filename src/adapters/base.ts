@@ -156,6 +156,12 @@ export interface ConversationObserverConfig {
   getTitleElement: (el: Element) => Element | null
 }
 
+export interface UserQueryEnhanceResult {
+  enhanced: boolean
+  needsMath?: boolean
+  needsCodeCopy?: boolean
+}
+
 export interface AnchorData {
   type: "selector" | "index" | "virtual-row"
   selector?: string
@@ -420,19 +426,19 @@ function resolveAssistantMermaidBlockElement(candidate: HTMLElement): HTMLElemen
   return candidate
 }
 
+export const ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR =
+  "code-block, ms-code-block, pre, pre code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer"
+
 export function findAssistantMermaidBlocks(
   root: ParentNode,
   shadow = false,
 ): AssistantMermaidBlock[] {
   const candidates =
-    (DOMToolkit.query(
-      "code-block, ms-code-block, pre, pre code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer",
-      {
-        parent: root as Node,
-        all: true,
-        shadow,
-      },
-    ) as Element[]) || []
+    (DOMToolkit.query(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR, {
+      parent: root as Node,
+      all: true,
+      shadow,
+    }) as Element[]) || []
 
   const seen = new Set<HTMLElement>()
   const blocks: AssistantMermaidBlock[] = []
@@ -1409,6 +1415,14 @@ export abstract class SiteAdapter {
    */
   extractUserQueryExportContent(element: Element): string {
     return this.extractUserQueryText(element)
+  }
+
+  /**
+   * 可选的增量原地增强扩展点（例如 Claude 保留已渲染块、仅升级未渲染 <p>）。
+   * 返回 null 表示使用标准 extractUserQueryMarkdown + replaceUserQueryContent 管线。
+   */
+  enhanceUserQueryElement(_element: Element): UserQueryEnhanceResult | null {
+    return null
   }
 
   /**

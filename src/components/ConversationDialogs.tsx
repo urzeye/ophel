@@ -711,7 +711,7 @@ interface TagManagerDialogProps {
   onUpdateTag: (tagId: string, name: string, color: string) => Promise<Tag | null>
   onDeleteTag: (tagId: string) => Promise<void>
   onSetConversationTags?: (convId: string, tagIds: string[]) => Promise<void>
-  onRefresh: () => void
+  onRefresh?: () => void
 }
 
 export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
@@ -795,7 +795,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
       }
     }
     setLoading(false)
-    onRefresh()
+    onRefresh?.()
   }
 
   // 编辑标签
@@ -816,7 +816,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
     if (!deletingTagId) return
     await onDeleteTag(deletingTagId)
     setDeletingTagId(null)
-    onRefresh()
+    onRefresh?.()
   }
 
   // 切换对话标签
@@ -834,7 +834,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
 
     // 同步到存储
     await onSetConversationTags(conv.id, Array.from(newTagIds))
-    onRefresh()
+    onRefresh?.()
   }
 
   return (

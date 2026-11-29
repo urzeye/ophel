@@ -146,12 +146,19 @@ export function injectScrollLock(): void {
         return descriptor.get ? descriptor.get.call(this) : 0
       },
       set: function (value: number) {
+        // 快速路径：两种滚动锁均未激活时直接透传，避免读取 scrollWidth/scrollHeight 触发强制同步重排
+        const lockTarget = getPositionLockTarget()
+        if (lockTarget === null && !pageWin.__ophelScrollLockEnabled) {
+          if (descriptor.set) {
+            descriptor.set.call(this, value)
+          }
+          return
+        }
         // 水平滚动容器（如图片轮播）：直接放行
         if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
           if (descriptor.set) descriptor.set.call(this, value)
           return
         }
-        const lockTarget = getPositionLockTarget()
         if (lockTarget !== null) {
           if (Math.abs(value - lockTarget) > 10) {
             recordPositionLockBlock()
@@ -159,12 +166,6 @@ export function injectScrollLock(): void {
             return
           }
           if (descriptor.set) descriptor.set.call(this, value)
-          return
-        }
-        if (!pageWin.__ophelScrollLockEnabled) {
-          if (descriptor.set) {
-            descriptor.set.call(this, value)
-          }
           return
         }
 
@@ -196,6 +197,11 @@ export function injectScrollLock(): void {
     ) {
       return originalElementScrollTo.apply(this, arguments as any)
     }
+    // 快速路径：未启用任何滚动锁时直接透传，避免触发强制同步布局
+    const lockTarget = getPositionLockTarget()
+    if (lockTarget === null && !pageWin.__ophelScrollLockEnabled) {
+      return originalElementScrollTo.apply(this, arguments as any)
+    }
     // 纯水平滚动（仅设置 left，无 top），直接放行
     if (typeof optionsOrX === "object" && optionsOrX !== null) {
       if (optionsOrX.left !== undefined && optionsOrX.top === undefined) {
@@ -206,12 +212,9 @@ export function injectScrollLock(): void {
     if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
       return originalElementScrollTo.apply(this, arguments as any)
     }
-    if (getPositionLockTarget() !== null) {
+    if (lockTarget !== null) {
       recordPositionLockBlock()
       return
-    }
-    if (!pageWin.__ophelScrollLockEnabled) {
-      return originalElementScrollTo.apply(this, arguments as any)
     }
 
     let targetY: number | undefined
@@ -244,6 +247,11 @@ export function injectScrollLock(): void {
     ) {
       return originalElementScroll.apply(this, arguments as any)
     }
+    // 快速路径：未启用任何滚动锁时直接透传，避免触发强制同步布局
+    const lockTarget = getPositionLockTarget()
+    if (lockTarget === null && !pageWin.__ophelScrollLockEnabled) {
+      return originalElementScroll.apply(this, arguments as any)
+    }
     // 纯水平滚动（仅设置 left，无 top），直接放行
     if (typeof optionsOrX === "object" && optionsOrX !== null) {
       if (optionsOrX.left !== undefined && optionsOrX.top === undefined) {
@@ -254,12 +262,9 @@ export function injectScrollLock(): void {
     if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
       return originalElementScroll.apply(this, arguments as any)
     }
-    if (getPositionLockTarget() !== null) {
+    if (lockTarget !== null) {
       recordPositionLockBlock()
       return
-    }
-    if (!pageWin.__ophelScrollLockEnabled) {
-      return originalElementScroll.apply(this, arguments as any)
     }
 
     let targetY: number | undefined
@@ -292,6 +297,11 @@ export function injectScrollLock(): void {
     ) {
       return originalElementScrollBy.apply(this, arguments as any)
     }
+    // 快速路径：未启用任何滚动锁时直接透传，避免触发强制同步布局
+    const lockTarget = getPositionLockTarget()
+    if (lockTarget === null && !pageWin.__ophelScrollLockEnabled) {
+      return originalElementScrollBy.apply(this, arguments as any)
+    }
     // 纯水平滚动（仅设置 left，无 top），直接放行
     if (typeof optionsOrX === "object" && optionsOrX !== null) {
       if (optionsOrX.left !== undefined && optionsOrX.top === undefined) {
@@ -302,12 +312,9 @@ export function injectScrollLock(): void {
     if (this.scrollWidth > this.clientWidth && this.scrollHeight <= this.clientHeight + 10) {
       return originalElementScrollBy.apply(this, arguments as any)
     }
-    if (getPositionLockTarget() !== null) {
+    if (lockTarget !== null) {
       recordPositionLockBlock()
       return
-    }
-    if (!pageWin.__ophelScrollLockEnabled) {
-      return originalElementScrollBy.apply(this, arguments as any)
     }
 
     let deltaY: number | undefined

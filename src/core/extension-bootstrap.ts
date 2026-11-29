@@ -392,13 +392,38 @@ if (!window.__ophelExtensionUpdateGuardsInstalled) {
 
   suppressPlasmoReloadPrompt()
 
-  const promptObserver = new MutationObserver(() => {
-    suppressPlasmoReloadPrompt()
-  })
-  promptObserver.observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-  })
+  // Plasmo 热重载提示 #__plasmo-loading__ 挂载在顶层节点下；仅观察 html/body 直接子节点，
+  // 避免在 document.documentElement 永久开启 subtree: true 导致页面每次流式 DOM 变更都被唤醒。
+  const observeTopLevelPrompt = () => {
+    const promptObserver = new MutationObserver(() => {
+      suppressPlasmoReloadPrompt()
+    })
+    promptObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: false,
+    })
+    if (document.body) {
+      promptObserver.observe(document.body, {
+        childList: true,
+        subtree: false,
+      })
+    } else {
+      window.addEventListener(
+        "DOMContentLoaded",
+        () => {
+          if (document.body) {
+            promptObserver.observe(document.body, {
+              childList: true,
+              subtree: false,
+            })
+          }
+          suppressPlasmoReloadPrompt()
+        },
+        { once: true },
+      )
+    }
+  }
+  observeTopLevelPrompt()
 
   window.addEventListener(
     "error",

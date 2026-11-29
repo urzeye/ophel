@@ -234,6 +234,7 @@ export class ConversationManager {
   // 核对结果与撤销仅在当前页面保留，不把不确定的站点状态写入用户元数据。
   private syncReview: ConversationSyncReview | null = null
   private syncReviewListeners = new Set<() => void>()
+  private syncReviewCheckTimer: ReturnType<typeof setInterval> | null = null
   private cleanupUndo: Conversation[] = []
   private cleanupUndoSequence = 0
   private pendingInitialSync: {
@@ -507,6 +508,7 @@ export class ConversationManager {
 
   // Gemini 老数据迁移：数字 cid(0/1/2...) -> 当前邮箱 cid
   private tryMigrateGeminiLegacyCidToEmail(): GeminiCidMigrationResult {
+    if (this.destroyed) return "noop"
     if (this.siteAdapter.getSiteId() !== SITE_IDS.GEMINI) return "noop"
     const all = this.storedConversations
     const geminiEntries = Object.entries(all).filter(([_, conv]) => this.isGeminiConversation(conv))
@@ -564,6 +566,10 @@ export class ConversationManager {
     this.geminiMigrationRetryCount = 0
 
     this.geminiMigrationTimer = setInterval(() => {
+      if (this.destroyed) {
+        this.stopGeminiMigrationRetry()
+        return
+      }
       const result = this.tryMigrateGeminiLegacyCidToEmail()
       this.geminiMigrationRetryCount += 1
 
@@ -658,17 +664,32 @@ export class ConversationManager {
     const checkContext = () => this.pruneSyncReview()
     const events = [EVENT_PAGE_URL_CHANGE, "popstate", "hashchange"]
     events.forEach((event) => window.addEventListener(event, checkContext))
-    // 某些站点切账号不改变 URL；操作前也会再次校验上下文。
-    const timer = setInterval(checkContext, 1000)
+    this.syncSyncReviewContextTimer()
     return () => {
       this.syncReviewListeners.delete(listener)
       events.forEach((event) => window.removeEventListener(event, checkContext))
-      clearInterval(timer)
+      this.syncSyncReviewContextTimer()
+    }
+  }
+
+  private syncSyncReviewContextTimer(): void {
+    // 仅在存在真实待核对/待撤销条目且有订阅者时运行 1s 上下文检查，
+    // 避免手动同步 0 缺失（syncReview 非空但 missingIds/undoCount 均为 0）后永久空转轮询
+    const shouldRun =
+      Boolean(
+        this.syncReview && (this.syncReview.missingIds.length > 0 || this.syncReview.undoCount > 0),
+      ) && this.syncReviewListeners.size > 0
+    if (shouldRun && !this.syncReviewCheckTimer) {
+      this.syncReviewCheckTimer = setInterval(() => this.pruneSyncReview(), 1000)
+    } else if (!shouldRun && this.syncReviewCheckTimer) {
+      clearInterval(this.syncReviewCheckTimer)
+      this.syncReviewCheckTimer = null
     }
   }
 
   private setSyncReview(review: ConversationSyncReview | null): void {
     this.syncReview = review
+    this.syncSyncReviewContextTimer()
     this.syncReviewListeners.forEach((listener) => listener())
   }
 
@@ -760,6 +781,9 @@ export class ConversationManager {
   syncAllConversations(
     options: { initial?: boolean; targetFolderId?: string } = {},
   ): Promise<ConversationFullSyncResult> {
+    if (this.destroyed) {
+      return Promise.resolve({ status: "cancelled", loadedCount: 0, newCount: 0, updatedCount: 0 })
+    }
     if (this.syncTask) return this.syncTask
 
     if (options.initial) {
@@ -1015,6 +1039,10 @@ export class ConversationManager {
         },
       })
       collect(this.siteAdapter.getConversationList())
+      if (this.destroyed) {
+        controller.abort()
+        controller.signal.throwIfAborted()
+      }
       // 空账号收尾：容器已就绪但列表为空时按完成处理。
       // 晚到的对话由观察者/接口订阅增量补入，避免空账号每次打开都重试全量同步
       const syncComplete = complete || (initial && this.isConversationListDefinitelyEmpty())
@@ -1112,6 +1140,10 @@ export class ConversationManager {
     this.conversationListUnsubscribe = null
     this.cleanupUndo = []
     this.setSyncReview(null)
+    if (this.syncReviewCheckTimer) {
+      clearInterval(this.syncReviewCheckTimer)
+      this.syncReviewCheckTimer = null
+    }
   }
 
   updateSettings(settings: { syncUnpin: boolean; syncDelete?: boolean }) {
@@ -1171,19 +1203,29 @@ export class ConversationManager {
     }
 
     if (this.titleWatcher) {
-      // DOMToolkit Watcher doesnt explicitly expose stop on the object returned by watchMultiple?
-      // Actually `watchMultiple` returns `MutationObserver` wrapper usually?
-      // Checking `dom-toolkit.ts`: watchMultiple returns an object with `add` and logic.
-      // It doesn't seem to expose simple `stop`.
-      // But we can just clear references.
-      // Original script called `this.titleWatcher.stop()`.
-      // I'll assume I can implement stop or it exists.
       if (typeof this.titleWatcher.stop === "function") {
         this.titleWatcher.stop()
       }
       this.titleWatcher = null
     }
     this.stopPolling()
+  }
+
+  private buildObservedConversation(info: ConversationInfo): Conversation {
+    const now = Date.now()
+    return {
+      id: info.id,
+      siteId: this.siteAdapter.getSiteId(),
+      siteInstanceKey: this.siteInstanceKey,
+      cid: info.cid,
+      cidVersion: info.cid !== undefined ? CONVERSATION_CID_VERSION : undefined,
+      title: info.title,
+      url: info.url,
+      folderId: this.lastUsedFolderId,
+      pinned: info.isPinned || false,
+      createdAt: now,
+      updatedAt: now,
+    }
   }
 
   private handleObservedElement(el: Element, isNew: boolean, config: ConversationObserverConfig) {
@@ -1205,24 +1247,10 @@ export class ConversationManager {
   private updateConversationFromObservation(info: ConversationInfo, isNew: boolean) {
     if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) return
     this.pruneSyncReview(new Set([info.id]))
-    const conversations = this.conversations
-    const existing = conversations[info.id]
+    const existing = this.conversations[info.id]
 
     if (isNew && !existing) {
-      // 新对话
-      getConversationsStore().addConversation({
-        id: info.id,
-        siteId: this.siteAdapter.getSiteId(),
-        siteInstanceKey: this.siteInstanceKey,
-        cid: info.cid,
-        cidVersion: info.cid !== undefined ? CONVERSATION_CID_VERSION : undefined,
-        title: info.title,
-        url: info.url,
-        folderId: this.lastUsedFolderId,
-        pinned: info.isPinned || false,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      })
+      getConversationsStore().addConversation(this.buildObservedConversation(info))
       this.notifyDataChange()
     } else if (existing) {
       // 更新现有对话
@@ -1273,37 +1301,54 @@ export class ConversationManager {
   private startPolling() {
     if (this.pollInterval) return
     this.pollInterval = setInterval(() => {
-      if (!this.observerConfig) return
+      if (
+        this.destroyed ||
+        this.syncTask ||
+        !this.observerConfig ||
+        this.siteAdapter.getCurrentCid() === undefined
+      ) {
+        return
+      }
       this.schedulePendingInitialSync()
       const config = this.observerConfig
-      // DOMToolkit.queryAll?
-      // Checking dom-toolkit.ts: query returns Element | Element[]
-      // Use { all: true }
       const elements = DOMToolkit.query(config.selector, {
         all: true,
         shadow: config.shadow,
       }) as Element[]
 
       if (Array.isArray(elements)) {
+        const upserts: Conversation[] = []
+        const updates: Array<{ id: string; updates: Partial<Conversation> }> = []
+        const seenIds = new Set<string>()
+        const newIds = new Set<string>()
+        const snapshot = this.conversations
+
         elements.forEach((el) => {
           const info = config.extractInfo(el)
-          if (!info?.id) return
+          if (!info?.id || seenIds.has(info.id)) return
+          seenIds.add(info.id)
 
-          const existing = this.conversations[info.id]
+          const existing = snapshot[info.id]
           if (!existing) {
-            // 新对话
-            this.updateConversationFromObservation(info, true)
+            newIds.add(info.id)
+            upserts.push(this.buildObservedConversation(info))
             this.monitorConversationTitle(el as HTMLElement, info.id)
-          } else {
-            // 检测标题变更
-            if (info.title && info.title !== existing.title) {
-              getConversationsStore().updateConversation(this.getConversationStorageKey(info.id), {
-                title: info.title,
-              })
-              this.notifyDataChange()
-            }
+          } else if (info.title && info.title !== existing.title) {
+            updates.push({
+              id: this.getConversationStorageKey(info.id),
+              updates: { title: info.title },
+            })
           }
         })
+
+        if (newIds.size > 0) {
+          this.pruneSyncReview(newIds)
+        }
+
+        if (upserts.length > 0 || updates.length > 0) {
+          getConversationsStore().applyConversationChanges({ upserts, updates })
+          this.notifyDataChange()
+        }
       }
     }, 3000)
   }
@@ -1327,6 +1372,9 @@ export class ConversationManager {
     }
 
     this.titleWatcher.add(el, () => {
+      if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) {
+        return
+      }
       const config = this.observerConfig
       if (!config) return
 
@@ -1375,10 +1423,7 @@ export class ConversationManager {
   }
 
   getConversations(folderId?: string) {
-    // 按当前站点和团队过滤
-    const currentCid = this.siteAdapter.getCurrentCid?.() || null
-
-    let result = Object.values(this.conversations).filter((c) => this.matchesCid(c, currentCid))
+    let result = Object.values(this.getAllConversations())
 
     if (folderId) {
       result = result.filter((c) => c.folderId === folderId)
@@ -1436,7 +1481,7 @@ export class ConversationManager {
 
   async deleteConversations(ids: string[]): Promise<ConversationBatchDeleteResult> {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)))
-    if (uniqueIds.length === 0) {
+    if (uniqueIds.length === 0 || this.destroyed) {
       return {
         total: 0,
         localDeletedCount: 0,
@@ -1484,6 +1529,18 @@ export class ConversationManager {
             reason,
           })
         })
+      }
+    }
+
+    if (this.destroyed) {
+      return {
+        total: uniqueIds.length,
+        localDeletedCount: 0,
+        remoteAttemptedCount: 0,
+        remoteSuccessCount: 0,
+        remoteFailedCount: 0,
+        failedIds: uniqueIds,
+        results: [],
       }
     }
 
@@ -1633,6 +1690,7 @@ export class ConversationManager {
         result[id] = conv
       }
     }
+
     return result
   }
 

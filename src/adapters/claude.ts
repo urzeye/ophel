@@ -65,6 +65,7 @@ import {
   type OutlineSource,
   type PanelAvoidanceConfig,
   type SiteDeleteConversationResult,
+  type UserQueryEnhanceResult,
   type ZenModeConfig,
 } from "./base"
 import { CLAUDE_CONFIG, CLAUDE_CONFIG_VERSION, type ClaudeSiteConfig } from "./claude-config"
@@ -3135,56 +3136,27 @@ export class ClaudeAdapter extends SiteAdapter {
   }
 
   extractUserQueryMarkdown(element: Element): string {
-    // Claude 对用户输入已经部分渲染了 Markdown（blockquote, ul, pre）
-    // 但标题和加粗没有渲染，仍然是纯文本在 <p class="whitespace-pre-wrap"> 中
-    // 我们需要提取需要增强的 <p> 元素的文本
-
-    // 检查是否有包含未渲染 Markdown 的 <p> 元素
-    const textParagraphs = element.querySelectorAll(this.config.sitePrivateSelectors.userQueryText)
-    if (textParagraphs.length === 0) {
-      return ""
+    const markdown = htmlToMarkdown(element).trim()
+    if (markdown) {
+      return markdown
     }
-
-    // 收集需要渲染的段落内容
-    const paragraphsToRender: string[] = []
-    textParagraphs.forEach((p) => {
-      const text = p.textContent || ""
-      if (shouldEnhanceClaudeParagraph(text)) {
-        paragraphsToRender.push(text)
-      }
-    })
-
-    // 如果没有需要渲染的段落，返回空
-    if (paragraphsToRender.length === 0) {
-      return ""
-    }
-
-    // 返回一个能通过 looksLikeMarkdown 检查的字符串
-    // looksLikeMarkdown 需要：包含换行 + 命中 Markdown 模式
-    // 实际渲染逻辑在 replaceUserQueryContent 中处理
-    return "# CLAUDE_INCREMENTAL\nplaceholder"
+    return this.extractUserQueryText(element)
   }
 
-  replaceUserQueryContent(element: Element, _html: string): boolean {
+  enhanceUserQueryElement(element: Element): UserQueryEnhanceResult {
     // Claude 增量增强策略：
-    // 只替换 <p class="whitespace-pre-wrap"> 中未渲染的 Markdown
-    // 保留 Claude 已渲染的 <blockquote>, <ul>, <pre> 等
-
-    // 检查是否已经处理过
-    if (element.querySelector(".gh-claude-enhanced")) {
-      return false
-    }
-
+    // 只替换 <p class="whitespace-pre-wrap"> 中未渲染的 Markdown，
+    // 保留 Claude 已渲染的 <blockquote>, <ul>, <pre> 与既有 .gh-claude-enhanced 块。
     const textParagraphs = element.querySelectorAll(this.config.sitePrivateSelectors.userQueryText)
-    if (textParagraphs.length === 0) return false
-
     let hasChanges = false
+    let needsMath = false
+    let needsCodeCopy = false
 
     textParagraphs.forEach((p) => {
       const text = p.textContent || ""
 
       if (!shouldEnhanceClaudeParagraph(text)) {
-        return // 这个段落不需要处理
+        return
       }
 
       const html = renderMarkdown(text, false, { enableMath: true })
@@ -3198,9 +3170,37 @@ export class ClaudeAdapter extends SiteAdapter {
       // 替换原始 <p> 元素
       p.replaceWith(rendered)
       hasChanges = true
+      if (html.includes("katex")) {
+        needsMath = true
+      }
+      if (html.includes("gh-code-wrapper")) {
+        needsCodeCopy = true
+      }
     })
 
-    return hasChanges
+    // 若之前已渲染但 KaTeX/代码样式曾被中断，补充汇报既有增强容器的需求信号
+    if (!needsMath || !needsCodeCopy) {
+      const enhancedContainers = element.querySelectorAll(".gh-claude-enhanced")
+      for (const container of enhancedContainers) {
+        if (!needsMath && container.querySelector(".katex") !== null) {
+          needsMath = true
+        }
+        if (!needsCodeCopy && container.querySelector(".gh-code-copy-btn") !== null) {
+          needsCodeCopy = true
+        }
+        if (needsMath && needsCodeCopy) break
+      }
+    }
+
+    return {
+      enhanced: hasChanges,
+      needsMath,
+      needsCodeCopy,
+    }
+  }
+
+  replaceUserQueryContent(element: Element, _html: string): boolean {
+    return this.enhanceUserQueryElement(element).enhanced
   }
 
   private extractClaudeUserQueryExportContent(
