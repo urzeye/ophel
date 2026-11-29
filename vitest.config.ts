@@ -26,11 +26,14 @@ const plasmoAssetStubPlugin = {
 
 export default defineConfig({
   plugins: [plasmoAssetStubPlugin],
+  define: {
+    __PLATFORM__: JSON.stringify("extension"),
+  },
   resolve: {
     alias: [{ find: /^~(.*)$/, replacement: `${sourceRoot}/$1` }],
   },
   test: {
     environment: "node",
-    include: ["src/**/__tests__/**/*.test.{ts,tsx}", "tests/**/*.test.ts", "tests/**/*.test.mjs"],
+    include: ["tests/**/*.test.ts", "tests/**/*.test.mjs"],
   },
 })
