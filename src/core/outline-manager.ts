@@ -193,7 +193,9 @@ export class OutlineManager {
       this.scheduleRefreshOrDefer()
     })
 
-    // 不在构造函数中启动 auto-update，由 setActive 控制
+    // 不在构造函数中启动 auto-update（由 setActive 控制）；
+    // 仅对支持动态文档源的站点按需启动轻量 sourceObserver，保障初始折叠态也能感知侧栏文档变化。
+    this.updateAutoUpdateState()
   }
 
   /** 当前是否处于实时保鲜状态（至少有一个活跃消费方且标签页在前台） */
@@ -202,25 +204,23 @@ export class OutlineManager {
   }
 
   /**
-   * 统一门控调度入口：活跃且可见时触发刷新，否则暂存待重建标记，避免后台或折叠态无效 DOM 提取
+   * 统一门控调度入口：活跃且可见时走常规 refresh（命中 treeKey 缓存时原地同步不重建整树）；
+   * 非活跃或后台态时暂存待重建标记，避免后台或折叠态无效 DOM 提取。
    */
   private scheduleRefreshOrDefer(options?: {
     immediate?: boolean
-    forceRebuild?: boolean
+    markDirtyWhenDeferred?: boolean
     overrideLevel?: number
   }): void {
     if (this.destroyed || !this.settings.enabled) return
     if (!this.getIsActive()) {
-      if (options?.forceRebuild) {
+      if (options?.markDirtyWhenDeferred) {
         this.pendingPostGenerationRefresh = true
       }
       if (options?.overrideLevel !== undefined && !this.bookmarkMode) {
         this.pendingExpandLevelOverride = options.overrideLevel
       }
       return
-    }
-    if (options?.forceRebuild) {
-      this.treeKey = ""
     }
     const overrideLevel = options?.overrideLevel ?? this.consumePendingExpandLevelOverride()
     this.refresh(overrideLevel, options?.immediate ?? false)
@@ -406,10 +406,11 @@ export class OutlineManager {
       this.stopPeriodicOutlineRefreshFallback()
     }
 
+    // 仅对支持动态文档源的站点保持轻量 sourceObserver（仅 childList、无 characterData、500ms 防抖），
+    // 确保面板初始折叠或切到其他 Tab 时仍能感知 Claude Artifacts / Gemini Canvas / NotebookLM 文档变化。
     const shouldObserveSources =
       this.settings.enabled &&
       this.isPageVisible &&
-      (this.isActive || this.getNavigationContext() !== null) &&
       this.siteAdapter.supportsDynamicOutlineSources()
 
     if (shouldObserveSources && !this.sourceObserver) {
@@ -463,7 +464,7 @@ export class OutlineManager {
     const shouldApplyExpandLevel = expandLevelChanged && !this.bookmarkMode
     if (structureChanged || shouldApplyExpandLevel) {
       this.scheduleRefreshOrDefer({
-        forceRebuild: structureChanged,
+        markDirtyWhenDeferred: structureChanged,
         overrideLevel: shouldApplyExpandLevel ? newSettings.expandLevel : undefined,
       })
     }
@@ -491,7 +492,7 @@ export class OutlineManager {
 
     if (type === EVENT_OUTLINE_DATA_UPDATED) {
       // 适配器从站外数据源（如 DeepSeek 历史消息接口）补齐了大纲数据
-      this.scheduleRefreshOrDefer({ forceRebuild: true })
+      this.scheduleRefreshOrDefer({ markDirtyWhenDeferred: true })
       return
     }
 
@@ -523,7 +524,7 @@ export class OutlineManager {
     } else if (type === EVENT_MONITOR_COMPLETE) {
       this.stopAutoUpdate()
       // Final refresh：后台或面板折叠时延后到恢复可见时重建
-      this.scheduleRefreshOrDefer({ forceRebuild: true })
+      this.scheduleRefreshOrDefer({ markDirtyWhenDeferred: true })
     }
   }
 
@@ -597,7 +598,7 @@ export class OutlineManager {
   }
 
   private startSourceObserver() {
-    if (this.sourceObserver) return
+    if (this.sourceObserver || !document.body) return
 
     this.outlineSourcesSignature = this.siteAdapter.getOutlineSourcesSignature()
 
@@ -612,9 +613,9 @@ export class OutlineManager {
           if (this.getIsActive()) {
             this.refresh()
           } else {
-            if (this.updateSources()) {
-              this.notify()
-            }
+            this.updateSources()
+            this.pendingPostGenerationRefresh = true
+            this.notify()
           }
         }
       }, 500)
@@ -1883,7 +1884,7 @@ export class OutlineManager {
         this.refresh(undefined, true)
       }
     } else {
-      this.scheduleRefreshOrDefer({ forceRebuild: true })
+      this.scheduleRefreshOrDefer({ markDirtyWhenDeferred: true })
     }
 
     // 强制通知界面更新（修复 Bug：如果 tree 内容没变，refresh 会提前返回不通知，导致 UI 按钮状态不更新）

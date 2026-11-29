@@ -74,6 +74,7 @@ export class InlineBookmarkManager {
   private cachedSelectorPathname = ""
   private cachedTargetSelector = ""
   private cachedContentChangeSelector = ""
+  private lastDynamicSourcesSignature = ""
   private boundHandleMonitorMessage = (event: MessageEvent) => this.handleMonitorMessage(event)
   private boundHandleUrlChange = () => this.handleUrlChange()
 
@@ -91,8 +92,17 @@ export class InlineBookmarkManager {
     // 设置初始显示模式
     this.setDisplayMode(displayMode)
 
-    // 订阅大纲变化
+    // 订阅大纲变化：动态文档源签名变更时（如折叠态打开/切换/关闭 Artifacts 或 Canvas）
+    // 升格为全量扫描补齐文档区星标，无需在 document.body 常驻重型 characterData 监听。
     this.unsubscribe = outlineManager.subscribe(() => {
+      if (this.adapter.supportsDynamicOutlineSources()) {
+        const nextSourceSig = this.adapter.getOutlineSourcesSignature?.() ?? ""
+        if (nextSourceSig !== this.lastDynamicSourcesSignature) {
+          this.lastDynamicSourcesSignature = nextSourceSig
+          this.injectBookmarkIcons({ includeAdapterScan: true })
+          return
+        }
+      }
       this.injectBookmarkIcons({ includeAdapterScan: false })
     })
 
@@ -307,11 +317,16 @@ export class InlineBookmarkManager {
   injectBookmarkIcons(options: { includeAdapterScan?: boolean } = {}) {
     if (this.displayMode === "hidden") return
 
+    // 每次刷新顺带 O(1) 校验观察目标是否被 SPA 替换或断连，活跃态切会话也能第一时间重绑新容器
+    this.startDomObserver()
+
     const requestedAdapterScan = options.includeAdapterScan ?? true
     // 仅在包含完整适配器扫描时刷新兜底时间戳，避免大纲局部订阅触发持续重置 1200ms 生成期上限
     if (requestedAdapterScan) {
       this.lastInjectTimestamp = Date.now()
-      this.startDomObserver()
+      if (this.adapter.supportsDynamicOutlineSources()) {
+        this.lastDynamicSourcesSignature = this.adapter.getOutlineSourcesSignature?.() ?? ""
+      }
     }
     const isLanding = this.adapter.isNewConversationLanding()
     // 切到新对话落地页时升格为全量对账，确保多源动态场景下所有旧星标均被清理
@@ -470,12 +485,8 @@ export class InlineBookmarkManager {
   }
 
   private getDomObserverTarget(): Element | null {
-    // 动态文档源（Claude Artifacts / Gemini Canvas / NotebookLM）的侧栏或工作台可能位于对话容器之外；
-    // 当面板折叠或停留在非大纲 Tab 时 OutlineManager.sourceObserver 不会驱动刷新，
-    // 直接监听 document.body 即可由 hasRelevantMutation 精准捕获对话区与所有动态文档源的标题变更。
-    if (this.adapter.supportsDynamicOutlineSources()) {
-      return document.body
-    }
+    // 始终缩窄到适配器对话容器，避免把带 characterData 的重型观察器挂到整个 document.body；
+    // 动态文档源（Claude Artifacts / Gemini Canvas / NotebookLM）由 OutlineManager 的轻量 sourceObserver 驱动补扫。
     return this.adapter.getObserveTarget() ?? document.body
   }
 
@@ -549,10 +560,25 @@ export class InlineBookmarkManager {
     }
     this.injectScheduledDuringGeneration = false
 
-    // 同步先刷新一次（injectBookmarkIcons 内部会先重绑观察器）并清理旧会话失效星标
-    this.injectBookmarkIcons()
+    const isOutlineActive = this.outlineManager.getIsActive?.() ?? false
+    if (isOutlineActive) {
+      // 大纲处于活跃态时，OutlineManager 自身会执行 [80, 250, 600, 1200] 错峰探测并驱动订阅更新；
+      // 此处仅先重绑观察容器，并在 1200ms 末尾补做 1 次全量兜底扫描（覆盖大纲开过滤态被滤掉的标题星标），
+      // 避免活跃态切会话叠加重复扫描。
+      this.startDomObserver()
+      const finalDelay = ROUTE_REFRESH_DELAYS[ROUTE_REFRESH_DELAYS.length - 1]
+      const timer = setTimeout(() => {
+        this.routeRefreshTimers.delete(timer)
+        if (this.displayMode === "hidden") return
+        this.injectBookmarkIcons()
+      }, finalDelay)
+      this.routeRefreshTimers.add(timer)
+      return
+    }
 
-    // 错峰探测异步换容器与延迟渲染的新会话内容，防止面板折叠/切 Tab 后容器断连
+    // 面板折叠或停留在其他 Tab 时 OutlineManager 休眠，先同步清理旧会话星标并重绑观察器，
+    // 再按错峰节奏探测异步换容器与延迟渲染的新会话内容。
+    this.injectBookmarkIcons()
     for (const delay of ROUTE_REFRESH_DELAYS) {
       const timer = setTimeout(() => {
         this.routeRefreshTimers.delete(timer)
@@ -999,5 +1025,6 @@ export class InlineBookmarkManager {
     this.injectedRoots = new WeakSet()
     this.trackedContextSiblings = new WeakSet()
     this.hasTrackedContextSiblings = false
+    this.lastDynamicSourcesSignature = ""
   }
 }

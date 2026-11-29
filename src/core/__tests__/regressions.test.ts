@@ -758,17 +758,23 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
 
     const observedRecords: Array<{
       target: unknown
+      options?: MutationObserverInit
       disconnected: boolean
       cb: MutationCallback
     }> = []
     class TrackingMutationObserver {
       cb: MutationCallback
-      entry: { target: unknown; disconnected: boolean; cb: MutationCallback } | null = null
+      entry: {
+        target: unknown
+        options?: MutationObserverInit
+        disconnected: boolean
+        cb: MutationCallback
+      } | null = null
       constructor(cb: MutationCallback) {
         this.cb = cb
       }
-      observe(target: unknown) {
-        this.entry = { target, disconnected: false, cb: this.cb }
+      observe(target: unknown, options?: MutationObserverInit) {
+        this.entry = { target, options, disconnected: false, cb: this.cb }
         observedRecords.push(this.entry)
       }
       disconnect() {
@@ -797,6 +803,7 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
 
     const inactiveOutlineManager = {
       subscribe: () => () => {},
+      getIsActive: () => false,
       getActiveSourceId: () => "conversation",
       getFlatItems: () => [],
       getBookmarkSessionId: () => "sess-spa",
@@ -873,7 +880,56 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     expect(newHeading2.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
     spaManager.cleanup()
 
+    // --- 子链路 1b：活跃态 SPA 切路由不重复排 4 档全量扫描，仅在 1200ms 末尾补 1 次兜底（覆盖大纲过滤态标题） ---
+    observedRecords.length = 0
+    const activeChatContainer = new TinyElement("main", "conv-active")
+    const filteredOutH3 = new TinyElement("h3")
+    filteredOutH3.textContent = "Filtered Out H3"
+    activeChatContainer.appendChild(filteredOutH3)
+    body.appendChild(activeChatContainer)
+
+    let activeScanCount = 0
+    const activeOutlineManager = {
+      subscribe: () => () => {},
+      getIsActive: () => true,
+      getActiveSourceId: () => "conversation",
+      getFlatItems: () => [],
+      getBookmarkSessionId: () => "sess-active",
+      getSignature: (item: OutlineItem) => `sig:${item.text}`,
+    }
+    const activeSpaAdapter = {
+      ...spaAdapter,
+      getObserveTarget: () => activeChatContainer as unknown as Element,
+      getInlineBookmarkItems: () => {
+        activeScanCount += 1
+        return [{ level: 3, text: "Filtered Out H3", element: filteredOutH3 as unknown as Element }]
+      },
+    } as unknown as SiteAdapter
+
+    const activeSpaManager = new InlineBookmarkManager(
+      activeOutlineManager as never,
+      activeSpaAdapter,
+      "always",
+    )
+    activeScanCount = 0
+    // 模拟切到新会话后旧标题被新渲染且大纲处于 maxLevel=2 过滤态
+    filteredOutH3.querySelectorAll(".gh-inline-bookmark").forEach((el) => el.remove())
+    fakeWin.location.pathname = "/c/active-2"
+    fakeWin.dispatch("gh-url-change", {})
+
+    // 活跃态切路由前 1100ms 内不得触发多余全量扫描
+    vi.advanceTimersByTime(1100)
+    expect(activeScanCount).toBe(0)
+
+    // 1200ms 末尾兜底补扫 1 次，确保被大纲过滤掉的 H3 标题仍能获得页内星标
+    vi.advanceTimersByTime(150)
+    expect(activeScanCount).toBe(1)
+    expect(filteredOutH3.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
+    activeSpaManager.cleanup()
+
     // --- 子链路 2：面板折叠/非大纲 Tab 下动态文档源（Claude Artifacts / Gemini Canvas / NotebookLM）---
+    // 验证 InlineBookmarkManager 重型 characterData 观察器仅挂对话区，不挂 document.body；
+    // 由 OutlineManager 轻量 sourceObserver（仅 childList、无 characterData）在折叠态驱动动态文档源补扫。
     observedRecords.length = 0
     const chatPane = new TinyElement("div", "chat-pane")
     const docSidebar = new TinyElement("aside", "artifact-sidebar")
@@ -890,13 +946,24 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       usesShadowDOM: () => false,
       isNewConversationLanding: () => false,
       supportsDynamicOutlineSources: () => true,
+      supportsOutlineBookmarks: () => true,
+      usesPeriodicOutlineRefreshFallback: () => false,
+      getSessionId: () => "sess-claude-doc",
       getOutlineSources: () =>
         docOpen
           ? [
-              { id: "conversation", kind: "conversation", available: true },
-              { id: "document", kind: "document", available: true },
+              { id: "conversation", kind: "conversation", label: "Chat", available: true },
+              { id: "document", kind: "document", label: "Artifact", available: true },
             ]
-          : [{ id: "conversation", kind: "conversation", available: true }],
+          : [{ id: "conversation", kind: "conversation", label: "Chat", available: true }],
+      getOutlineSourcesSignature: () =>
+        docOpen ? "conversation:1|document:artifact-1" : "conversation:1|document:0",
+      getOutlineNavigationContext: () => null,
+      getOutlineScrollContainer: () => null,
+      getOutlineContentId: (sourceId?: string) => (sourceId === "document" ? "artifact-1" : ""),
+      getCurrentCid: () => null,
+      getScrollContainer: () => null,
+      extractOutline: () => [],
       getInlineBookmarkItems: () => [],
       extractOutlineForSource: (sourceId: string) =>
         sourceId === "document" && docOpen
@@ -919,20 +986,48 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       isGenerating: () => false,
     } as unknown as SiteAdapter
 
-    const dynManager = new InlineBookmarkManager(
-      inactiveOutlineManager as never,
-      dynamicAdapter,
-      "always",
+    const { OutlineManager } = await import("~core/outline-manager")
+    const { DEFAULT_SETTINGS } = await import("~constants/default-settings")
+    const collapsedOutlineManager = new OutlineManager(dynamicAdapter, {
+      ...DEFAULT_SETTINGS.features.outline,
+      enabled: true,
+      autoUpdate: true,
+    })
+    expect(collapsedOutlineManager.getIsActive()).toBe(false)
+
+    const dynManager = new InlineBookmarkManager(collapsedOutlineManager, dynamicAdapter, "always")
+
+    // 断言 1：InlineBookmarkManager 的 characterData 重型观察器严格挂在 chatPane，绝不挂在 document.body
+    const chatObserver = observedRecords.find(
+      (r) => r.target === chatPane && !r.disconnected && r.options?.characterData === true,
     )
-    const bodyObserver = observedRecords.find((r) => r.target === body && !r.disconnected)
-    expect(bodyObserver).toBeDefined()
+    expect(chatObserver).toBeDefined()
+    const heavyBodyObserver = observedRecords.find(
+      (r) =>
+        r.target === body &&
+        !r.disconnected &&
+        (r.options?.characterData === true || r.options?.attributes === true),
+    )
+    expect(heavyBodyObserver).toBeUndefined()
+
+    // 断言 2：OutlineManager 在初始折叠态即启用轻量 sourceObserver（仅 childList + subtree）
+    const lightSourceObserver = observedRecords.find(
+      (r) =>
+        r.target === body &&
+        !r.disconnected &&
+        r.options?.childList === true &&
+        r.options?.subtree === true &&
+        !r.options?.characterData &&
+        !r.options?.attributes,
+    )
+    expect(lightSourceObserver).toBeDefined()
 
     // 在对话容器外挂载动态文档侧栏（含 h2 与 NotebookLM [role="heading"][aria-level]）
     docOpen = true
     docSidebar.appendChild(docHeading)
     docSidebar.appendChild(roleHeading)
     body.appendChild(docSidebar)
-    bodyObserver!.cb(
+    lightSourceObserver!.cb(
       [
         {
           type: "childList",
@@ -943,14 +1038,14 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       ],
       {} as MutationObserver,
     )
-    vi.advanceTimersByTime(150)
+    vi.advanceTimersByTime(550)
     expect(docHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
     expect(roleHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
 
     // 关闭动态文档侧栏后自动清理已注入星标
     docOpen = false
     docSidebar.remove()
-    bodyObserver!.cb(
+    lightSourceObserver!.cb(
       [
         {
           type: "childList",
@@ -961,11 +1056,12 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       ],
       {} as MutationObserver,
     )
-    vi.advanceTimersByTime(150)
+    vi.advanceTimersByTime(550)
     expect(docHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(0)
     expect(roleHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(0)
 
     dynManager.cleanup()
+    collapsedOutlineManager.destroy()
   })
 
   it("Bug #4: dom-mutations traverses real non-Element ShadowRoot and direct child Text (parentElement === null) and guards invalid selectors", async () => {
@@ -1596,16 +1692,26 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     expect(outlineManager.getState().expandLevel).toBe(6)
     expect(outlineManager.getState().tree[0].collapsed).toBe(false)
 
-    // Bug #8.3：活跃态下 forceRebuild=true（如 EVENT_MONITOR_COMPLETE / EVENT_OUTLINE_DATA_UPDATED）
-    // 必须同步清 treeKey 强制重建树（新 tree 引用与旧树不同）
-    const treeBeforeForceRebuild = outlineManager.getState().tree
+    // Bug #8.3：活跃态收到内容未变的 EVENT_OUTLINE_DATA_UPDATED / EVENT_MONITOR_COMPLETE 时，
+    // 必须命中 treeKey 缓存快路径复用既有 tree 引用，不强清 treeKey 做无谓整树重建；
+    // 仅在非活跃态延后收到事件时置脏，恢复活跃态后重建。
+    const treeBeforeNoopUpdate = outlineManager.getState().tree
     fakeWin.dispatch("message", {
       origin: "https://chatgpt.com",
       source: { proxiedUnsafeWindow: true },
       data: { type: EVENT_OUTLINE_DATA_UPDATED },
     })
     vi.advanceTimersByTime(350)
-    expect(outlineManager.getState().tree).not.toBe(treeBeforeForceRebuild)
+    expect(outlineManager.getState().tree).toBe(treeBeforeNoopUpdate)
+
+    outlineManager.setActive(false)
+    fakeWin.dispatch("message", {
+      origin: "https://chatgpt.com",
+      source: { proxiedUnsafeWindow: true },
+      data: { type: EVENT_MONITOR_COMPLETE },
+    })
+    outlineManager.setActive(true)
+    expect(outlineManager.getState().tree).not.toBe(treeBeforeNoopUpdate)
 
     // 3.1：与 TabManager 对齐——跨域 origin 消息必须被拒绝；同源油猴代理 source 消息正常放行
     extractCalls = 0
