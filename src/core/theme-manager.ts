@@ -79,6 +79,7 @@ export interface GlobalThemeManagerOptions {
   adapter?: SiteAdapter | null
   lightPresetId?: string
   darkPresetId?: string
+  customStyles?: CustomStyle[]
   // 沿用 settings 里的历史字段名；仅控制站点原生颜色覆盖 CSS。
   syncNativePageTheme?: boolean
   apply?: boolean
@@ -90,6 +91,8 @@ export class ThemeManager {
   private lightPresetId: string
   private darkPresetId: string
   private hostThemeObserver: MutationObserver | null = null
+  private bodyReadyObserver: MutationObserver | null = null
+  private observeReconcileCallback: (() => void) | null = null
   private storageListener: ((event: StorageEvent) => void) | null = null
   private onModeChange?: ThemeModeChangeCallback
   private adapter?: SiteAdapter | null
@@ -235,7 +238,9 @@ export class ThemeManager {
           document.documentElement.classList.remove("light", "dark")
           document.documentElement.classList.add(targetMode)
           document.documentElement.style.colorScheme = targetMode
-          document.body.style.colorScheme = targetMode
+          if (document.body) {
+            document.body.style.colorScheme = targetMode
+          }
           window.dispatchEvent(
             new StorageEvent("storage", {
               key: "theme",
@@ -301,14 +306,16 @@ export class ThemeManager {
           localStorage.setItem("aiStudioUserPreference", nextValue)
 
           const body = document.body
-          if (targetMode === "dark") {
-            body.classList.add("dark-theme")
-            body.classList.remove("light-theme")
-          } else {
-            body.classList.remove("dark-theme")
-            body.classList.add("light-theme")
+          if (body) {
+            if (targetMode === "dark") {
+              body.classList.add("dark-theme")
+              body.classList.remove("light-theme")
+            } else {
+              body.classList.remove("dark-theme")
+              body.classList.add("light-theme")
+            }
+            body.style.colorScheme = targetMode
           }
-          body.style.colorScheme = targetMode
 
           window.dispatchEvent(
             new StorageEvent("storage", {
@@ -352,14 +359,16 @@ export class ThemeManager {
         }
         case SITE_IDS.GEMINI: {
           localStorage.removeItem("Bard-Color-Theme")
-          if (targetMode === "dark") {
-            document.body.classList.add("dark-theme")
-            document.body.classList.remove("light-theme")
-          } else {
-            document.body.classList.remove("dark-theme")
-            document.body.classList.add("light-theme")
+          if (document.body) {
+            if (targetMode === "dark") {
+              document.body.classList.add("dark-theme")
+              document.body.classList.remove("light-theme")
+            } else {
+              document.body.classList.remove("dark-theme")
+              document.body.classList.add("light-theme")
+            }
+            document.body.style.colorScheme = targetMode
           }
-          document.body.style.colorScheme = targetMode
           window.dispatchEvent(
             new StorageEvent("storage", {
               key: "Bard-Color-Theme",
@@ -439,9 +448,11 @@ export class ThemeManager {
   private injectGlobalStyles() {
     let style = document.getElementById("gh-global-styles") as HTMLStyleElement | null
     if (!style) {
+      const target = document.head || document.documentElement
+      if (!target) return
       style = document.createElement("style")
       style.id = "gh-global-styles"
-      document.head.appendChild(style)
+      target.appendChild(style)
     }
     style.textContent = `
       html[data-gh-vt]::view-transition-old(root),
@@ -487,12 +498,15 @@ export class ThemeManager {
     const cssContent = this.adapter.getNativeThemeCss()
     if (!cssContent || document.getElementById(HOST_THEME_OVERRIDE_STYLE_ID)) return
 
+    const target = document.head || document.documentElement
+    if (!target) return
+
     const styleEl = document.createElement("style")
     styleEl.id = HOST_THEME_OVERRIDE_STYLE_ID
     styleEl.textContent = cssContent
 
     // 添加到宿主页 head 中，对站点原生变量/组件形成覆盖
-    document.head.appendChild(styleEl)
+    target.appendChild(styleEl)
   }
 
   private removeNativeThemeOverrideCss() {
@@ -564,6 +578,7 @@ export class ThemeManager {
    * 仅用于未提供站点自定义 toggleTheme() 的场景，直接改 body class / color-scheme。
    */
   private applyGenericHostThemeFallback(mode: ThemeMode) {
+    if (!document.body) return
     const isGeminiStandard = this.adapter?.getSiteId() === SITE_IDS.GEMINI
 
     if (mode === "dark") {
@@ -588,22 +603,22 @@ export class ThemeManager {
    */
   private detectHostThemeMode(): ThemeMode {
     // 0. html[yb-theme-mode] 属性（元宝使用自定义属性而非 class；system 需解析为当前实际模式）
-    const ybThemeMode = document.documentElement.getAttribute("yb-theme-mode")
+    const ybThemeMode = document.documentElement?.getAttribute("yb-theme-mode")
     if (ybThemeMode === "dark") return "dark"
     if (ybThemeMode === "light") return "light"
     if (ybThemeMode === "system") return this.getSystemMode()
 
     // 1. html 元素的 class（ChatGPT 使用 html.dark / html.light）
     // 按空白分词精确匹配，避免命中 Grok 常驻工具类（scheme-light / dark:scheme-dark）
-    const htmlClasses = document.documentElement.classList
-    if (htmlClasses.contains("dark")) {
+    const htmlClasses = document.documentElement?.classList
+    if (htmlClasses?.contains("dark")) {
       return "dark"
-    } else if (htmlClasses.contains("light")) {
+    } else if (htmlClasses?.contains("light")) {
       return "light"
     }
 
     // 2. body 元素的 class（Gemini 标准版使用 body.dark-theme）
-    const bodyClass = document.body.className
+    const bodyClass = document.body?.className || ""
     if (/\bdark-theme\b/i.test(bodyClass)) {
       return "dark"
     } else if (/\blight-theme\b/i.test(bodyClass)) {
@@ -611,7 +626,7 @@ export class ThemeManager {
     }
 
     // 3. Data 属性
-    const dataTheme = document.body.dataset.theme || document.documentElement.dataset.theme
+    const dataTheme = document.body?.dataset?.theme || document.documentElement?.dataset?.theme
     if (dataTheme === "dark") {
       return "dark"
     } else if (dataTheme === "light") {
@@ -619,7 +634,7 @@ export class ThemeManager {
     }
 
     // 4. Style colorScheme (Gemini Enterprise 使用这种方式)
-    if (document.body.style.colorScheme === "dark") {
+    if (document.body?.style?.colorScheme === "dark") {
       return "dark"
     }
 
@@ -772,17 +787,24 @@ export class ThemeManager {
    */
   private areShadowHostsAligned(expectedMode: ThemeMode): boolean {
     const shadowHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
+    let mountedCount = 0
     for (const host of shadowHosts) {
       const shadowRoot = host.shadowRoot
       if (!shadowRoot) continue
-      if (
-        (host as HTMLElement).dataset.theme !== expectedMode ||
-        !shadowRoot.querySelector("#gh-theme-vars")
-      ) {
+      mountedCount += 1
+      if ((host as HTMLElement).dataset.theme !== expectedMode) {
+        return false
+      }
+      const themeStyle = shadowRoot.querySelector("#gh-theme-vars")
+      if (!themeStyle) {
+        return false
+      }
+      const styleNodes = shadowRoot.querySelectorAll('style, link[rel="stylesheet"]')
+      if (styleNodes.length === 0 || styleNodes[styleNodes.length - 1] !== themeStyle) {
         return false
       }
     }
-    return true
+    return mountedCount > 0
   }
 
   private handleShadowHostMounted = () => {
@@ -814,7 +836,11 @@ export class ThemeManager {
    */
   setCustomStyles(styles: CustomStyle[]) {
     if (this.destroyed) return
-    this.customStyles = styles || []
+    const nextStyles = styles || []
+    if (this.customStyles === nextStyles && this.areShadowHostsAligned(this.mode)) {
+      return
+    }
+    this.customStyles = nextStyles
     // 如果当前正在使用自定义样式，需要立即刷新
     const currentId = this.mode === "dark" ? this.darkPresetId : this.lightPresetId
     const isUsingCustom = this.customStyles.some((s) => s.id === currentId)
@@ -868,6 +894,8 @@ export class ThemeManager {
     const wasObserving = this.hostThemeObserver !== null
     if (wasObserving) {
       this.hostThemeObserver?.disconnect()
+      this.bodyReadyObserver?.disconnect()
+      this.bodyReadyObserver = null
     }
 
     // 设置 body 属性，供插件自身样式选择器使用
@@ -950,17 +978,57 @@ ${cssVars}
     }
 
     // 恢复 MutationObserver
-    if (wasObserving && this.hostThemeObserver) {
-      // 重新观察 body 和 html 元素
+    if (wasObserving && !this.destroyed && this.hostThemeObserver) {
+      this.attachHostThemeObservers()
+    }
+  }
+
+  private attachHostThemeObservers() {
+    if (this.destroyed || !this.hostThemeObserver) return
+
+    const docEl = document.documentElement
+    if (docEl) {
+      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
+      // yb-theme-mode 是元宝新版使用的自定义主题属性
+      this.hostThemeObserver.observe(docEl, {
+        attributes: true,
+        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+      })
+    }
+
+    if (document.body) {
+      if (this.bodyReadyObserver) {
+        this.bodyReadyObserver.disconnect()
+        this.bodyReadyObserver = null
+      }
       this.hostThemeObserver.observe(document.body, {
         attributes: true,
         attributeFilter: ["class", "data-theme", "style"],
       })
-      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
-      // yb-theme-mode 是元宝新版使用的自定义主题属性
-      this.hostThemeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+      return
+    }
+
+    // document.body 尚未就绪时降级观察 documentElement 子节点变化，body 挂载后自动补绑并校准
+    if (!this.bodyReadyObserver && docEl && typeof MutationObserver !== "undefined") {
+      this.bodyReadyObserver = new MutationObserver(() => {
+        if (this.destroyed || !this.hostThemeObserver) {
+          this.bodyReadyObserver?.disconnect()
+          this.bodyReadyObserver = null
+          return
+        }
+        if (document.body) {
+          this.bodyReadyObserver?.disconnect()
+          this.bodyReadyObserver = null
+          this.hostThemeObserver.observe(document.body, {
+            attributes: true,
+            attributeFilter: ["class", "data-theme", "style"],
+          })
+          this.observeReconcileCallback?.()
+        }
+      })
+      this.bodyReadyObserver.observe(docEl, {
+        childList: true,
+        subtree: false,
       })
     }
   }
@@ -1040,26 +1108,15 @@ ${cssVars}
     }
 
     // 首次检查
+    this.observeReconcileCallback = reconcileObservedTheme
     reconcileObservedTheme()
 
     // 如果已有 Observer，不重复创建
     if (!this.hostThemeObserver) {
       this.hostThemeObserver = new MutationObserver(() => {
-        reconcileObservedTheme()
+        this.observeReconcileCallback?.()
       })
-
-      // 监听 body 的 class、data-theme、style 属性变化
-      this.hostThemeObserver.observe(document.body, {
-        attributes: true,
-        attributeFilter: ["class", "data-theme", "style"],
-      })
-
-      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
-      // yb-theme-mode 是元宝新版使用的自定义主题属性
-      this.hostThemeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
-      })
+      this.attachHostThemeObservers()
     }
 
     // 豆包主题偏好写在 localStorage，跨标签或同页合成 storage 事件时 DOM 可能不变。
@@ -1083,10 +1140,15 @@ ${cssVars}
    * 停止宿主页主题监听
    */
   stopThemeMonitoring() {
+    if (this.bodyReadyObserver) {
+      this.bodyReadyObserver.disconnect()
+      this.bodyReadyObserver = null
+    }
     if (this.hostThemeObserver) {
       this.hostThemeObserver.disconnect()
       this.hostThemeObserver = null
     }
+    this.observeReconcileCallback = null
     if (
       this.storageListener &&
       typeof window !== "undefined" &&
@@ -1515,6 +1577,7 @@ export function ensureGlobalThemeManager(options: GlobalThemeManagerOptions): Th
     adapter,
     lightPresetId = DEFAULT_LIGHT_PRESET_ID,
     darkPresetId = DEFAULT_DARK_PRESET_ID,
+    customStyles,
     syncNativePageTheme = true,
     apply = false,
   } = options
@@ -1534,6 +1597,9 @@ export function ensureGlobalThemeManager(options: GlobalThemeManagerOptions): Th
 
   themeManager.setAdapter(adapter ?? null)
   themeManager.setNativeThemeOverrideEnabled(syncNativePageTheme)
+  if (customStyles !== undefined) {
+    themeManager.setCustomStyles(customStyles)
+  }
   themeManager.setPresets(lightPresetId, darkPresetId)
 
   if (onModeChange !== undefined) {

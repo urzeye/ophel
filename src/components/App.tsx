@@ -734,6 +734,15 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
   }, [isMacLike, isPassThrough])
 
+  const hasMountedPassThroughRef = useRef(false)
+  useEffect(() => {
+    if (!hasMountedPassThroughRef.current) {
+      hasMountedPassThroughRef.current = true
+      if (!isPassThrough) return
+    }
+    window.dispatchEvent(new CustomEvent("ophel:panelAvoidanceSync"))
+  }, [isPassThrough])
+
   // 选中的提示词状态
   const [selectedPrompt, setSelectedPrompt] = useState<Prompt | null>(null)
   const selectedPromptContextRef = useRef({ adapter, selectedPrompt })
@@ -2612,8 +2621,13 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   }, [conversationManager, hasSettings, syncUnpin])
 
   // 从 window 获取扩展启动流程创建的全局 ThemeManager 实例
-  // userscript 场景下 App 可能先于核心模块渲染，这里统一复用全局单例
+  // userscript 场景下 App 可能先于核心模块渲染，这里统一复用全局单例（油猴首帧懒建时透传 customStyles）
   const themeManager = useMemo(() => {
+    const existing = typeof window !== "undefined" ? window.__ophelThemeManager : undefined
+    if (existing) {
+      return existing
+    }
+
     // 使用 props 传入的生效适配器：全局 getAdapter() 会绕过内置站点停用与 SitePack 接管
     const currentSiteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
     const fallbackTheme = settings ? getSiteTheme(settings, currentSiteSettingsKey) : undefined
@@ -2623,6 +2637,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       adapter,
       lightPresetId: fallbackTheme?.lightStyleId || "google-gradient",
       darkPresetId: fallbackTheme?.darkStyleId || "classic-dark",
+      customStyles: settings?.theme?.customStyles || [],
       syncNativePageTheme: settings?.theme?.syncNativePageTheme ?? true,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在初始化时获取
@@ -2688,7 +2703,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
   }, [themeManager, setSettings, isSettingsHydrated, adapter]) // 通过 ref 访问最新 settings 避免重新挂载回调
 
-  const themeSites = settings?.theme?.sites
   const syncDelete = settings?.features?.conversations?.syncDelete
   const outlineEnabled = settings?.features?.outline?.enabled ?? true
   const inlineBookmarkMode = settings?.features?.outline?.inlineBookmarkMode
@@ -2707,33 +2721,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
   }, [floatingToolbarEnabled, floatingToolbarOpen])
 
-  // 监听主题预置变化，动态更新 ThemeManager
-  // Zustand 不存在 Plasmo useStorage 的缓存问题，无需启动保护期
-  useEffect(() => {
-    if (!isSettingsHydrated) return // 等待 hydration 完成
-
-    // 使用当前站点（生效适配器）的配置而非 _default
-    const currentSiteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
-    const siteTheme = themeSites?.[currentSiteSettingsKey] || themeSites?._default
-    const lightId = siteTheme?.lightStyleId
-    const darkId = siteTheme?.darkStyleId
-
-    if (lightId && darkId) {
-      themeManager.setPresets(lightId, darkId)
-    }
-  }, [themeSites, themeManager, isSettingsHydrated, adapter])
-
-  // 监听自定义样式变化，同步到 ThemeManager
-  useEffect(() => {
-    if (!isSettingsHydrated) return
-    themeManager.setCustomStyles(settings?.theme?.customStyles || [])
-  }, [settings?.theme?.customStyles, themeManager, isSettingsHydrated])
-
-  useEffect(() => {
-    if (!isSettingsHydrated) return
-    themeManager.setNativeThemeOverrideEnabled(settings?.theme?.syncNativePageTheme ?? true)
-  }, [settings?.theme?.syncNativePageTheme, themeManager, isSettingsHydrated])
-
   // 主题切换（异步处理，支持 View Transitions API 动画）
   // 不在这里更新 React 状态，由 ThemeManager 的 onModeChange 回调在动画完成后统一处理
   const handleThemeToggle = useCallback(
@@ -2744,23 +2731,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     },
     [themeManager],
   )
-
-  // 启动宿主页主题监听
-  useEffect(() => {
-    if (!isSettingsHydrated || isStorageResetInProgress()) {
-      return
-    }
-
-    // 监听页面主题变化（如浏览器/站点自动切换）
-    themeManager.startThemeMonitoring()
-    const unregisterReset = registerStorageResetListener(() => themeManager.destroy())
-
-    return () => {
-      unregisterReset()
-      // 清理监听器
-      themeManager.stopThemeMonitoring()
-    }
-  }, [themeManager, isSettingsHydrated])
 
   // 初始化
   useEffect(() => {

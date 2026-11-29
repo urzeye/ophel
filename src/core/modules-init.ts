@@ -93,7 +93,7 @@ let modules: ModuleInstances = {
 }
 
 let readingHistoryAutoStartTimer: ReturnType<typeof setTimeout> | null = null
-let assistantMermaidInitPromise: Promise<void> | null = null
+let hostThemeSyncTimer: ReturnType<typeof setTimeout> | null = null
 
 const startCoreModule = (module: Pick<CoreModule, "start">): void => {
   module.start()
@@ -111,9 +111,9 @@ function isAssistantMermaidEnabled(settings: Settings): boolean {
   return settings.content?.assistantMermaid ?? false
 }
 
-export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise<void> {
+export function initAssistantMermaidRenderer(ctx: ModulesContext): void {
   const { adapter, settings } = ctx
-  if (ctx.isStale?.()) return
+  if (ctx.isStale?.() || isStorageResetInProgress()) return
 
   if (adapter.getAssistantMermaidSupportMode() !== "fallback") {
     modules.assistantMermaidRenderer?.stop()
@@ -131,41 +131,7 @@ export async function initAssistantMermaidRenderer(ctx: ModulesContext): Promise
     return
   }
 
-  if (!assistantMermaidInitPromise) {
-    assistantMermaidInitPromise = (async () => {
-      if (ctx.isStale?.()) return
-
-      if (adapter.getAssistantMermaidSupportMode() !== "fallback") {
-        return
-      }
-
-      if (!isAssistantMermaidEnabled(getSettingsState())) {
-        return
-      }
-
-      if (ctx.isStale?.()) return
-
-      if (!modules.assistantMermaidRenderer) {
-        modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
-      } else {
-        modules.assistantMermaidRenderer.updateSettings(true)
-      }
-    })().finally(() => {
-      assistantMermaidInitPromise = null
-    })
-  }
-
-  await assistantMermaidInitPromise
-
-  // 若先前在途的 initPromise 因过期上下文提前退出，当前有效上下文在此兜底初始化
-  if (
-    !ctx.isStale?.() &&
-    !modules.assistantMermaidRenderer &&
-    adapter.getAssistantMermaidSupportMode() === "fallback" &&
-    isAssistantMermaidEnabled(getSettingsState())
-  ) {
-    modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
-  }
+  modules.assistantMermaidRenderer = new AssistantMermaidRenderer(adapter, true)
 }
 
 /**
@@ -180,10 +146,12 @@ export function initThemeManager(ctx: ModulesContext): ThemeManager {
     adapter,
     lightPresetId: siteTheme.lightStyleId || "google-gradient",
     darkPresetId: siteTheme.darkStyleId || "classic-dark",
+    customStyles: settings.theme?.customStyles || [],
     syncNativePageTheme: settings.theme?.syncNativePageTheme ?? true,
     apply: true,
   })
 
+  themeManager.startThemeMonitoring()
   modules.themeManager = themeManager
 
   return themeManager
@@ -219,9 +187,9 @@ export async function syncHostThemeWithSettings(ctx: ModulesContext): Promise<vo
   const adapterDetectedMode = adapter.detectHostThemeMode()
   const htmlHasDark = document.documentElement.classList.contains("dark")
   const htmlHasLight = document.documentElement.classList.contains("light")
-  const bodyClass = document.body.className
+  const bodyClass = document.body?.className || ""
   const bodyHasDarkTheme = /\bdark-theme\b/i.test(bodyClass)
-  const pageColorScheme = document.body.style.colorScheme
+  const pageColorScheme = document.body?.style?.colorScheme || ""
 
   // 判断页面实际主题
   let actualPageTheme: "light" | "dark" = "light"
@@ -522,9 +490,19 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
   // 1. 主题管理 (优先应用)
   initThemeManager(ctx)
 
-  // 延迟同步页面主题
-  setTimeout(() => {
-    if (!isAborted()) void syncHostThemeWithSettings(ctx)
+  // 延迟同步页面主题（实时读取最新设置并持有定时器句柄以便销毁时清理）
+  if (hostThemeSyncTimer) {
+    clearTimeout(hostThemeSyncTimer)
+    hostThemeSyncTimer = null
+  }
+  hostThemeSyncTimer = setTimeout(() => {
+    hostThemeSyncTimer = null
+    if (!isAborted()) {
+      void syncHostThemeWithSettings({
+        ...ctx,
+        settings: getSettingsState(),
+      })
+    }
   }, 1000)
 
   // 2. Markdown 修复
@@ -564,7 +542,7 @@ export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstan
   initUserQueryMarkdownRenderer(ctx)
 
   // 12. AI 回复 Mermaid 渲染
-  await initAssistantMermaidRenderer(ctx)
+  initAssistantMermaidRenderer(ctx)
   if (isAborted()) return modules
 
   // 13. ChatGPT 长对话渲染性能优化
@@ -582,6 +560,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   // 使用 initCoreModules 初始化各模块时所用的 ctx.settings 作为差量基线，避免异步初始化窗口内漏掉变更
   const initialSettings = ctx.settings
   let lastLanguage = initialSettings.language
+  let lastThemeMode = getSiteTheme(initialSettings, siteSettingsKey).mode
   let lastPageWidthKey = JSON.stringify(getSitePageWidth(initialSettings, siteSettingsKey))
   let lastUserQueryWidthKey = JSON.stringify(
     getSiteUserQueryWidth(initialSettings, siteSettingsKey),
@@ -610,43 +589,32 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       modules.layoutManager?.refreshLocalizedTexts()
     }
 
-    // 1. Theme Manager - 只更新主题预置
+    // 1. Theme Manager - 单源同步覆盖 CSS、自定义样式、预置与模式
     const newSiteTheme = getSiteTheme(newSettings, siteSettingsKey)
     if (newSiteTheme && modules.themeManager) {
       modules.themeManager.setNativeThemeOverrideEnabled(
         newSettings.theme?.syncNativePageTheme ?? true,
       )
+      modules.themeManager.setCustomStyles(newSettings.theme?.customStyles || [])
       modules.themeManager.setPresets(
         newSiteTheme.lightStyleId || "google-gradient",
         newSiteTheme.darkStyleId || "classic-dark",
       )
-    }
-
-    // 2. Model Locker update
-    const newModelConfig = getSiteModelLock(newSettings, siteSettingsKey)
-    if (newModelConfig && modules.modelLocker) {
-      modules.modelLocker.updateConfig(newModelConfig)
-    }
-
-    // 3. Scroll Lock update
-    if (newSettings && modules.scrollLockManager) {
-      updateCoreModule(modules.scrollLockManager, newSettings)
-    }
-
-    // 4. Markdown Fix update
-    const config = adapter.getMarkdownFixerConfig()
-    const markdownFixEnabled = getSiteMarkdownFix(newSettings, siteId)
-
-    if (config && markdownFixEnabled) {
-      if (!modules.markdownFixer) {
-        modules.markdownFixer = new MarkdownFixer(config)
+      if (newSiteTheme.mode !== lastThemeMode) {
+        lastThemeMode = newSiteTheme.mode
+        const normalizedMode =
+          newSiteTheme.mode === "system" ||
+          newSiteTheme.mode === "dark" ||
+          newSiteTheme.mode === "light"
+            ? newSiteTheme.mode
+            : "light"
+        if (modules.themeManager.getPreference() !== normalizedMode) {
+          modules.themeManager.applyModePreference(normalizedMode)
+        }
       }
-      modules.markdownFixer.start()
-    } else {
-      modules.markdownFixer?.stop()
     }
 
-    // 5. Layout Manager update
+    // 2. Layout Manager update（minimal 站点允许主题与布局）
     const newSitePageWidth = getSitePageWidth(newSettings, siteSettingsKey)
     const newUserQueryWidth = getSiteUserQueryWidth(newSettings, siteSettingsKey)
     const newSiteZenMode = getSiteZenMode(newSettings, siteSettingsKey)
@@ -728,9 +696,34 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
       if (newAutoHideInputEnabled) modules.layoutManager.updateAutoHideInput(true)
     }
 
-    // 6. Watermark Remover update
+    // minimal 模式仅运行 ThemeManager 与 LayoutManager，与 initCoreModules 门控严格对齐
     if (adapter.getEnhancementMode() === "minimal") return
 
+    // 3. Model Locker update
+    const newModelConfig = getSiteModelLock(newSettings, siteSettingsKey)
+    if (newModelConfig && modules.modelLocker) {
+      modules.modelLocker.updateConfig(newModelConfig)
+    }
+
+    // 4. Scroll Lock update
+    if (newSettings && modules.scrollLockManager) {
+      updateCoreModule(modules.scrollLockManager, newSettings)
+    }
+
+    // 5. Markdown Fix update
+    const config = adapter.getMarkdownFixerConfig()
+    const markdownFixEnabled = getSiteMarkdownFix(newSettings, siteId)
+
+    if (config && markdownFixEnabled) {
+      if (!modules.markdownFixer) {
+        modules.markdownFixer = new MarkdownFixer(config)
+      }
+      modules.markdownFixer.start()
+    } else {
+      modules.markdownFixer?.stop()
+    }
+
+    // 6. Watermark Remover update
     if (newSettings) syncWatermarkRemover(newSettings, siteId)
 
     // 7. Tab Manager update
@@ -796,13 +789,11 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 12. Assistant Mermaid Renderer update
-    void initAssistantMermaidRenderer({
+    initAssistantMermaidRenderer({
       adapter,
       settings: newSettings,
       siteId,
       isStale: ctx.isStale,
-    }).catch((error) => {
-      console.error("[Ophel] Assistant Mermaid renderer update failed:", error)
     })
 
     // 13. ChatGPT 长对话渲染性能优化 update
@@ -927,7 +918,12 @@ export function destroyCoreModules(): void {
     clearTimeout(readingHistoryAutoStartTimer)
     readingHistoryAutoStartTimer = null
   }
+  if (hostThemeSyncTimer) {
+    clearTimeout(hostThemeSyncTimer)
+    hostThemeSyncTimer = null
+  }
 
+  modules.themeManager?.stopThemeMonitoring()
   modules.assistantMermaidRenderer?.stop()
   modules.chatgptPerfManager?.stop()
   modules.copyManager?.stop()
@@ -968,6 +964,10 @@ export function handleClearAllData(): void {
   if (readingHistoryAutoStartTimer) {
     clearTimeout(readingHistoryAutoStartTimer)
     readingHistoryAutoStartTimer = null
+  }
+  if (hostThemeSyncTimer) {
+    clearTimeout(hostThemeSyncTimer)
+    hostThemeSyncTimer = null
   }
   if (modules.readingHistoryManager) {
     modules.readingHistoryManager.destroy()

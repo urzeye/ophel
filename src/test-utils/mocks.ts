@@ -444,12 +444,26 @@ const matchesSingleSelector = (element: MockElement, selector: string): boolean 
   return true
 }
 
-const matchesSelectorList = (element: MockElement, selectorList: string): boolean =>
-  selectorList
+const assertSupportedSelector = (ownerDoc: MockDocument | null, selector: string): void => {
+  const matcher = ownerDoc?.unsupportedSelectorMatcher
+  if (!matcher) return
+  if (matcher(selector)) {
+    const err = new Error(
+      `Failed to execute selector '${selector}': The string did not match the expected pattern.`,
+    )
+    err.name = "SyntaxError"
+    throw err
+  }
+}
+
+const matchesSelectorList = (element: MockElement, selectorList: string): boolean => {
+  assertSupportedSelector(element.ownerDocument, selectorList)
+  return selectorList
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean)
     .some((single) => matchesSingleSelector(element, single))
+}
 
 export class MockClassList {
   private set = new Set<string>()
@@ -864,6 +878,7 @@ export class MockShadowRoot extends MockNode {
   }
 
   querySelectorAll<T extends MockElement = MockElement>(selector: string): T[] {
+    assertSupportedSelector(this.ownerDocument, selector)
     const results: T[] = []
     const walk = (node: MockNode) => {
       for (const child of node.childNodes) {
@@ -892,6 +907,7 @@ export class MockElement extends MockNode {
   readonly classList: MockClassList
   readonly dataset: Record<string, string>
   shadowRoot: MockShadowRoot | null = null
+  private _boundingRect: Partial<DOMRect> | null = null
   hidden = false
   offsetTop = 0
   scrollTop = 0
@@ -1067,7 +1083,35 @@ export class MockElement extends MockNode {
     }
   }
 
+  setBoundingClientRect(rect: Partial<DOMRect>): void {
+    this._boundingRect = { ...(this._boundingRect || {}), ...rect }
+  }
+
   getBoundingClientRect(): DOMRect {
+    if (this._boundingRect) {
+      const top = this._boundingRect.top ?? this._boundingRect.y ?? this.offsetTop
+      const left = this._boundingRect.left ?? this._boundingRect.x ?? 0
+      const width =
+        this._boundingRect.width ??
+        (this._boundingRect.right !== undefined ? this._boundingRect.right - left : 100)
+      const height =
+        this._boundingRect.height ??
+        (this._boundingRect.bottom !== undefined ? this._boundingRect.bottom - top : 20)
+      const right = this._boundingRect.right ?? left + width
+      const bottom = this._boundingRect.bottom ?? top + height
+      return {
+        top,
+        left,
+        right,
+        bottom,
+        width,
+        height,
+        x: this._boundingRect.x ?? left,
+        y: this._boundingRect.y ?? top,
+        toJSON: () => ({}),
+      } as DOMRect
+    }
+
     return {
       top: this.offsetTop,
       left: 0,
@@ -1128,6 +1172,14 @@ export class MockElement extends MockNode {
 
   set href(value: string) {
     this.setAttribute("href", value)
+  }
+
+  get rel(): string {
+    return this.attrs.get("rel") || ""
+  }
+
+  set rel(value: string) {
+    this.setAttribute("rel", value)
   }
 
   get children(): MockElement[] {
@@ -1193,6 +1245,7 @@ export class MockElement extends MockNode {
   }
 
   querySelectorAll<T extends MockElement = MockElement>(selector: string): T[] {
+    assertSupportedSelector(this.ownerDocument, selector)
     const results: T[] = []
     const walk = (node: MockNode) => {
       for (const child of node.childNodes) {
@@ -1220,11 +1273,25 @@ export interface RecordedObserverEntry {
   disconnected: boolean
 }
 
+export interface RecordedResizeObserverEntry {
+  targets: Set<unknown>
+  callback: ResizeObserverCallback
+  disconnected: boolean
+}
+
 export interface MockDomEnv {
   window: MockWindow
   document: MockDocument
   observers: RecordedObserverEntry[]
+  resizeObservers: RecordedResizeObserverEntry[]
   emitMutations: (target: unknown, records: Array<Partial<MutationRecord>>) => void
+  emitResize: (
+    target: MockElement,
+    options?: {
+      contentRect?: Partial<DOMRectReadOnly>
+      borderBoxSize?: Array<{ inlineSize: number; blockSize: number }>
+    },
+  ) => void
   install: () => () => void
 }
 
@@ -1234,6 +1301,7 @@ export class MockDocument extends MockNode {
   body: MockElement | null
   defaultView: MockWindow | null = null
   visibilityState: DocumentVisibilityState = "visible"
+  unsupportedSelectorMatcher?: (selector: string) => boolean
   private _hiddenOverride: boolean | null = null
   private eventListeners = new Map<string, Set<(event: unknown) => void>>()
   private captureListeners = new Map<string, Set<(event: unknown) => void>>()
@@ -1391,16 +1459,45 @@ export interface MockWindow {
   clearInterval: typeof globalThis.clearInterval
   requestAnimationFrame: (callback: FrameRequestCallback) => number
   cancelAnimationFrame: (handle: number) => void
+  innerWidth: number
+  innerHeight: number
+  visualViewport: {
+    width: number
+    height: number
+    addEventListener: (type: string, listener: (event: unknown) => void) => void
+    removeEventListener: (type: string, listener: (event: unknown) => void) => void
+  }
+  getComputedStyle: (element: MockElement) => {
+    display: string
+    visibility: string
+    opacity: string
+    backgroundColor: string
+    getPropertyValue: (prop: string) => string
+  }
+  matchMedia: (query: string) => MediaQueryList
   scrollY: number
   [key: string]: unknown
 }
 
-export function createMockDomEnv(options: { withBody?: boolean; url?: string } = {}): MockDomEnv {
-  const { withBody = true, url = "https://chatgpt.com/c/test-session" } = options
+export function createMockDomEnv(
+  options: {
+    withBody?: boolean
+    url?: string
+    unsupportedSelectorMatcher?: (selector: string) => boolean
+  } = {},
+): MockDomEnv {
+  const {
+    withBody = true,
+    url = "https://chatgpt.com/c/test-session",
+    unsupportedSelectorMatcher,
+  } = options
   const parsedUrl = new URL(url)
   const document = new MockDocument(withBody)
+  document.unsupportedSelectorMatcher = unsupportedSelectorMatcher
   const observers: RecordedObserverEntry[] = []
+  const resizeObservers: RecordedResizeObserverEntry[] = []
   const eventListeners = new Map<string, Set<(event: unknown) => void>>()
+  const visualViewportListeners = new Map<string, Set<(event: unknown) => void>>()
 
   class MockMutationObserverImpl implements MutationObserver {
     private entry: RecordedObserverEntry
@@ -1471,10 +1568,111 @@ export function createMockDomEnv(options: { withBody?: boolean; url?: string } =
     cancelAnimationFrame: (handle: number) => {
       globalThis.clearTimeout(handle as unknown as ReturnType<typeof globalThis.setTimeout>)
     },
+    innerWidth: 1440,
+    innerHeight: 900,
+    visualViewport: {
+      width: 1440,
+      height: 900,
+      addEventListener: (type: string, listener: (event: unknown) => void) => {
+        let set = visualViewportListeners.get(type)
+        if (!set) {
+          set = new Set()
+          visualViewportListeners.set(type, set)
+        }
+        set.add(listener)
+      },
+      removeEventListener: (type: string, listener: (event: unknown) => void) => {
+        visualViewportListeners.get(type)?.delete(listener)
+      },
+    },
+    getComputedStyle: (element: MockElement) => ({
+      display: element.style.getPropertyValue("display") || "block",
+      visibility: element.style.getPropertyValue("visibility") || "visible",
+      opacity: element.style.getPropertyValue("opacity") || "1",
+      backgroundColor: element.style.getPropertyValue("background-color") || "rgba(0, 0, 0, 0)",
+      getPropertyValue: (prop: string) => element.style.getPropertyValue(prop) || "",
+    }),
+    matchMedia: (query: string) =>
+      ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as unknown as MediaQueryList,
     scrollY: 0,
   }
 
   document.defaultView = windowObj
+
+  class MockResizeObserverImpl implements ResizeObserver {
+    private entry: RecordedResizeObserverEntry
+
+    constructor(callback: ResizeObserverCallback) {
+      this.entry = {
+        targets: new Set(),
+        callback,
+        disconnected: false,
+      }
+      resizeObservers.push(this.entry)
+    }
+
+    observe(target: Element): void {
+      this.entry.disconnected = false
+      this.entry.targets.add(target)
+    }
+
+    unobserve(target: Element): void {
+      this.entry.targets.delete(target)
+    }
+
+    disconnect(): void {
+      this.entry.disconnected = true
+      this.entry.targets.clear()
+    }
+  }
+
+  const emitResize = (
+    target: MockElement,
+    resizeOptions?: {
+      contentRect?: Partial<DOMRectReadOnly>
+      borderBoxSize?: Array<{ inlineSize: number; blockSize: number }>
+    },
+  ) => {
+    const rect = target.getBoundingClientRect()
+    const contentRect = {
+      top: rect.top,
+      left: rect.left,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: rect.width,
+      height: rect.height,
+      x: rect.x,
+      y: rect.y,
+      toJSON: () => ({}),
+      ...(resizeOptions?.contentRect || {}),
+    } as DOMRectReadOnly
+
+    const borderBoxSize = resizeOptions?.borderBoxSize ?? [
+      { inlineSize: rect.width, blockSize: rect.height },
+    ]
+
+    const resizeEntry = {
+      target: target as unknown as Element,
+      contentRect,
+      borderBoxSize,
+      contentBoxSize: [{ inlineSize: contentRect.width, blockSize: contentRect.height }],
+      devicePixelContentBoxSize: [{ inlineSize: contentRect.width, blockSize: contentRect.height }],
+    } as unknown as ResizeObserverEntry
+
+    for (const entry of [...resizeObservers]) {
+      if (entry.disconnected || !entry.targets.has(target)) continue
+      entry.callback([resizeEntry], undefined as unknown as ResizeObserver)
+    }
+  }
 
   const isDescendantOrSelf = (node: unknown, ancestor: unknown): boolean => {
     if (node === ancestor) return true
@@ -1514,7 +1712,9 @@ export function createMockDomEnv(options: { withBody?: boolean; url?: string } =
     window: windowObj,
     document,
     observers,
+    resizeObservers,
     emitMutations,
+    emitResize,
     install: () => {
       const g = globalThis as Record<string, unknown>
       class MockCustomEvent {
@@ -1525,10 +1725,28 @@ export function createMockDomEnv(options: { withBody?: boolean; url?: string } =
           this.detail = init?.detail
         }
       }
-      class MockResizeObserver {
-        observe(): void {}
-        unobserve(): void {}
-        disconnect(): void {}
+      class MockDOMRect {
+        x: number
+        y: number
+        width: number
+        height: number
+        top: number
+        right: number
+        bottom: number
+        left: number
+        constructor(x = 0, y = 0, width = 0, height = 0) {
+          this.x = x
+          this.y = y
+          this.left = x
+          this.top = y
+          this.width = width
+          this.height = height
+          this.right = x + width
+          this.bottom = y + height
+        }
+        toJSON() {
+          return {}
+        }
       }
       const globals: Record<string, unknown> = {
         window: windowObj,
@@ -1545,9 +1763,11 @@ export function createMockDomEnv(options: { withBody?: boolean; url?: string } =
         Text: MockText,
         CustomEvent: MockCustomEvent,
         MutationObserver: MockMutationObserverImpl,
-        ResizeObserver: MockResizeObserver,
+        ResizeObserver: MockResizeObserverImpl,
+        getComputedStyle: windowObj.getComputedStyle,
         requestAnimationFrame: windowObj.requestAnimationFrame,
         cancelAnimationFrame: windowObj.cancelAnimationFrame,
+        ...(typeof g.DOMRect === "undefined" ? { DOMRect: MockDOMRect } : {}),
         NodeFilter: {
           SHOW_TEXT: 4,
           FILTER_ACCEPT: 1,
