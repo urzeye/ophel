@@ -295,6 +295,7 @@ export class AssistantMermaidRenderer {
   private fullscreenChangeHandler: (() => void) | null = null
   private runtimeController = new AbortController()
   private processedBlocks = new WeakMap<HTMLElement, string>()
+  private processedSources = new WeakMap<HTMLElement, string>()
   private renderingBlocks = new WeakMap<HTMLElement, { key: string; requestId: string }>()
   private blockPanels = new WeakMap<HTMLElement, HTMLElement>()
   private panelBlocks = new WeakMap<HTMLElement, HTMLElement>()
@@ -362,6 +363,7 @@ export class AssistantMermaidRenderer {
     this.runtimeController.abort(new Error("Assistant Mermaid renderer stopped"))
 
     this.processedBlocks = new WeakMap()
+    this.processedSources = new WeakMap()
     this.renderingBlocks = new WeakMap()
     this.blockPanels = new WeakMap()
     this.panelBlocks = new WeakMap()
@@ -689,13 +691,6 @@ export class AssistantMermaidRenderer {
       return
     }
 
-    // 非 Shadow DOM 站点在扫描整条回复前先判生成态：流式输出期间直接延后，
-    // 避免每 200ms 重复遍历 <pre><code>；Shadow DOM 站点留到命中未渲染 Mermaid 块时再懒测。
-    if (!this.adapter.usesShadowDOM() && (getIsGenerating?.() ?? this.isSiteGenerating())) {
-      this.deferResponseUntilGenerationSettled(element)
-      return
-    }
-
     const rootNode = element.getRootNode()
     if (rootNode instanceof ShadowRoot) {
       this.injectStyles(rootNode)
@@ -746,10 +741,15 @@ export class AssistantMermaidRenderer {
     if (rendering?.key === processedKey) return
     if (!rendering && this.processedBlocks.get(block) === processedKey) return
 
+    const cachedPanel = this.blockPanels.get(block)
+    const isThemeOnlyUpdateForRenderedBlock =
+      this.processedSources.get(block) === renderSource && Boolean(cachedPanel?.isConnected)
+
     // 流式输出期间源码持续增长：现在渲染必然很快过期，且不完整源码大多
     // parse 失败，每个批次都重渲染是流式期间的主要开销。延迟到生成结束后
     // 再渲染（定时器触发时重新入队，若仍在生成会继续顺延）。
-    if (getIsGenerating?.() ?? this.isSiteGenerating()) {
+    // 但若历史块已成功渲染过且源码未变（仅主题切换），应立即重绘而非延后。
+    if (!isThemeOnlyUpdateForRenderedBlock && (getIsGenerating?.() ?? this.isSiteGenerating())) {
       this.deferResponseUntilGenerationSettled(response)
       return
     }
@@ -804,6 +804,7 @@ export class AssistantMermaidRenderer {
       this.setZoomEnabled(panel, true)
       this.applyPreviewZoom(panel, DEFAULT_PREVIEW_ZOOM)
       this.processedBlocks.set(block, processedKey)
+      this.processedSources.set(block, renderSource)
       this.retryAttempts.delete(block)
       this.setView(block, panel, currentView)
     } catch (error) {
@@ -822,6 +823,7 @@ export class AssistantMermaidRenderer {
       if (shouldRetryMermaidRender(error) && attempts.count < MAX_RENDER_RETRIES) {
         attempts.count++
         this.processedBlocks.delete(block)
+        this.processedSources.delete(block)
         this.cleanupPanel(block)
         // 重试只重新读取受影响的回复，不用历史轮询，也不复用可能已过期的源码。
         this.retryTimers.set(
@@ -835,6 +837,7 @@ export class AssistantMermaidRenderer {
         )
       } else {
         this.processedBlocks.set(block, processedKey)
+        this.processedSources.delete(block)
         this.applyRenderFallback(block, panel, renderSource)
       }
     } finally {
@@ -1493,6 +1496,11 @@ export class AssistantMermaidRenderer {
     if (panel?.isConnected) {
       panel.remove()
     }
+    this.blockPanels.delete(block)
+    if (panel) {
+      this.panelBlocks.delete(panel)
+    }
+    this.processedSources.delete(block)
 
     block.style.display = block.getAttribute(ORIGINAL_DISPLAY_ATTR) || ""
     block.removeAttribute(BLOCK_MANAGED_ATTR)

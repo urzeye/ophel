@@ -211,7 +211,11 @@ export function useShortcuts({
   // 刷新大纲
   const refreshOutline = useCallback(() => {
     if (!outlineManager) return
-    outlineManager.refresh()
+    if (!outlineManager.getIsActive()) {
+      outlineManager.ensureFresh()
+    } else {
+      outlineManager.refresh(undefined, true)
+    }
     showToast(t("outlineRefreshed"))
   }, [outlineManager])
 
@@ -230,25 +234,33 @@ export function useShortcuts({
   // 展开到指定层级
   const expandToLevel = useCallback(
     (level: number) => {
-      outlineManager?.setLevel(level)
+      if (!outlineManager) return
+      outlineManager.ensureFresh()
+      outlineManager.setLevel(level)
     },
     [outlineManager],
   )
 
   // 切换显示用户问题
   const toggleUserQueries = useCallback(() => {
-    outlineManager?.toggleGroupMode()
+    if (!outlineManager) return
+    outlineManager.ensureFresh()
+    outlineManager.toggleGroupMode({ immediate: true })
   }, [outlineManager])
 
   // 切换显示用户收藏
   const toggleBookmarks = useCallback(() => {
-    outlineManager?.toggleBookmarkMode()
+    if (!outlineManager) return
+    outlineManager.ensureFresh()
+    outlineManager.toggleBookmarkMode()
   }, [outlineManager])
 
   // 只显示用户问题
   const onlyUserQueries = useCallback(() => {
-    outlineManager?.setShowUserQueries(true)
-    outlineManager?.setLevel(0)
+    if (!outlineManager) return
+    outlineManager.ensureFresh()
+    outlineManager.setShowUserQueries(true, { immediate: true })
+    outlineManager.setLevel(0)
   }, [outlineManager])
 
   // 上一个/下一个标题

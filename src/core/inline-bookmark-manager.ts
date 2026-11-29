@@ -12,6 +12,7 @@ import { useBookmarkStore } from "~stores/bookmarks-store"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { isIgnoredMutation } from "~utils/dom-mutations"
 import { createSVGElement } from "~utils/icons"
+import { EVENT_MONITOR_COMPLETE } from "~utils/messaging"
 
 // 显示模式
 export type InlineBookmarkDisplayMode = "always" | "hover" | "hidden"
@@ -62,9 +63,12 @@ export class InlineBookmarkManager {
   private injectedSignatures = new WeakMap<Element, string>()
   private iconPayloads = new WeakMap<HTMLElement, InlineBookmarkIconPayload>()
   private injectedRoots = new WeakSet<Node>()
+  private trackedContextSiblings = new WeakSet<Element>()
+  private hasTrackedContextSiblings = false
   private cachedSelectorPathname = ""
   private cachedTargetSelector = ""
   private cachedContentChangeSelector = ""
+  private boundHandleMonitorMessage = (event: MessageEvent) => this.handleMonitorMessage(event)
 
   constructor(
     outlineManager: OutlineManager,
@@ -89,6 +93,9 @@ export class InlineBookmarkManager {
     this.unsubscribeBookmarks = useBookmarkStore.subscribe(() => {
       this.updateAllIconStates()
     })
+
+    // 监听流式生成结束信号，确保无稳定 ID 标题的后置兄弟内容在最后一批字符落定后完成签名收口
+    window.addEventListener("message", this.boundHandleMonitorMessage)
   }
 
   /**
@@ -225,18 +232,106 @@ export class InlineBookmarkManager {
   }
 
   /**
+   * 清理失效或来源已关闭的旧注入星标与宿主标记，避免空候选或局部切换留下僵尸图标。
+   * - scopeSourceId === null（全量扫描）：清理所有不在 validElements 中或已断连的图标/标记
+   * - scopeSourceId !== null（大纲局部订阅）：仅对账属于该 sourceId 的图标以及已失效/不可用的非当前源图标，
+   *   同时保留仍处于 available === true 状态的同屏其他动态源星标
+   */
+  private reconcileInjectedIcons(validElements: Set<Element>, scopeSourceId: string | null): void {
+    const usesShadowDOM = this.adapter.usesShadowDOM()
+    const isLanding = this.adapter.isNewConversationLanding()
+    const availableSourceIds = new Set(
+      this.adapter
+        .getOutlineSources()
+        .filter((source) => source.available)
+        .map((source) => source.id),
+    )
+    if (isLanding) {
+      availableSourceIds.delete("conversation")
+    }
+
+    const icons = DOMToolkit.query(`.${ICON_CLASS}`, {
+      all: true,
+      shadow: usesShadowDOM,
+    }) as Element[]
+
+    for (const icon of icons) {
+      const iconEl = icon as HTMLElement
+      const iconSourceId = iconEl.dataset?.sourceId || "conversation"
+      if (scopeSourceId !== null && iconSourceId !== scopeSourceId) {
+        const isOtherSourceAvailable =
+          iconSourceId === "conversation"
+            ? !isLanding && availableSourceIds.has("conversation")
+            : this.adapter.supportsDynamicOutlineSources() && availableSourceIds.has(iconSourceId)
+        if (isOtherSourceAvailable) {
+          continue
+        }
+      }
+      const host = iconEl.parentElement
+      if (!host || !host.isConnected || !validElements.has(host)) {
+        iconEl.remove()
+        this.iconPayloads.delete(iconEl)
+      }
+    }
+
+    const containers = DOMToolkit.query(`[${MARKER_ATTRIBUTE}]`, {
+      all: true,
+      shadow: usesShadowDOM,
+    }) as Element[]
+
+    for (const container of containers) {
+      if (scopeSourceId !== null) {
+        const hasRemainingIcons = Array.from(container.children).some((child) =>
+          child.classList.contains(ICON_CLASS),
+        )
+        if (!container.isConnected || (!validElements.has(container) && !hasRemainingIcons)) {
+          container.removeAttribute(MARKER_ATTRIBUTE)
+          this.injectedSignatures.delete(container)
+        }
+        continue
+      }
+
+      if (!container.isConnected || !validElements.has(container)) {
+        container.removeAttribute(MARKER_ATTRIBUTE)
+        this.injectedSignatures.delete(container)
+      }
+    }
+  }
+
+  /**
    * 注入收藏图标到所有标题元素
    */
   injectBookmarkIcons(options: { includeAdapterScan?: boolean } = {}) {
     if (this.displayMode === "hidden") return
 
-    const includeAdapterScan = options.includeAdapterScan ?? true
+    const requestedAdapterScan = options.includeAdapterScan ?? true
     // 仅在包含完整适配器扫描时刷新兜底时间戳，避免大纲局部订阅触发持续重置 1200ms 生成期上限
-    if (includeAdapterScan) {
+    if (requestedAdapterScan) {
       this.lastInjectTimestamp = Date.now()
     }
+    // 切到新对话落地页时升格为全量对账，确保多源动态场景下所有旧星标均被清理
+    const includeAdapterScan = requestedAdapterScan || this.adapter.isNewConversationLanding()
+    const activeSourceId = this.outlineManager.getActiveSourceId()
     const candidates = this.getInlineBookmarkItems(includeAdapterScan)
-    if (candidates.length === 0) return
+    const validCandidates = candidates.filter(({ item }) =>
+      Boolean(item.element && item.element.isConnected),
+    )
+    const validElements = new Set<Element>(validCandidates.map((c) => c.item.element!))
+
+    this.reconcileInjectedIcons(validElements, includeAdapterScan ? null : activeSourceId)
+
+    const nextTrackedSiblings = includeAdapterScan
+      ? new WeakSet<Element>()
+      : this.trackedContextSiblings
+    let hasTrackedSiblings = includeAdapterScan ? false : this.hasTrackedContextSiblings
+
+    if (validCandidates.length === 0) {
+      if (includeAdapterScan) {
+        this.trackedContextSiblings = nextTrackedSiblings
+        this.hasTrackedContextSiblings = false
+      }
+      return
+    }
 
     const bookmarkStore = useBookmarkStore.getState()
     const siteInstanceKey = this.adapter.getSiteInstanceKey()
@@ -245,11 +340,15 @@ export class InlineBookmarkManager {
       : undefined
     const sessionIdCache = new Map<string, string>()
 
-    for (let idx = 0; idx < candidates.length; idx++) {
-      const { item, sourceId } = candidates[idx]
-      if (!item.element || !item.element.isConnected) continue
-
+    for (let idx = 0; idx < validCandidates.length; idx++) {
+      const { item, sourceId } = validCandidates[idx]
       const element = item.element as HTMLElement
+
+      // 追踪无稳定 id 且无显式 context 的标题后置兄弟元素，以便流式生成期间校准 50 字签名
+      if (!item.id && !item.context && element.nextElementSibling) {
+        nextTrackedSiblings.add(element.nextElementSibling)
+        hasTrackedSiblings = true
+      }
 
       // 1. 确保该元素所在的 Root (Document 或 ShadowRoot) 注入了 Scoped CSS
       const root = element.getRootNode()
@@ -337,6 +436,11 @@ export class InlineBookmarkManager {
       element.insertBefore(iconWrapper, element.firstChild)
       this.injectedSignatures.set(element, signature)
     }
+
+    if (includeAdapterScan) {
+      this.trackedContextSiblings = nextTrackedSiblings
+    }
+    this.hasTrackedContextSiblings = hasTrackedSiblings
   }
 
   private startDomObserver() {
@@ -358,6 +462,8 @@ export class InlineBookmarkManager {
       childList: true,
       subtree: true,
       characterData: true,
+      attributes: true,
+      attributeFilter: ["hidden", "aria-hidden"],
       // characterData 必须保留：React 系站点（ChatGPT/Gemini）对已有文本节点的
       // 原地更新只产生 characterData；虚拟滚动复用节点同理。去掉会导致图标签名
       // 陈旧（点击生成幽灵收藏）或图标缺失。
@@ -417,6 +523,33 @@ export class InlineBookmarkManager {
     this.cachedContentChangeSelector = this.getInlineBookmarkContentChangeSelector()
   }
 
+  private handleMonitorMessage(event: MessageEvent) {
+    if (event.source !== window) return
+    if (event.data?.type !== EVENT_MONITOR_COMPLETE) return
+    if (this.displayMode === "hidden") return
+
+    if (this.injectDebounceTimer !== null) {
+      clearTimeout(this.injectDebounceTimer)
+      this.injectDebounceTimer = null
+    }
+    this.injectScheduledDuringGeneration = false
+    this.injectDebounceTimer = setTimeout(() => {
+      this.injectDebounceTimer = null
+      this.injectBookmarkIcons()
+    }, IDLE_INJECT_DELAY_MS)
+  }
+
+  private isInsideTrackedContextSibling(node: Node): boolean {
+    let cursor: Element | null = node instanceof Element ? node : node.parentElement
+    while (cursor) {
+      if (this.trackedContextSiblings.has(cursor)) {
+        return true
+      }
+      cursor = cursor.parentElement
+    }
+    return false
+  }
+
   private hasRelevantMutation(mutations: MutationRecord[]): boolean {
     this.ensureSelectorCache()
     const subtreeSelector = this.cachedTargetSelector
@@ -427,21 +560,66 @@ export class InlineBookmarkManager {
       if (this.nodeIsInsideInlineBookmarkContent(mutation.target, contentChangeSelector)) {
         return true
       }
+      if (this.hasTrackedContextSiblings && this.isInsideTrackedContextSibling(mutation.target)) {
+        return true
+      }
 
       if (mutation.type === "characterData") {
         return false
       }
 
+      if (mutation.type === "attributes") {
+        return this.nodeHasInlineBookmarkArtifacts(mutation.target, subtreeSelector)
+      }
+
       for (const node of mutation.addedNodes) {
         if (
           this.nodeMatchesInlineBookmarkTarget(node, subtreeSelector) ||
-          this.nodeIsInsideInlineBookmarkContent(node, contentChangeSelector)
+          this.nodeIsInsideInlineBookmarkContent(node, contentChangeSelector) ||
+          (node instanceof Element &&
+            node.previousElementSibling !== null &&
+            this.injectedSignatures.has(node.previousElementSibling))
+        ) {
+          return true
+        }
+      }
+
+      for (const node of mutation.removedNodes) {
+        if (
+          this.nodeContainsRemovedBookmarkArtifact(node, subtreeSelector, contentChangeSelector)
         ) {
           return true
         }
       }
       return false
     })
+  }
+
+  private nodeHasInlineBookmarkArtifacts(node: Node, selector: string): boolean {
+    if (!(node instanceof Element)) return false
+    if (
+      this.injectedSignatures.has(node) ||
+      node.hasAttribute(MARKER_ATTRIBUTE) ||
+      node.classList.contains(ICON_CLASS)
+    ) {
+      return true
+    }
+    if (node.querySelector(`.${ICON_CLASS}, [${MARKER_ATTRIBUTE}]`) !== null) {
+      return true
+    }
+    return this.nodeMatchesInlineBookmarkTarget(node, selector)
+  }
+
+  private nodeContainsRemovedBookmarkArtifact(
+    node: Node,
+    subtreeSelector: string,
+    contentChangeSelector: string,
+  ): boolean {
+    if (!(node instanceof Element)) return false
+    return (
+      this.nodeHasInlineBookmarkArtifacts(node, subtreeSelector) ||
+      this.nodeIsInsideInlineBookmarkContent(node, contentChangeSelector)
+    )
   }
 
   private getInlineBookmarkTargetSelector(): string {
@@ -504,30 +682,44 @@ export class InlineBookmarkManager {
     }
 
     const activeSourceId = this.outlineManager.getActiveSourceId()
+    const availableSources = this.adapter.getOutlineSources()
+
     if (includeAdapterScan) {
       // 与 OutlineManager 的新对话页抑制保持一致：落地页欢迎内容命中的标题
       // 不是真实对话结构，不给它们注入收藏图标，避免产生永不匹配的垃圾书签。
       if (!this.adapter.isNewConversationLanding()) {
         pushItems(this.adapter.getInlineBookmarkItems(), "conversation")
       }
-      // 面板折叠/切 Tab 暂停大纲时，OutlineManager 的 sourceObserver 也会停止；
-      // 动态文档源站点直接从适配器查询当前可用非对话文档源，确保折叠态新打开的文档仍能注入收藏图标。
-      if (!this.outlineManager.getIsActive()) {
-        if (this.adapter.supportsDynamicOutlineSources()) {
-          for (const source of this.adapter.getOutlineSources()) {
-            if (source.available && source.id !== "conversation") {
-              pushItems(this.adapter.extractOutlineForSource(source.id, 6, true, false), source.id)
-            }
+      // 无论大纲面板激活还是折叠，始终按适配器最新状态收集可用非对话文档源，
+      // 避免大纲停留在对话源时丢失同屏动态文档区星标，也不再混入陈旧/已关闭源的 flatItems。
+      if (this.adapter.supportsDynamicOutlineSources()) {
+        for (const source of availableSources) {
+          if (source.available && source.id !== "conversation") {
+            pushItems(this.adapter.extractOutlineForSource(source.id, 6, true, false), source.id)
           }
-        } else if (activeSourceId !== "conversation") {
-          pushItems(
-            this.adapter.extractOutlineForSource(activeSourceId, 6, true, false),
-            activeSourceId,
-          )
         }
+      } else if (
+        activeSourceId !== "conversation" &&
+        availableSources.some((source) => source.id === activeSourceId && source.available)
+      ) {
+        pushItems(
+          this.adapter.extractOutlineForSource(activeSourceId, 6, true, false),
+          activeSourceId,
+        )
       }
+      return items
     }
-    pushItems(this.outlineManager.getFlatItems(), activeSourceId)
+
+    // 大纲订阅局部同步：仅在当前源合法且非对话落地页时使用 flatItems
+    if (activeSourceId === "conversation") {
+      if (!this.adapter.isNewConversationLanding()) {
+        pushItems(this.outlineManager.getFlatItems(), "conversation")
+      }
+    } else if (
+      availableSources.some((source) => source.id === activeSourceId && source.available)
+    ) {
+      pushItems(this.outlineManager.getFlatItems(), activeSourceId)
+    }
 
     return items
   }
@@ -692,6 +884,7 @@ export class InlineBookmarkManager {
    * 清理
    */
   cleanup() {
+    window.removeEventListener("message", this.boundHandleMonitorMessage)
     if (this.unsubscribe) {
       this.unsubscribe()
       this.unsubscribe = null
@@ -706,5 +899,7 @@ export class InlineBookmarkManager {
     this.injectedSignatures = new WeakMap()
     this.iconPayloads = new WeakMap()
     this.injectedRoots = new WeakSet()
+    this.trackedContextSiblings = new WeakSet()
+    this.hasTrackedContextSiblings = false
   }
 }

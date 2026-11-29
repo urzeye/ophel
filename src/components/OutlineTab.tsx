@@ -129,6 +129,71 @@ const OUTLINE_HEIGHT_DRIFT_TOLERANCE = 1
 const OUTLINE_LOCATE_HIGHLIGHT_MS = 3000
 const OUTLINE_LOCATE_RETRY_DELAY_MS = 50
 const OUTLINE_LOCATE_MAX_RETRIES = 20
+export const OUTLINE_SCROLL_SYNC_GENERATING_DELAY_MS = 300
+export const OUTLINE_SCROLL_SYNC_IDLE_DELAY_MS = 120
+
+export interface OutlineScrollSyncObserverOptions {
+  isPanelVisible: () => boolean
+  isSiteGenerating: () => boolean
+  markScrollPositionsStale: () => void
+  onSync: () => void
+  ignoredSelector?: string
+}
+
+/**
+ * 构建大纲滚动同步 MutationObserver：
+ * 监听 childList / subtree / characterData 以感知纯文本流式撑高带来的坐标漂移，
+ * 在后台或面板折叠时仅标脏并早退，前台恢复为 300ms（生成中）/ 120ms（空闲）节流同步。
+ */
+export function createOutlineScrollSyncObserver(
+  root: Node,
+  options: OutlineScrollSyncObserverOptions,
+): { disconnect: () => void } {
+  const {
+    isPanelVisible,
+    isSiteGenerating,
+    markScrollPositionsStale,
+    onSync,
+    ignoredSelector = ".gh-inline-bookmark",
+  } = options
+
+  let contentSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+  const observer = new MutationObserver((mutations) => {
+    if (mutations.every((mutation) => isIgnoredMutation(mutation, ignoredSelector))) {
+      return
+    }
+    if (contentSyncTimer !== null) return
+
+    // 面板折叠在边缘或页面不可见时仅标脏，待恢复可见或手动滚动时再统一重测
+    if (!isPanelVisible() || document.hidden) {
+      markScrollPositionsStale()
+      return
+    }
+
+    const syncDelay = isSiteGenerating()
+      ? OUTLINE_SCROLL_SYNC_GENERATING_DELAY_MS
+      : OUTLINE_SCROLL_SYNC_IDLE_DELAY_MS
+    contentSyncTimer = setTimeout(() => {
+      contentSyncTimer = null
+      markScrollPositionsStale()
+      if (!isPanelVisible() || document.hidden) return
+      onSync()
+    }, syncDelay)
+  })
+
+  observer.observe(root, { childList: true, subtree: true, characterData: true })
+
+  return {
+    disconnect: () => {
+      observer.disconnect()
+      if (contentSyncTimer !== null) {
+        clearTimeout(contentSyncTimer)
+        contentSyncTimer = null
+      }
+    },
+  }
+}
 
 type OutlineScrollBlock = "start" | "center" | "end" | "nearest"
 
@@ -1342,8 +1407,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     let resizeObserver: ResizeObserver | null = null
     let scrollSyncFrame: number | null = null
     let outlineAutoScrollFrame: number | null = null
-    let contentSyncTimer: ReturnType<typeof setTimeout> | null = null
-    const mutationObservers = new Map<Node, MutationObserver>()
+    const mutationObservers = new Map<Node, { disconnect: () => void }>()
 
     const handleResize = () => {
       manager.markScrollPositionsStale()
@@ -1354,31 +1418,13 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     const observeRoot = (root: Node) => {
       if (mutationObservers.has(root)) return
 
-      const observer = new MutationObserver((mutations) => {
-        if (mutations.every((mutation) => isIgnoredMutation(mutation, ".gh-inline-bookmark")))
-          return
-        if (contentSyncTimer !== null) return
-
-        // 面板折叠在边缘或页面不可见时仅标脏，待恢复可见或手动滚动时再统一重测
-        if (!isPanelVisibleRef.current || document.hidden) {
-          manager.markScrollPositionsStale()
-          return
-        }
-
-        // 流式生成期拉长节流间隔，避免每 100ms 对全部历史大纲节点触发 getClientRects 重排；
-        // 真实用户滚动仍由 scroll 事件逐帧同步。
-        const syncDelay = manager.isSiteGenerating() ? 750 : 220
-        contentSyncTimer = setTimeout(() => {
-          contentSyncTimer = null
-          manager.markScrollPositionsStale()
-          if (!isPanelVisibleRef.current || document.hidden) return
-          handleScroll()
-        }, syncDelay)
+      const observerHandle = createOutlineScrollSyncObserver(root, {
+        isPanelVisible: () => isPanelVisibleRef.current,
+        isSiteGenerating: () => manager.isSiteGenerating(),
+        markScrollPositionsStale: () => manager.markScrollPositionsStale(),
+        onSync: () => handleScroll(),
       })
-
-      // 仅监听结构增删：流式字符追加不会移动上方历史标题坐标，无需为高亮同步监听 characterData
-      observer.observe(root, { childList: true, subtree: true })
-      mutationObservers.set(root, observer)
+      mutationObservers.set(root, observerHandle)
     }
 
     const attachMutationObservers = (container: HTMLElement) => {
@@ -1426,8 +1472,8 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     const runScrollSync = () => {
       if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
 
-      // 通过滚动容器总高度变化兜底检测纯文本扩展/思考块撑高/编辑重生成造成的坐标漂移，
-      // 无需为高亮同步监听高频 characterData 变更。
+      // 与 MutationObserver（含前台节流的 characterData 监听）配合：
+      // 若纯文本扩展/思考块撑高/编辑重生成导致容器总高度变化，补充标记位置缓存失效，避免坐标漂移。
       const nextScrollHeight = scrollContainer.scrollHeight
       if (lastScrollHeight !== -1 && nextScrollHeight !== lastScrollHeight) {
         manager.markScrollPositionsStale()
@@ -1534,10 +1580,6 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       }
       mutationObservers.forEach((observer) => observer.disconnect())
       mutationObservers.clear()
-      if (contentSyncTimer !== null) {
-        clearTimeout(contentSyncTimer)
-        contentSyncTimer = null
-      }
       if (resizeObserver) {
         resizeObserver.disconnect()
         resizeObserver = null

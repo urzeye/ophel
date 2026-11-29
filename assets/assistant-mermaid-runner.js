@@ -2,7 +2,10 @@
   "use strict"
 
   const REQUEST_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_REQUEST"
+  const STARTED_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_STARTED"
   const RESPONSE_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_RESPONSE"
+  const YIELD_BATCH_SIZE = 4
+  const YIELD_TIME_BUDGET_MS = 16
   const PREVIEW_ATTR = "data-ophel-assistant-mermaid-preview-id"
   const PREVIEW_TOKEN_ATTR = "data-ophel-assistant-mermaid-render-token"
   const ROOT_ATTR = "data-ophel-assistant-mermaid-runner"
@@ -17,6 +20,8 @@
   document.documentElement?.setAttribute(ROOT_ATTR, "1")
 
   let initializedTheme = null
+  let batchRenderedCount = 0
+  let batchStartTime = 0
 
   function getTrustedTypesPolicy() {
     if (window[TRUSTED_TYPES_POLICY_KEY]) {
@@ -186,6 +191,17 @@
     return previewElement?.getAttribute(PREVIEW_TOKEN_ATTR) === requestId
   }
 
+  function postStarted(requestId) {
+    if (!requestId) return
+    window.postMessage(
+      {
+        type: STARTED_EVENT,
+        requestId,
+      },
+      "*",
+    )
+  }
+
   function postResponse(requestId, success, error) {
     window.postMessage(
       {
@@ -297,6 +313,8 @@
   async function renderMermaid(payload) {
     const { requestId, previewId, source, theme, exportImage, allowShadowLookup } = payload || {}
 
+    postStarted(requestId)
+
     try {
       const previewElement = findPreviewElement(previewId, allowShadowLookup)
       if (!previewElement) {
@@ -379,12 +397,42 @@
         })
         return
       }
+      if (document.hidden && typeof MessageChannel === "function") {
+        const channel = new MessageChannel()
+        channel.port1.onmessage = () => {
+          channel.port1.onmessage = null
+          channel.port1.close?.()
+          channel.port2.close?.()
+          resolve()
+        }
+        channel.port2.postMessage(null)
+        return
+      }
       window.setTimeout(resolve, 0)
     })
   }
 
+  function shouldYieldAfterTask(didRender) {
+    if (!didRender) {
+      if (batchRenderedCount === 0) {
+        batchStartTime = 0
+      }
+      return false
+    }
+    batchRenderedCount += 1
+    if (
+      batchRenderedCount >= YIELD_BATCH_SIZE ||
+      Date.now() - batchStartTime >= YIELD_TIME_BUDGET_MS
+    ) {
+      batchRenderedCount = 0
+      batchStartTime = 0
+      return true
+    }
+    return false
+  }
+
   // 初始化主题与渲染必须串行，避免页面增强和导出使用不同主题时互相污染；
-  // 仅当本次确实执行了 Mermaid 渲染时在任务间让出一帧，跳过已过期请求的无效等待。
+  // 仅当本次确实执行了 Mermaid 渲染且达到批预算时让出主线程，跳过已过期请求的无效等待。
   let renderQueue = Promise.resolve()
   window.addEventListener("message", (event) => {
     const payload = event.data
@@ -395,8 +443,13 @@
     if (payload?.type !== REQUEST_EVENT) return
 
     renderQueue = renderQueue
-      .then(() => renderMermaid(payload))
-      .then((didRender) => (didRender ? yieldToNextFrame() : undefined))
+      .then(() => {
+        if (batchStartTime === 0) {
+          batchStartTime = Date.now()
+        }
+        return renderMermaid(payload)
+      })
+      .then((didRender) => (shouldYieldAfterTask(didRender) ? yieldToNextFrame() : undefined))
       .catch(() => {})
   })
 })()
