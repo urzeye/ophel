@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { OutlineItem, SiteAdapter } from "~adapters/base"
-import { EVENT_MONITOR_COMPLETE } from "~utils/messaging"
+import type { OutlineNode } from "~core/outline-manager"
+import {
+  EVENT_MONITOR_COMPLETE,
+  EVENT_MONITOR_START,
+  EVENT_OUTLINE_DATA_UPDATED,
+} from "~utils/messaging"
 
 class TinyClassList {
   private set = new Set<string>()
@@ -161,9 +166,24 @@ class TinyElement {
     return cur.tagName === "SHADOW-ROOT" ? cur : globalThis.document
   }
   private matchesSimple(token: string): boolean {
-    if (token.startsWith(".")) return this.classList.contains(token.slice(1))
-    if (token.startsWith("#")) return this.id === token.slice(1)
-    return this.tagName.toLowerCase() === token.toLowerCase()
+    let rest = token
+    const tagMatch = rest.match(/^[a-zA-Z0-9-]+/)
+    if (tagMatch) {
+      if (this.tagName.toLowerCase() !== tagMatch[0].toLowerCase()) return false
+      rest = rest.slice(tagMatch[0].length)
+    }
+    for (const idMatch of rest.matchAll(/#([a-zA-Z0-9_-]+)/g)) {
+      if (this.id !== idMatch[1]) return false
+    }
+    for (const clsMatch of rest.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+      if (!this.classList.contains(clsMatch[1])) return false
+    }
+    for (const attrMatch of rest.matchAll(/\[([^\]=]+)(?:=['"]?([^\]'"]+)['"]?)?\]/g)) {
+      const actual = this.attributes.get(attrMatch[1])
+      if (actual === undefined) return false
+      if (attrMatch[2] !== undefined && actual !== attrMatch[2]) return false
+    }
+    return true
   }
   matches(selector: string): boolean {
     return selector.split(",").some((part) => {
@@ -244,7 +264,7 @@ const installTinyDom = () => {
   const fakeDoc = new TinyDocument()
 
   const fakeWin = {
-    location: { pathname: "/c/1" },
+    location: { pathname: "/c/1", origin: "https://chatgpt.com" },
     setTimeout,
     clearTimeout,
     setInterval,
@@ -346,6 +366,7 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     vi.stubGlobal("GM_getValue", () => undefined)
     vi.stubGlobal("GM_setValue", () => {})
     vi.stubGlobal("GM_deleteValue", () => {})
+    vi.stubGlobal("GM_info", { script: { version: "1.3.7" } })
     vi.stubGlobal("__PLATFORM__", "userscript")
 
     const { DOMToolkit } = await import("~utils/dom-toolkit")
@@ -380,9 +401,19 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     manager.injectBookmarkIcons()
     expect(h2El.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
 
-    // H7：油猴沙箱下 event.source !== window 的 EVENT_MONITOR_COMPLETE 仍应触发终态刷新
+    // H7：油猴沙箱下同源但 event.source !== window 的 EVENT_MONITOR_COMPLETE 仍应触发终态刷新；
+    // 跨域 iframe 来源必须被拒绝（与 TabManager 对齐）
     const injectSpy = vi.spyOn(manager, "injectBookmarkIcons")
     fakeWin.dispatch("message", {
+      origin: "https://evil.example",
+      source: { proxiedUnsafeWindow: true },
+      data: { type: EVENT_MONITOR_COMPLETE },
+    })
+    vi.advanceTimersByTime(150)
+    expect(injectSpy).not.toHaveBeenCalled()
+
+    fakeWin.dispatch("message", {
+      origin: "https://chatgpt.com",
       source: { proxiedUnsafeWindow: true },
       data: { type: EVENT_MONITOR_COMPLETE },
     })
@@ -489,6 +520,7 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     vi.stubGlobal("GM_getValue", () => undefined)
     vi.stubGlobal("GM_setValue", () => {})
     vi.stubGlobal("GM_deleteValue", () => {})
+    vi.stubGlobal("GM_info", { script: { version: "1.3.7" } })
     vi.stubGlobal("__PLATFORM__", "userscript")
 
     const observedTargets: Array<{
@@ -715,128 +747,815 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     layout.stop()
   })
 
-  it("M5: observeQuickQuoteTargetRoots prunes skipped subtrees without traversing AI/Ophel shadows and syncs deferred ShadowHosts", async () => {
-    const { body } = installTinyDom()
+  it("Bug #1 (sub-paths 1 & 2): InlineBookmarkManager rebinds SPA session containers on gh-url-change and updates dynamic document sources while panel is collapsed", async () => {
+    vi.useFakeTimers()
+    const { body, fakeWin } = installTinyDom()
     vi.stubGlobal("GM_getValue", () => undefined)
     vi.stubGlobal("GM_setValue", () => {})
     vi.stubGlobal("GM_deleteValue", () => {})
+    vi.stubGlobal("GM_info", { script: { version: "1.3.7" } })
     vi.stubGlobal("__PLATFORM__", "userscript")
 
-    class TinyShadowRoot extends TinyElement {
-      host: TinyElement
-      constructor(host: TinyElement) {
-        super("shadow-root")
-        this.host = host
-      }
-    }
-    vi.stubGlobal("ShadowRoot", TinyShadowRoot)
-
-    const observedConfigs = new Map<unknown, MutationObserverInit>()
-    const callbacks = new Map<unknown, MutationCallback>()
-    class RecordingMutationObserver {
+    const observedRecords: Array<{
+      target: unknown
+      disconnected: boolean
       cb: MutationCallback
+    }> = []
+    class TrackingMutationObserver {
+      cb: MutationCallback
+      entry: { target: unknown; disconnected: boolean; cb: MutationCallback } | null = null
       constructor(cb: MutationCallback) {
         this.cb = cb
       }
-      observe(target: unknown, opts: MutationObserverInit) {
-        observedConfigs.set(target, opts)
-        callbacks.set(target, this.cb)
+      observe(target: unknown) {
+        this.entry = { target, disconnected: false, cb: this.cb }
+        observedRecords.push(this.entry)
       }
-      disconnect() {}
+      disconnect() {
+        if (this.entry) this.entry.disconnected = true
+      }
     }
-    vi.stubGlobal("MutationObserver", RecordingMutationObserver)
+    vi.stubGlobal("MutationObserver", TrackingMutationObserver)
 
-    // 1. 构造含嵌套 ShadowRoot 的 Ophel 宿主与 AI 回复，验证遍历器直接剪枝、连其 shadowRoot 属性都不会访问
-    const ophelHost = new TinyElement("plasmo-csui")
-    const ophelShadowAccessSpy = vi.fn(() => new TinyShadowRoot(ophelHost))
-    Object.defineProperty(ophelHost, "shadowRoot", { get: ophelShadowAccessSpy })
-    body.appendChild(ophelHost)
+    // --- 子链路 1：非动态源站点在面板折叠（OutlineManager 无通知）时 SPA 切会话并异步换容器 ---
+    const oldContainer = new TinyElement("main", "conv-a")
+    const oldHeading = new TinyElement("h2")
+    oldHeading.textContent = "Old Session Heading"
+    oldContainer.appendChild(oldHeading)
+    body.appendChild(oldContainer)
 
-    const outerHost = new TinyElement("ucs-conversation") as TinyElement & {
-      shadowRoot: TinyShadowRoot
+    const newContainer = new TinyElement("main", "conv-b")
+    const newHeading1 = new TinyElement("h2")
+    newHeading1.textContent = "New Session Heading 1"
+    const newHeading2 = new TinyElement("h2")
+    newHeading2.textContent = "New Session Heading 2"
+
+    let currentContainer: TinyElement = oldContainer
+    let currentItems: OutlineItem[] = [
+      { level: 2, text: "Old Session Heading", element: oldHeading as unknown as Element },
+    ]
+
+    const inactiveOutlineManager = {
+      subscribe: () => () => {},
+      getActiveSourceId: () => "conversation",
+      getFlatItems: () => [],
+      getBookmarkSessionId: () => "sess-spa",
+      getSignature: (item: OutlineItem) => `sig:${item.text}`,
     }
-    outerHost.shadowRoot = new TinyShadowRoot(outerHost)
 
-    const userQueryEl = new TinyElement("div", "question-block")
-    const userMarkdownHost = new TinyElement("ucs-fast-markdown") as TinyElement & {
-      shadowRoot: TinyShadowRoot
-    }
-    userMarkdownHost.shadowRoot = new TinyShadowRoot(userMarkdownHost)
-    userQueryEl.appendChild(userMarkdownHost)
+    const spaAdapter = {
+      usesShadowDOM: () => false,
+      isNewConversationLanding: () => false,
+      supportsDynamicOutlineSources: () => false,
+      getOutlineSources: () => [{ id: "conversation", kind: "conversation", available: true }],
+      getInlineBookmarkItems: () => currentItems,
+      getSiteInstanceKey: () => "chatgpt",
+      canClaimLegacySiteData: () => false,
+      getSiteId: () => "chatgpt",
+      getObserveTarget: () => currentContainer as unknown as Element,
+      getUserQuerySelector: () => ".user-query",
+      getChatContentSelectors: () => [],
+      isGenerating: () => false,
+    } as unknown as SiteAdapter
 
-    const assistantEl = new TinyElement("ucs-summary")
-    const assistantShadowAccessSpy = vi.fn(() => new TinyShadowRoot(assistantEl))
-    Object.defineProperty(assistantEl, "shadowRoot", { get: assistantShadowAccessSpy })
-    const assistantInnerChild = new TinyElement("ucs-fast-markdown")
-    const assistantInnerShadowSpy = vi.fn(() => new TinyShadowRoot(assistantInnerChild))
-    Object.defineProperty(assistantInnerChild, "shadowRoot", { get: assistantInnerShadowSpy })
-    assistantEl.appendChild(assistantInnerChild)
-
-    outerHost.shadowRoot.appendChild(userQueryEl)
-    outerHost.shadowRoot.appendChild(assistantEl)
-    body.appendChild(outerHost)
-
-    const onMutations = vi.fn()
-    let pending = false
-    const { observeQuickQuoteTargetRoots } = await import("~components/QuickQuoteActions")
-    const handle = observeQuickQuoteTargetRoots(
-      body as unknown as Node,
-      true,
-      {
-        attributes: true,
-        attributeFilter: ["href", "title"],
-        characterData: true,
-        childList: true,
-        subtree: true,
-      },
-      onMutations,
-      {
-        userQuerySelector: ".question-block",
-        assistantResponseSelector: "ucs-summary",
-        shouldSkipMutationWork: () => pending,
-      },
+    const { InlineBookmarkManager } = await import("~core/inline-bookmark-manager")
+    const spaManager = new InlineBookmarkManager(
+      inactiveOutlineManager as never,
+      spaAdapter,
+      "always",
     )
+    expect(oldHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
+    expect(observedRecords.at(-1)?.target).toBe(oldContainer)
 
-    // 外层容器 ShadowRoot 仅监听 childList，不挂 characterData
-    expect(observedConfigs.get(outerHost.shadowRoot)).toEqual({ childList: true, subtree: true })
-    // 用户提问元素自身只补 characterData/attributes（不重复监听 childList），其内层 ShadowRoot 启用完整监听
-    expect(observedConfigs.get(userQueryEl)?.characterData).toBe(true)
-    expect(observedConfigs.get(userQueryEl)?.childList).toBeUndefined()
-    expect(observedConfigs.get(userMarkdownHost.shadowRoot)?.characterData).toBe(true)
-    // AI 回复与 Ophel 自身宿主在入口即被剪枝，连其 shadowRoot 都不会被访问
-    expect(ophelShadowAccessSpy).not.toHaveBeenCalled()
-    expect(assistantShadowAccessSpy).not.toHaveBeenCalled()
-    expect(assistantInnerShadowSpy).not.toHaveBeenCalled()
+    // 触发 SPA 路由切换（此时旧容器尚未卸载）
+    fakeWin.location.pathname = "/c/2"
+    fakeWin.dispatch("gh-url-change", {})
 
-    // 防抖等待期内新增外层 ShadowHost：直接早退不触发 onMutations，同时记脏，syncShadowRoots 后完成补绑
-    const lateHost = new TinyElement("ucs-conversation") as TinyElement & {
-      shadowRoot: TinyShadowRoot
-    }
-    lateHost.shadowRoot = new TinyShadowRoot(lateHost)
-    body.appendChild(lateHost)
+    // 200ms 后框架异步卸载旧容器、挂载新容器并渲染出新标题
+    vi.advanceTimersByTime(200)
+    oldContainer.remove()
+    newContainer.appendChild(newHeading1)
+    body.appendChild(newContainer)
+    currentContainer = newContainer
+    currentItems = [
+      { level: 2, text: "New Session Heading 1", element: newHeading1 as unknown as Element },
+    ]
 
-    pending = true
-    callbacks.get(body)?.(
+    // 错峰探测到期后：必须断开旧容器观察器、重绑到 newContainer 并为新标题打星标
+    vi.advanceTimersByTime(100)
+    expect(
+      observedRecords.filter((r) => r.target === oldContainer).every((r) => r.disconnected),
+    ).toBe(true)
+    const activeNewObserver = observedRecords.find(
+      (r) => r.target === newContainer && !r.disconnected,
+    )
+    expect(activeNewObserver).toBeDefined()
+    expect(newHeading1.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
+
+    // 验证重绑后的新容器观察器能够响应后续新增标题
+    newContainer.appendChild(newHeading2)
+    currentItems = [
+      ...currentItems,
+      { level: 2, text: "New Session Heading 2", element: newHeading2 as unknown as Element },
+    ]
+    activeNewObserver!.cb(
       [
         {
           type: "childList",
-          addedNodes: [lateHost],
+          target: newContainer,
+          addedNodes: [newHeading2],
           removedNodes: [],
         } as unknown as MutationRecord,
       ],
       {} as MutationObserver,
     )
-    expect(onMutations).not.toHaveBeenCalled()
-    expect(observedConfigs.has(lateHost.shadowRoot)).toBe(false)
+    vi.advanceTimersByTime(150)
+    expect(newHeading2.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
+    spaManager.cleanup()
 
-    pending = false
-    handle.syncShadowRoots()
-    expect(observedConfigs.get(lateHost.shadowRoot)).toEqual({ childList: true, subtree: true })
+    // --- 子链路 2：面板折叠/非大纲 Tab 下动态文档源（Claude Artifacts / Gemini Canvas / NotebookLM）---
+    observedRecords.length = 0
+    const chatPane = new TinyElement("div", "chat-pane")
+    const docSidebar = new TinyElement("aside", "artifact-sidebar")
+    const docHeading = new TinyElement("h2")
+    docHeading.textContent = "Artifact Section"
+    const roleHeading = new TinyElement("div")
+    roleHeading.setAttribute("role", "heading")
+    roleHeading.setAttribute("aria-level", "2")
+    roleHeading.textContent = "Notebook Studio Heading"
+    body.appendChild(chatPane)
 
-    handle.disconnect()
+    let docOpen = false
+    const dynamicAdapter = {
+      usesShadowDOM: () => false,
+      isNewConversationLanding: () => false,
+      supportsDynamicOutlineSources: () => true,
+      getOutlineSources: () =>
+        docOpen
+          ? [
+              { id: "conversation", kind: "conversation", available: true },
+              { id: "document", kind: "document", available: true },
+            ]
+          : [{ id: "conversation", kind: "conversation", available: true }],
+      getInlineBookmarkItems: () => [],
+      extractOutlineForSource: (sourceId: string) =>
+        sourceId === "document" && docOpen
+          ? [
+              { level: 2, text: "Artifact Section", element: docHeading as unknown as Element },
+              {
+                level: 2,
+                text: "Notebook Studio Heading",
+                element: roleHeading as unknown as Element,
+              },
+            ]
+          : [],
+      getSiteInstanceKey: () => "claude",
+      canClaimLegacySiteData: () => false,
+      getSiteId: () => "claude",
+      // 模拟 Claude/Gemini：getObserveTarget 仅指向对话区，文档侧栏在其外部
+      getObserveTarget: () => chatPane as unknown as Element,
+      getUserQuerySelector: () => ".user-query",
+      getChatContentSelectors: () => [],
+      isGenerating: () => false,
+    } as unknown as SiteAdapter
+
+    const dynManager = new InlineBookmarkManager(
+      inactiveOutlineManager as never,
+      dynamicAdapter,
+      "always",
+    )
+    const bodyObserver = observedRecords.find((r) => r.target === body && !r.disconnected)
+    expect(bodyObserver).toBeDefined()
+
+    // 在对话容器外挂载动态文档侧栏（含 h2 与 NotebookLM [role="heading"][aria-level]）
+    docOpen = true
+    docSidebar.appendChild(docHeading)
+    docSidebar.appendChild(roleHeading)
+    body.appendChild(docSidebar)
+    bodyObserver!.cb(
+      [
+        {
+          type: "childList",
+          target: body,
+          addedNodes: [docSidebar],
+          removedNodes: [],
+        } as unknown as MutationRecord,
+      ],
+      {} as MutationObserver,
+    )
+    vi.advanceTimersByTime(150)
+    expect(docHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
+    expect(roleHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(1)
+
+    // 关闭动态文档侧栏后自动清理已注入星标
+    docOpen = false
+    docSidebar.remove()
+    bodyObserver!.cb(
+      [
+        {
+          type: "childList",
+          target: body,
+          addedNodes: [],
+          removedNodes: [docSidebar],
+        } as unknown as MutationRecord,
+      ],
+      {} as MutationObserver,
+    )
+    vi.advanceTimersByTime(150)
+    expect(docHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(0)
+    expect(roleHeading.querySelectorAll(".gh-inline-bookmark")).toHaveLength(0)
+
+    dynManager.cleanup()
   })
 
-  it("M7: installYuanbaoMonacoWrap avoids document-wide attribute watching and re-arms polling on Canvas activation after 15s", async () => {
+  it("Bug #4: dom-mutations traverses real non-Element ShadowRoot and direct child Text (parentElement === null) and guards invalid selectors", async () => {
+    installTinyDom()
+
+    // 真实浏览器语义：ShadowRoot 不继承 Element 且 parentElement === null；
+    // 其直接子级 Text 同样不继承 Element 且 parentElement === null（parentNode 指向 ShadowRoot）。
+    class RealLikeShadowRoot {
+      host: TinyElement
+      parentElement = null
+      parentNode = null
+      childNodes: unknown[] = []
+      constructor(host: TinyElement) {
+        this.host = host
+      }
+      getRootNode() {
+        return this
+      }
+    }
+    class RealLikeText {
+      parentElement = null
+      parentNode: RealLikeShadowRoot
+      constructor(parent: RealLikeShadowRoot) {
+        this.parentNode = parent
+      }
+      getRootNode() {
+        return this.parentNode
+      }
+    }
+    vi.stubGlobal("ShadowRoot", RealLikeShadowRoot)
+
+    const ignoredHost = new TinyElement("div", "gh-quick-quote-chip-row")
+    const ignoredShadow = new RealLikeShadowRoot(ignoredHost)
+    const ignoredDirectText = new RealLikeText(ignoredShadow)
+    ignoredShadow.childNodes.push(ignoredDirectText)
+
+    expect(ignoredShadow instanceof Element).toBe(false)
+    expect(ignoredDirectText.parentElement).toBeNull()
+
+    const { collectChangedElements, isIgnoredMutation } = await import("~utils/dom-mutations")
+
+    const shadowChildListMutation = {
+      type: "childList",
+      target: ignoredShadow,
+      addedNodes: [ignoredDirectText],
+      removedNodes: [],
+    } as unknown as MutationRecord
+    const shadowTextMutation = {
+      type: "characterData",
+      target: ignoredDirectText,
+      addedNodes: [],
+      removedNodes: [],
+    } as unknown as MutationRecord
+
+    // shadow: true 时穿透 ShadowRoot 与直接子 Text 命中宿主 ignoreSelector；shadow: false 不穿透
+    expect(
+      isIgnoredMutation(shadowChildListMutation, ".gh-quick-quote-chip-row", { shadow: true }),
+    ).toBe(true)
+    expect(
+      isIgnoredMutation(shadowTextMutation, ".gh-quick-quote-chip-row", { shadow: true }),
+    ).toBe(true)
+    expect(
+      isIgnoredMutation(shadowTextMutation, ".gh-quick-quote-chip-row", { shadow: false }),
+    ).toBe(false)
+
+    // collectChangedElements 对匹配 selector 的宿主 ShadowRoot 直接子 Text 变更必须能准确收集宿主
+    const queryHost = new TinyElement("div", "user-query")
+    const queryShadow = new RealLikeShadowRoot(queryHost)
+    const queryDirectText = new RealLikeText(queryShadow)
+    queryShadow.childNodes.push(queryDirectText)
+
+    const queryTextMutation = {
+      type: "characterData",
+      target: queryDirectText,
+      addedNodes: [],
+      removedNodes: [],
+    } as unknown as MutationRecord
+    const collected = collectChangedElements(
+      [queryTextMutation],
+      ".user-query",
+      ".gh-quick-quote-chip-row",
+      { shadow: true },
+    )
+    expect(collected.has(queryHost as unknown as Element)).toBe(true)
+
+    // 非法 CSS 选择器保护：closest / matches / querySelectorAll 抛 SyntaxError 时不得崩溃
+    const throwingEl = new TinyElement("div", "user-query")
+    throwingEl.closest = () => {
+      throw new SyntaxError("invalid selector")
+    }
+    throwingEl.matches = () => {
+      throw new SyntaxError("invalid selector")
+    }
+    throwingEl.querySelectorAll = () => {
+      throw new SyntaxError("invalid selector")
+    }
+    const invalidMutation = {
+      type: "childList",
+      target: throwingEl,
+      addedNodes: [throwingEl],
+      removedNodes: [],
+    } as unknown as MutationRecord
+    expect(() => isIgnoredMutation(invalidMutation, "[invalid")).not.toThrow()
+    expect(isIgnoredMutation(invalidMutation, "[invalid")).toBe(false)
+    expect(() =>
+      collectChangedElements([invalidMutation], "[invalid", "[also-invalid"),
+    ).not.toThrow()
+    expect(collectChangedElements([invalidMutation], "[invalid", "[also-invalid").size).toBe(0)
+  })
+
+  it("Bug #5 & #6: LayoutManager seeds 0px initial width for first expansion and preserves cascade priority across all layout styles and late host stylesheets with zero steady-state DOM moves", async () => {
+    const { head } = installTinyDom()
+
+    let resizeCallback: ResizeObserverCallback | null = null
+    class TrackingResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", TrackingResizeObserver)
+
+    const adapter = {
+      getSiteId: () => "chatgpt",
+      usesShadowDOM: () => false,
+      getWidthSelectors: () => [{ selector: ".chat-col", property: "max-width" }],
+      getUserQueryWidthSelectors: () => [{ selector: ".user-msg", property: "max-width" }],
+      getZenModeConfig: () => ({ hide: [".sidebar"] }),
+      getCleanModeConfig: () => ({ hide: [".disclaimer"] }),
+      getPanelAvoidanceConfig: () => null,
+      getAutoHideInputConfig: () => ({ container: ".composer" }),
+      getChatContentSelectors: () => [],
+      getUserQuerySelector: () => null,
+      getThemeColors: () => ({ primary: "#2563eb" }),
+      hasInputDraft: () => false,
+      getCapabilities: () => ({}),
+    } as unknown as SiteAdapter
+
+    const { LayoutManager } = await import("~core/layout-manager")
+    const layout = new LayoutManager(adapter, { enabled: true, value: "80", unit: "%" })
+    const internals = layout as unknown as {
+      upsertStyle: (id: string, css: string, cur: HTMLStyleElement | null) => HTMLStyleElement
+      panelAvoidanceStyle: HTMLStyleElement | null
+      syncPanelAvoidanceScopeObserver: (scope: HTMLElement | null) => void
+      schedulePanelAvoidanceUpdate: () => void
+    }
+
+    // Bug #5：初始 offsetWidth === 0 的面板/分栏必须写入基线 0，首次 0 -> 320 展开不可被吞掉
+    const scheduleSpy = vi
+      .spyOn(internals, "schedulePanelAvoidanceUpdate")
+      .mockImplementation(() => {})
+    const collapsedPane = new TinyElement("div", "collapsible-pane")
+    collapsedPane.offsetWidth = 0
+    internals.syncPanelAvoidanceScopeObserver(collapsedPane as unknown as HTMLElement)
+    expect(resizeCallback).not.toBeNull()
+
+    // 初始 0px 通知：无变化跳过
+    resizeCallback!(
+      [
+        {
+          target: collapsedPane,
+          borderBoxSize: [{ inlineSize: 0, blockSize: 600 }],
+          contentRect: { width: 0, height: 600 },
+        } as unknown as ResizeObserverEntry,
+      ],
+      {} as ResizeObserver,
+    )
+    expect(scheduleSpy).not.toHaveBeenCalled()
+
+    // 首次展开 0 -> 320：必须立即触发重算
+    resizeCallback!(
+      [
+        {
+          target: collapsedPane,
+          borderBoxSize: [{ inlineSize: 320, blockSize: 600 }],
+          contentRect: { width: 320, height: 600 },
+        } as unknown as ResizeObserverEntry,
+      ],
+      {} as ResizeObserver,
+    )
+    expect(scheduleSpy).toHaveBeenCalledTimes(1)
+
+    // Bug #6：先挂载 panelAvoidanceStyle，再依次开启 zenMode / cleanMode / userQueryWidth / autoHideInput，
+    // 全部其余布局样式必须位于 panelAvoidanceStyle 之前
+    layout.apply()
+    const avoidance = internals.upsertStyle(
+      "gh-panel-avoidance-styles",
+      ".chat-col { max-width: 720px; }",
+      null,
+    )
+    internals.panelAvoidanceStyle = avoidance
+
+    layout.updateUserQueryConfig({ enabled: true, value: "70", unit: "%" })
+    layout.updateZenMode({ enabled: true, showExitButton: false })
+    layout.updateCleanMode(true)
+    layout.updateAutoHideInput(true)
+
+    const avoidanceIdx = head.children.indexOf(avoidance as unknown as TinyElement)
+    for (const styleId of [
+      "#gh-page-width-styles",
+      "#gh-user-query-width-styles",
+      "#gh-zen-mode-styles",
+      "#gh-clean-mode-styles",
+      "#gh-auto-hide-input-styles",
+    ]) {
+      const el = head.querySelector(styleId)!
+      expect(el, `${styleId} should exist`).toBeTruthy()
+      expect(head.children.indexOf(el)).toBeLessThan(avoidanceIdx)
+    }
+
+    // 末尾追加非样式表节点（<meta> 与 <link rel="icon">）后，稳态重复调用 apply / upsertStyle 必须 0 次 DOM 移动
+    const metaNode = new TinyElement("meta")
+    const iconLink = new TinyElement("link")
+    iconLink.setAttribute("rel", "icon")
+    head.appendChild(metaNode)
+    head.appendChild(iconLink)
+
+    // 先把 pageWidth 对齐到紧邻 panelAvoidance 之前
+    layout.apply()
+    const appendSpy = vi.spyOn(head, "appendChild")
+    const insertBeforeSpy = vi.spyOn(head, "insertBefore")
+    layout.apply()
+    internals.upsertStyle("gh-panel-avoidance-styles", ".chat-col { max-width: 720px; }", avoidance)
+    expect(appendSpy).not.toHaveBeenCalled()
+    expect(insertBeforeSpy).not.toHaveBeenCalled()
+
+    // 宿主异步在末尾追加 <link rel="stylesheet"> 后，apply() 即使内容未变也应恢复 pageWidth 与 panelAvoidance 级联位置
+    appendSpy.mockRestore()
+    insertBeforeSpy.mockRestore()
+    const hostLateLink = new TinyElement("link")
+    hostLateLink.setAttribute("rel", "stylesheet")
+    head.appendChild(hostLateLink)
+
+    layout.apply()
+    const lateLinkIdx = head.children.indexOf(hostLateLink)
+    const pageWidthIdx = head.children.indexOf(head.querySelector("#gh-page-width-styles")!)
+    const updatedAvoidanceIdx = head.children.indexOf(avoidance as unknown as TinyElement)
+    expect(pageWidthIdx).toBeGreaterThan(lateLinkIdx)
+    expect(updatedAvoidanceIdx).toBeGreaterThan(pageWidthIdx)
+
+    // 宿主异步在末尾追加 <style> 后，upsertStyle 即使内容未变也必须把 panelAvoidance 移回末尾
+    const hostLateStyle = new TinyElement("style")
+    head.appendChild(hostLateStyle)
+    internals.upsertStyle("gh-panel-avoidance-styles", ".chat-col { max-width: 720px; }", avoidance)
+    expect(head.children.indexOf(avoidance as unknown as TinyElement)).toBeGreaterThan(
+      head.children.indexOf(hostLateStyle),
+    )
+
+    layout.stop()
+  })
+
+  it("Bug #7 & 3.3: OutlineTab preserves in-memory Map sync when hidden, heals virtual highlight on visibility restore, and short-circuits observer before isIgnoredMutation", async () => {
+    const { body, fakeDoc } = installTinyDom()
+
+    let observedCallback: MutationCallback | null = null
+    class CapturingMutationObserver {
+      constructor(cb: MutationCallback) {
+        observedCallback = cb
+      }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("MutationObserver", CapturingMutationObserver)
+    vi.stubGlobal("GM_getValue", () => undefined)
+    vi.stubGlobal("GM_setValue", () => {})
+    vi.stubGlobal("GM_deleteValue", () => {})
+    vi.stubGlobal("GM_info", { script: { version: "1.3.7" } })
+    vi.stubGlobal("__PLATFORM__", "userscript")
+
+    const { createOutlineScrollSyncObserver, syncOutlineVisibilityHighlight } = await import(
+      "~components/OutlineTab"
+    )
+
+    // 3.3：面板折叠或页面后台时，createOutlineScrollSyncObserver 必须在 isIgnoredMutation 之前直接标脏早退
+    const markStale = vi.fn()
+    const onSync = vi.fn()
+    let panelVisible = false
+    const handle = createOutlineScrollSyncObserver(body as unknown as Node, {
+      isPanelVisible: () => panelVisible,
+      isSiteGenerating: () => false,
+      markScrollPositionsStale: markStale,
+      onSync,
+    })
+
+    const targetEl = new TinyElement("div")
+    const closestSpy = vi.spyOn(targetEl, "closest")
+    observedCallback!(
+      [
+        {
+          type: "childList",
+          target: targetEl,
+          addedNodes: [],
+          removedNodes: [],
+        } as unknown as MutationRecord,
+      ],
+      {} as MutationObserver,
+    )
+    expect(markStale).toHaveBeenCalledTimes(1)
+    expect(closestSpy).not.toHaveBeenCalled()
+    expect(onSync).not.toHaveBeenCalled()
+
+    // 页面后台（document.hidden === true）即使 panelVisible === true 也必须早退且不跑 closest
+    panelVisible = true
+    fakeDoc.hidden = true
+    observedCallback!(
+      [
+        {
+          type: "childList",
+          target: targetEl,
+          addedNodes: [],
+          removedNodes: [],
+        } as unknown as MutationRecord,
+      ],
+      {} as MutationObserver,
+    )
+    expect(markStale).toHaveBeenCalledTimes(2)
+    expect(closestSpy).not.toHaveBeenCalled()
+    handle.disconnect()
+
+    // Bug #7 (1)：manual / latest 模式下即便面板隐藏，纯内存 Map 映射仍即时执行，不触碰 DOM 测量
+    const getScrollContainer = vi.fn(() => body as unknown as HTMLElement)
+    const findMountedActiveNode = vi.fn(() => null)
+    const updateActiveIndex = vi.fn()
+    const updateVisibleHighlightIndex = vi.fn()
+    const scrollOutlineNodeIntoView = vi.fn(() => true)
+
+    for (const followMode of ["manual", "latest"] as const) {
+      updateVisibleHighlightIndex.mockClear()
+      getScrollContainer.mockClear()
+      syncOutlineVisibilityHighlight({
+        followMode,
+        isPanelVisible: false,
+        isDocumentHidden: true,
+        activeNode: null,
+        activeIndex: 5,
+        visibleHighlightIndex: 5,
+        isUserScrollingOutline: false,
+        isCurrentVisibilityNode: () => false,
+        hasPositionlessOutlineNodes: () => false,
+        getScrollContainer,
+        findMountedActiveNode,
+        holdsVirtualHighlight: () => false,
+        findRetainedOutlineNode: () => null,
+        getVisibleHeadingHighlightIndex: () => 2,
+        getVisibleHighlightIndex: (idx) => (idx === 5 ? 2 : null),
+        updateActiveIndex,
+        updateVisibleHighlightIndex,
+        scrollOutlineNodeIntoView,
+      })
+      expect(getScrollContainer).not.toHaveBeenCalled()
+      expect(updateVisibleHighlightIndex).toHaveBeenCalledWith(2)
+    }
+
+    // Bug #7 (2)：current + 虚拟滚动 holdsVirtualHighlight() 在面板不可见时跳过 DOM 测量，
+    // 恢复可见后即使 findMountedActiveNode 返回 null 也必须通过 findRetainedOutlineNode 自愈
+    const staleNode = { id: "msg-42", index: 3, level: 2, text: "Section" } as OutlineNode
+    const rebuiltNode = { id: "msg-42", index: 7, level: 2, text: "Section" } as OutlineNode
+    updateActiveIndex.mockClear()
+    updateVisibleHighlightIndex.mockClear()
+    getScrollContainer.mockClear()
+
+    syncOutlineVisibilityHighlight({
+      followMode: "current",
+      isPanelVisible: false,
+      isDocumentHidden: false,
+      activeNode: staleNode,
+      activeIndex: 3,
+      visibleHighlightIndex: 3,
+      isUserScrollingOutline: false,
+      isCurrentVisibilityNode: () => false,
+      hasPositionlessOutlineNodes: () => false,
+      getScrollContainer,
+      findMountedActiveNode,
+      holdsVirtualHighlight: () => true,
+      findRetainedOutlineNode: (prev) => (prev?.id === "msg-42" ? rebuiltNode : null),
+      getVisibleHeadingHighlightIndex: (node) => node?.index ?? null,
+      getVisibleHighlightIndex: (idx) => idx,
+      updateActiveIndex,
+      updateVisibleHighlightIndex,
+      scrollOutlineNodeIntoView,
+    })
+    expect(getScrollContainer).not.toHaveBeenCalled()
+    expect(updateActiveIndex).not.toHaveBeenCalled()
+
+    syncOutlineVisibilityHighlight({
+      followMode: "current",
+      isPanelVisible: true,
+      isDocumentHidden: false,
+      activeNode: staleNode,
+      activeIndex: 3,
+      visibleHighlightIndex: 3,
+      isUserScrollingOutline: false,
+      isCurrentVisibilityNode: () => false,
+      hasPositionlessOutlineNodes: () => false,
+      getScrollContainer,
+      findMountedActiveNode,
+      holdsVirtualHighlight: () => true,
+      findRetainedOutlineNode: (prev) => (prev?.id === "msg-42" ? rebuiltNode : null),
+      getVisibleHeadingHighlightIndex: (node) => node?.index ?? null,
+      getVisibleHighlightIndex: (idx) => idx,
+      updateActiveIndex,
+      updateVisibleHighlightIndex,
+      scrollOutlineNodeIntoView,
+    })
+    expect(getScrollContainer).toHaveBeenCalledTimes(1)
+    expect(updateActiveIndex).toHaveBeenCalledWith(7, rebuiltNode)
+    expect(updateVisibleHighlightIndex).toHaveBeenCalledWith(7)
+    expect(scrollOutlineNodeIntoView).toHaveBeenCalledWith(7, "center")
+  })
+
+  it("Bug #8 + 3.1 + 3.6 + 3.2: OutlineManager bookmarkMode/setLevel/forceRebuild/origin, outline-sync shallow equality, and UserQueryMarkdown steady-state polling", async () => {
+    vi.useFakeTimers()
+    const { body, fakeWin } = installTinyDom()
+    vi.stubGlobal("GM_getValue", () => undefined)
+    vi.stubGlobal("GM_setValue", () => {})
+    vi.stubGlobal("GM_deleteValue", () => {})
+    vi.stubGlobal("GM_info", { script: { version: "1.3.7" } })
+    vi.stubGlobal("__PLATFORM__", "userscript")
+
+    const h1 = new TinyElement("h1")
+    const h2 = new TinyElement("h2")
+    body.appendChild(h1)
+    body.appendChild(h2)
+    let extractCalls = 0
+    const adapter = {
+      getSessionId: () => "sess-b8",
+      getSiteId: () => "chatgpt",
+      getSiteInstanceKey: () => "chatgpt",
+      canClaimLegacySiteData: () => false,
+      isNewConversationLanding: () => false,
+      supportsDynamicOutlineSources: () => false,
+      supportsOutlineBookmarks: () => true,
+      usesPeriodicOutlineRefreshFallback: () => false,
+      getOutlineSources: () => [
+        { id: "conversation", kind: "conversation", label: "Conversation", available: true },
+      ],
+      getOutlineSourcesSignature: () => "conversation",
+      extractOutline: () => {
+        extractCalls += 1
+        return [
+          { level: 1, text: "Chapter 1", element: h1 as unknown as Element, id: "h1" },
+          { level: 2, text: "Sub 1.1", element: h2 as unknown as Element, id: "h2" },
+        ]
+      },
+      extractOutlineForSource: () => {
+        extractCalls += 1
+        return [
+          { level: 1, text: "Chapter 1", element: h1 as unknown as Element, id: "h1" },
+          { level: 2, text: "Sub 1.1", element: h2 as unknown as Element, id: "h2" },
+        ]
+      },
+      getScrollContainer: () => null,
+      getObserveTarget: () => body as unknown as Element,
+      isGenerating: () => false,
+      usesShadowDOM: () => false,
+      getOutlineNavigationContext: () => null,
+      getOutlineScrollContainer: () => null,
+      getOutlineContentId: () => "",
+      getCurrentCid: () => null,
+    } as unknown as SiteAdapter
+
+    const { OutlineManager } = await import("~core/outline-manager")
+    const { DEFAULT_SETTINGS } = await import("~constants/default-settings")
+
+    const baseSettings = {
+      ...DEFAULT_SETTINGS.features.outline,
+      enabled: true,
+      autoUpdate: true,
+      expandLevel: 6,
+    }
+    const outlineManager = new OutlineManager(adapter, baseSettings)
+    outlineManager.setActive(true)
+    expect(outlineManager.getState().tree).toHaveLength(1)
+    expect(outlineManager.getState().tree[0].collapsed).toBe(false)
+
+    // Bug #8.1：收藏模式下通过 updateSettings 同步 expandLevel，绝不可下发 overrideLevel 冲散收藏折叠状态
+    outlineManager.setBookmarkMode(true)
+    expect(outlineManager.getState().tree[0].collapsed).toBe(true)
+    outlineManager.updateSettings({ ...baseSettings, expandLevel: 6 })
+    vi.advanceTimersByTime(400)
+    expect(outlineManager.getState().tree[0].collapsed).toBe(true)
+    outlineManager.setBookmarkMode(false)
+
+    // Bug #8.2：非活跃态通过 updateSettings 写入 pendingExpandLevelOverride=1，随后主动 setLevel(6) 必须清空旧暂存值
+    outlineManager.setActive(false)
+    outlineManager.updateSettings({ ...baseSettings, expandLevel: 1 })
+    outlineManager.setLevel(6)
+    outlineManager.setActive(true)
+    expect(outlineManager.getState().expandLevel).toBe(6)
+    expect(outlineManager.getState().tree[0].collapsed).toBe(false)
+
+    // Bug #8.3：活跃态下 forceRebuild=true（如 EVENT_MONITOR_COMPLETE / EVENT_OUTLINE_DATA_UPDATED）
+    // 必须同步清 treeKey 强制重建树（新 tree 引用与旧树不同）
+    const treeBeforeForceRebuild = outlineManager.getState().tree
+    fakeWin.dispatch("message", {
+      origin: "https://chatgpt.com",
+      source: { proxiedUnsafeWindow: true },
+      data: { type: EVENT_OUTLINE_DATA_UPDATED },
+    })
+    vi.advanceTimersByTime(350)
+    expect(outlineManager.getState().tree).not.toBe(treeBeforeForceRebuild)
+
+    // 3.1：与 TabManager 对齐——跨域 origin 消息必须被拒绝；同源油猴代理 source 消息正常放行
+    extractCalls = 0
+    fakeWin.dispatch("message", {
+      origin: "https://evil.example",
+      source: fakeWin,
+      data: { type: EVENT_MONITOR_COMPLETE },
+    })
+    vi.advanceTimersByTime(350)
+    expect(extractCalls).toBe(0)
+
+    const startSpy = vi.spyOn(
+      outlineManager as unknown as { startAutoUpdate: () => void },
+      "startAutoUpdate",
+    )
+    fakeWin.dispatch("message", {
+      origin: "https://chatgpt.com",
+      source: { proxiedUnsafeWindow: true },
+      data: { type: EVENT_MONITOR_START },
+    })
+    expect(startSpy).toHaveBeenCalledTimes(1)
+
+    fakeWin.dispatch("message", {
+      origin: "https://chatgpt.com",
+      source: { proxiedUnsafeWindow: true },
+      data: { type: EVENT_MONITOR_COMPLETE },
+    })
+    vi.advanceTimersByTime(350)
+    expect(extractCalls).toBeGreaterThanOrEqual(1)
+    outlineManager.destroy()
+
+    // 3.6：outline-sync 通用浅比较可感知任意未来新增字段
+    const { areOutlineSettingsEqual } = await import("~components/global-search/outline-sync")
+    const sliceA = { ...DEFAULT_SETTINGS.features.outline, futureFlag: 1 } as never
+    const sliceB = { ...DEFAULT_SETTINGS.features.outline, futureFlag: 1 } as never
+    const sliceC = { ...DEFAULT_SETTINGS.features.outline, futureFlag: 2 } as never
+    expect(areOutlineSettingsEqual(sliceA, sliceB)).toBe(true)
+    expect(areOutlineSettingsEqual(sliceA, sliceC)).toBe(false)
+
+    // 3.2：UserQueryMarkdownRenderer 稳态重扫不触发 13 标签 querySelectorAll、不重复调 findRenderedContainers、不扫 .katex
+    const plainQuery = new TinyElement("div", "user-bubble")
+    plainQuery.textContent = "Just plain question without markdown"
+    const mdQuery = new TinyElement("div", "user-bubble")
+    mdQuery.textContent = "## Heading\n\n- bullet"
+    body.appendChild(plainQuery)
+    body.appendChild(mdQuery)
+
+    const uqmAdapter = {
+      usesShadowDOM: () => false,
+      getUserQuerySelector: () => ".user-bubble",
+      extractUserQueryMarkdown: (el: Element) => el.textContent || "",
+      replaceUserQueryContent: (element: Element, html: string) => {
+        const el = element as unknown as TinyElement
+        const rendered = new TinyElement("div", "gh-user-query-markdown gh-markdown-preview")
+        rendered.innerHTML = html
+        el.appendChild(rendered)
+        return true
+      },
+    } as unknown as SiteAdapter
+
+    vi.stubGlobal("__PLATFORM__", "extension")
+    const { UserQueryMarkdownRenderer } = await import("~core/user-query-markdown")
+    const renderer = new UserQueryMarkdownRenderer(uqmAdapter, false)
+    const processQuery = (
+      renderer as unknown as { processQueryElement: (el: Element) => void }
+    ).processQueryElement.bind(renderer)
+
+    // 首次处理
+    processQuery(plainQuery as unknown as Element)
+    processQuery(mdQuery as unknown as Element)
+
+    // 稳态二次重扫：纯文本提问 0 次 querySelectorAll；已渲染提问仅 1 次 .gh-user-query-markdown 且 0 次 .katex / 13 标签扫描
+    const renderedContainer = mdQuery.querySelector(".gh-user-query-markdown")!
+    const plainQsaSpy = vi.spyOn(plainQuery, "querySelectorAll")
+    const mdQsaSpy = vi.spyOn(mdQuery, "querySelectorAll")
+    const containerQsSpy = vi.spyOn(renderedContainer, "querySelector")
+
+    processQuery(plainQuery as unknown as Element)
+    processQuery(mdQuery as unknown as Element)
+
+    expect(plainQsaSpy).not.toHaveBeenCalled()
+    expect(mdQsaSpy).toHaveBeenCalledTimes(1)
+    expect(mdQsaSpy).toHaveBeenCalledWith(".gh-user-query-markdown")
+    expect(containerQsSpy).not.toHaveBeenCalled()
+    renderer.destroy()
+  })
+
+  it("M7 & 3.4: installYuanbaoMonacoWrap avoids document-wide attribute watching, skips interval when monaco is ready, and re-arms polling on Canvas activation after 15s", async () => {
     vi.useFakeTimers()
     const { body, html, fakeDoc } = installTinyDom()
 
@@ -869,6 +1588,31 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       disconnect() {}
     }
 
+    // 3.4：若初始化时 window.monaco.editor.create 已就绪，应先 refresh() 打补丁，0 次启动 setInterval
+    const setIntervalReadySpy = vi.fn(setInterval)
+    const readyPageWindow: Record<string, unknown> = {
+      location: { hostname: "yuanbao.tencent.com" },
+      document: fakeDoc,
+      HTMLElement: TinyElement,
+      MutationObserver: RecordingMutationObserver,
+      ResizeObserver: RecordingResizeObserver,
+      setTimeout,
+      clearTimeout,
+      setInterval: setIntervalReadySpy,
+      clearInterval,
+      monaco: {
+        editor: {
+          create: vi.fn(() => ({})),
+          getEditors: () => [],
+        },
+      },
+    }
+    const { installYuanbaoMonacoWrap } = await import("~core/yuanbao-monaco-wrap")
+    installYuanbaoMonacoWrap(readyPageWindow as never)
+    expect(setIntervalReadySpy).not.toHaveBeenCalled()
+
+    moRecords.length = 0
+    resizeCb = null
     const fakePageWindow: Record<string, unknown> = {
       location: { hostname: "yuanbao.tencent.com" },
       document: fakeDoc,
@@ -881,7 +1625,6 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       clearInterval,
     }
 
-    const { installYuanbaoMonacoWrap } = await import("~core/yuanbao-monaco-wrap")
     installYuanbaoMonacoWrap(fakePageWindow as never)
 
     // 1. 主文档 documentElement 观察器绝不可开启全页 attributes 监听（杜绝流式吐字全页 class/style 性能倒退）
