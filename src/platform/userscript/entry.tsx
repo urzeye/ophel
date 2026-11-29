@@ -477,6 +477,10 @@ async function init() {
         if (!parent) return
         if (shadowHost.parentElement !== parent) {
           parent.appendChild(shadowHost)
+          // 宿主被站点 Hydration 移除后重挂时，通知 ThemeManager 与 LayoutManager 补同步
+          if (shadowHost.shadowRoot) {
+            window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
+          }
         }
       }
 
@@ -516,6 +520,9 @@ async function init() {
       const container = document.createElement("div")
       container.id = "ophel-app-container"
       shadowRoot.appendChild(container)
+      if (shadowHost.isConnected) {
+        window.dispatchEvent(new CustomEvent("ophel:shadowHostMounted"))
+      }
 
       const UserscriptAppRoot = () => {
         const [currentAdapter, setCurrentAdapter] = React.useState<SiteAdapter | null>(() =>
