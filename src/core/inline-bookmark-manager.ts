@@ -549,8 +549,7 @@ export class InlineBookmarkManager {
     }
     this.injectScheduledDuringGeneration = false
 
-    // 同步先重绑一次（覆盖容器已同步切换）并清理旧会话失效星标
-    this.startDomObserver()
+    // 同步先刷新一次（injectBookmarkIcons 内部会先重绑观察器）并清理旧会话失效星标
     this.injectBookmarkIcons()
 
     // 错峰探测异步换容器与延迟渲染的新会话内容，防止面板折叠/切 Tab 后容器断连
@@ -558,7 +557,6 @@ export class InlineBookmarkManager {
       const timer = setTimeout(() => {
         this.routeRefreshTimers.delete(timer)
         if (this.displayMode === "hidden") return
-        this.startDomObserver()
         this.injectBookmarkIcons()
       }, delay)
       this.routeRefreshTimers.add(timer)
@@ -642,8 +640,9 @@ export class InlineBookmarkManager {
     const subtreeSelector = this.cachedTargetSelector
     const contentChangeSelector = this.cachedContentChangeSelector
 
+    const usesShadowDOM = this.adapter.usesShadowDOM()
     return mutations.some((mutation) => {
-      if (isIgnoredMutation(mutation, `.${ICON_CLASS}`)) return false
+      if (isIgnoredMutation(mutation, `.${ICON_CLASS}`, { shadow: usesShadowDOM })) return false
       if (this.nodeIsInsideInlineBookmarkContent(mutation.target, contentChangeSelector)) {
         return true
       }

@@ -266,7 +266,14 @@ export function syncOutlineVisibilityHighlight(params: OutlineVisibilityHighligh
     (activeIndex !== null || hasPositionless) &&
     (!nodeIsCurrent || hasPositionless)
   ) {
-    if (!isPanelVisible || isDocumentHidden) return
+    if (!isPanelVisible || isDocumentHidden) {
+      // 隐藏态跳过 DOM 坐标测量，但对仍属于当前树的节点先同步纯内存可见祖先映射，
+      // 防止后台折叠层级后切回前台停留在无标题区时高亮错位。
+      if (nodeIsCurrent && activeNode) {
+        updateVisibleHighlightIndex(getVisibleHeadingHighlightIndex(activeNode))
+      }
+      return
+    }
     const container = getScrollContainer()
     const freshActive = container ? findMountedActiveNode(container) : null
     if (!freshActive && holdsVirtualHighlight()) {
@@ -301,6 +308,73 @@ export function syncOutlineVisibilityHighlight(params: OutlineVisibilityHighligh
   }
 
   updateVisibleHighlightIndex(getVisibleHighlightIndex(activeIndex))
+}
+
+export interface VirtualScrollSyncHighlightParams {
+  currentActiveNode: OutlineNode | null
+  visibleHighlightIndex: number | null
+  isUserScrollingOutline: boolean
+  isCurrentVisibilityNode: (node: OutlineNode | null) => boolean
+  findRetainedOutlineNode: (previous: OutlineNode | null) => OutlineNode | null
+  getVisibleHeadingHighlightIndex: (node: OutlineNode | null) => number | null
+  updateActiveIndex: (idx: number | null, node?: OutlineNode | null) => void
+  updateVisibleHighlightIndex: (idx: number | null) => void
+  scheduleOutlineAutoScroll: (visibleIdx: number) => void
+  cancelOutlineAutoScroll: () => void
+}
+
+/**
+ * 虚拟滚动站点在当前视口无挂载标题时的保留高亮自愈：
+ * - 节点因后台树重建失效时，按稳定 id 找回新树节点并同步可见高亮；
+ * - 节点仍有效但折叠/层级变化导致可见祖先索引漂移时，同步更新 visibleHighlightIndex。
+ */
+export function reconcileVirtualScrollSyncHighlight(
+  params: VirtualScrollSyncHighlightParams,
+): void {
+  const {
+    currentActiveNode,
+    visibleHighlightIndex,
+    isUserScrollingOutline,
+    isCurrentVisibilityNode,
+    findRetainedOutlineNode,
+    getVisibleHeadingHighlightIndex,
+    updateActiveIndex,
+    updateVisibleHighlightIndex,
+    scheduleOutlineAutoScroll,
+    cancelOutlineAutoScroll,
+  } = params
+
+  if (!currentActiveNode) return
+
+  if (!isCurrentVisibilityNode(currentActiveNode)) {
+    const retained = findRetainedOutlineNode(currentActiveNode)
+    if (retained) {
+      const retainedVisible = getVisibleHeadingHighlightIndex(retained)
+      const retainedChanged = retainedVisible !== visibleHighlightIndex
+      updateActiveIndex(retained.index, retained)
+      updateVisibleHighlightIndex(retainedVisible)
+      if (retainedVisible === null) {
+        cancelOutlineAutoScroll()
+      } else if (retainedChanged && !isUserScrollingOutline) {
+        scheduleOutlineAutoScroll(retainedVisible)
+      }
+    } else {
+      updateActiveIndex(null, null)
+      updateVisibleHighlightIndex(null)
+      cancelOutlineAutoScroll()
+    }
+    return
+  }
+
+  const nextVisible = getVisibleHeadingHighlightIndex(currentActiveNode)
+  if (nextVisible !== visibleHighlightIndex) {
+    updateVisibleHighlightIndex(nextVisible)
+    if (nextVisible === null) {
+      cancelOutlineAutoScroll()
+    } else if (!isUserScrollingOutline) {
+      scheduleOutlineAutoScroll(nextVisible)
+    }
+  }
 }
 
 type OutlineScrollSnapshot = {
@@ -1561,25 +1635,20 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
       if (idx === null) {
         // 虚拟列表当前屏幕没有可测标题时保持上一次高亮，避免用离屏缓存跳到别的条目；
-        // 但若 activeNode 已因后台期间树重建失效，按稳定 id 找回新树节点完成自愈。
+        // 但若 activeNode 已因后台期间树重建失效或折叠层级变化，按当前树同步自愈。
         if (manager.holdsVirtualHighlight()) {
-          const currentActiveNode = activeNodeRef.current
-          if (currentActiveNode && !isCurrentVisibilityNode(currentActiveNode)) {
-            const retained = manager.findRetainedOutlineNode(currentActiveNode)
-            if (retained) {
-              const retainedVisible = getVisibleHeadingHighlightIndex(retained)
-              const retainedChanged = retainedVisible !== visibleHighlightRef.current
-              updateActiveIndex(retained.index, retained)
-              updateVisibleHighlightIndex(retainedVisible)
-              if (retainedChanged && retainedVisible !== null && !userScrollingOutlineRef.current) {
-                scheduleOutlineAutoScroll(retainedVisible)
-              }
-            } else {
-              updateActiveIndex(null, null)
-              updateVisibleHighlightIndex(null)
-              cancelOutlineAutoScroll()
-            }
-          }
+          reconcileVirtualScrollSyncHighlight({
+            currentActiveNode: activeNodeRef.current,
+            visibleHighlightIndex: visibleHighlightRef.current,
+            isUserScrollingOutline: userScrollingOutlineRef.current,
+            isCurrentVisibilityNode,
+            findRetainedOutlineNode: (previous) => manager.findRetainedOutlineNode(previous),
+            getVisibleHeadingHighlightIndex,
+            updateActiveIndex,
+            updateVisibleHighlightIndex,
+            scheduleOutlineAutoScroll,
+            cancelOutlineAutoScroll,
+          })
           return
         }
         if (activeIndexRef.current !== null) {

@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1542,7 +1543,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     [isGlobalSettingsSearchOpen],
   )
 
-  useEffect(() => {
+  // 使用 useLayoutEffect 在浏览器首帧绘制前同步激活并刷新大纲，避免折叠态打开全局搜索首帧闪空
+  useLayoutEffect(() => {
     if (!outlineManager || !isGlobalSettingsSearchOpen) {
       return
     }

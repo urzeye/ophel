@@ -250,23 +250,21 @@ export class LayoutManager {
       if (this.pageWidthStyle.textContent !== css) {
         this.pageWidthStyle.textContent = css
       }
-      const avoidance =
-        this.panelAvoidanceStyle?.parentElement === document.head ? this.panelAvoidanceStyle : null
-      if (avoidance && this.hasFollowingStylesheet(avoidance)) {
-        document.head.appendChild(avoidance)
-      }
-      const ignore = avoidance ? new Set<Element>([avoidance]) : undefined
-      if (this.hasFollowingStylesheet(this.pageWidthStyle, ignore)) {
-        this.insertStyleBeforePanelAvoidance(this.pageWidthStyle)
-      }
+      this.reassertLayoutStylesCascade()
     } else {
       this.removeStyle(this.pageWidthStyle)
       const style = document.createElement("style")
       style.id = STYLE_IDS.PAGE_WIDTH
       style.textContent = css
-      // 若面板避让样式已在 head 中，插入其前保持 PANEL_AVOIDANCE > PAGE_WIDTH 级联优先级
-      this.insertStyleBeforePanelAvoidance(style)
+      // 保持 Ophel 布局样式层序：pageWidth 位于其余布局样式与 panelAvoidance 之前
+      const anchor = this.getFirstMountedStyleAfterPageWidth()
+      if (anchor) {
+        document.head.insertBefore(style, anchor)
+      } else {
+        document.head.appendChild(style)
+      }
       this.pageWidthStyle = style
+      this.reassertLayoutStylesCascade()
     }
     this.refreshShadowInjection()
   }
@@ -2037,6 +2035,61 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       cursor = cursor.nextElementSibling
     }
     return false
+  }
+
+  private getOwnNonAvoidanceLayoutStyles(): HTMLStyleElement[] {
+    return [
+      this.pageWidthStyle,
+      this.userQueryWidthStyle,
+      this.zenModeStyle,
+      this.cleanModeStyle,
+      this.autoHideInputStyle,
+    ].filter(
+      (style): style is HTMLStyleElement => style !== null && style.parentElement === document.head,
+    )
+  }
+
+  private getFirstMountedStyleAfterPageWidth(): HTMLStyleElement | null {
+    const laterStyles = new Set<Element>(
+      [
+        this.userQueryWidthStyle,
+        this.zenModeStyle,
+        this.cleanModeStyle,
+        this.autoHideInputStyle,
+        this.panelAvoidanceStyle,
+      ].filter(
+        (style): style is HTMLStyleElement =>
+          style !== null && style.parentElement === document.head,
+      ),
+    )
+    if (laterStyles.size === 0) return null
+    let cursor = document.head.firstElementChild
+    while (cursor) {
+      if (laterStyles.has(cursor)) {
+        return cursor as HTMLStyleElement
+      }
+      cursor = cursor.nextElementSibling
+    }
+    return null
+  }
+
+  private reassertLayoutStylesCascade(): void {
+    const ownNonAvoidance = this.getOwnNonAvoidanceLayoutStyles()
+    const avoidance =
+      this.panelAvoidanceStyle?.parentElement === document.head ? this.panelAvoidanceStyle : null
+    const ownStyles = new Set<Element>(ownNonAvoidance)
+    if (avoidance) ownStyles.add(avoidance)
+
+    let needsMove = false
+    for (const style of ownNonAvoidance) {
+      if (needsMove || this.hasFollowingStylesheet(style, ownStyles)) {
+        needsMove = true
+        document.head.appendChild(style)
+      }
+    }
+    if (avoidance && (needsMove || this.hasFollowingStylesheet(avoidance))) {
+      document.head.appendChild(avoidance)
+    }
   }
 
   private insertStyleBeforePanelAvoidance(style: HTMLStyleElement) {

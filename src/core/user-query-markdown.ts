@@ -111,6 +111,7 @@ export class UserQueryMarkdownRenderer {
   private rescanTimer: number | null = null
   private destroyed = false
   private trackedShadowRoots = new Set<ShadowRoot>()
+  private pendingMathRoots = new WeakSet<Document | ShadowRoot>()
   private readonly boundShadowCodeCopyHandler = (e: Event) => this.handleCodeCopy(e)
   private mathStylesText: string | null = null
   private mathStylesPromise: Promise<string | null> | null = null
@@ -228,21 +229,32 @@ export class UserQueryMarkdownRenderer {
     if (!includeMath || this.getStyleInRoot(root, MATH_STYLE_ID)) return
 
     if (this.mathStylesText !== null) {
-      this.mountStyleInRoot(root, MATH_STYLE_ID, this.mathStylesText, baseStyle)
+      if (this.mathStylesText) {
+        this.mountStyleInRoot(root, MATH_STYLE_ID, this.mathStylesText, baseStyle)
+      }
       return
     }
 
-    void this.loadMathStyles().then((mathCss) => {
-      if (this.destroyed || !this.enabled || !mathCss) return
-      if (isShadow && root.host && root.host.isConnected === false) return
-      const latestBaseStyle = this.mountStyleInRoot(root, STYLE_ID, this.getBaseStyleText())
-      this.mountStyleInRoot(root, MATH_STYLE_ID, mathCss, latestBaseStyle)
-    })
+    if (this.pendingMathRoots.has(root)) return
+    this.pendingMathRoots.add(root)
+
+    void this.loadMathStyles()
+      .then((mathCss) => {
+        if (this.destroyed || !this.enabled || !mathCss) return
+        if (isShadow && root.host && root.host.isConnected === false) return
+        const latestBaseStyle = this.mountStyleInRoot(root, STYLE_ID, this.getBaseStyleText())
+        this.mountStyleInRoot(root, MATH_STYLE_ID, mathCss, latestBaseStyle)
+      })
+      .finally(() => {
+        this.pendingMathRoots.delete(root)
+      })
   }
 
   private isRootMissingStyles(root: Document | ShadowRoot, needsMath: boolean): boolean {
     if (!this.getStyleInRoot(root, STYLE_ID)) return true
-    return needsMath && !this.getStyleInRoot(root, MATH_STYLE_ID)
+    if (!needsMath) return false
+    if (this.mathStylesText === "" || this.pendingMathRoots.has(root)) return false
+    return !this.getStyleInRoot(root, MATH_STYLE_ID)
   }
 
   private normalizeRenderedContainer(container: Element) {
@@ -370,9 +382,12 @@ export class UserQueryMarkdownRenderer {
     }
     const text = element.textContent || ""
     if (!text.trim()) return ""
-    // 仅使用 O(1) DOM 属性构造轻量快照，避免每 2s 轮询对每条历史提问做多标签 querySelectorAll
+    // 仅使用 O(1) DOM 属性构造轻量快照，避免每 2s 轮询对每条历史提问做多标签 querySelectorAll；
+    // 覆盖外层固定 wrapper 下首/次级子元素与尾元素标签变化（如 <p> -> <strong>）。
     const firstChild = element.firstElementChild
-    return `${element.childElementCount}:${firstChild?.tagName ?? ""}:${firstChild?.childElementCount ?? 0}:${text}`
+    const nestedFirst = firstChild?.firstElementChild
+    const lastChild = element.lastElementChild
+    return `${element.childElementCount}:${firstChild?.tagName ?? ""}:${firstChild?.childElementCount ?? 0}:${nestedFirst?.tagName ?? ""}:${lastChild?.tagName ?? ""}:${text}`
   }
 
   private collectTargetRoots(
@@ -614,6 +629,7 @@ export class UserQueryMarkdownRenderer {
     }
     // 清理快照缓存（保留 processedElements）：重开后可跳过重复 renderMarkdown，但会重新核查样式与 KaTeX 完备性
     this.checkedTextSnapshots = new WeakMap()
+    this.pendingMathRoots = new WeakSet()
   }
 
   /**
@@ -625,6 +641,7 @@ export class UserQueryMarkdownRenderer {
     this.stop()
     this.processedElements = new WeakMap()
     this.checkedTextSnapshots = new WeakMap()
+    this.pendingMathRoots = new WeakSet()
     this.mathStylesPromise = null
 
     // 移除全局样式（基础样式 + KaTeX 公式样式）

@@ -1,5 +1,5 @@
 function safeClosest(element: Element, selector: string): Element | null {
-  if (!selector) return null
+  if (!selector.trim()) return null
   try {
     return element.closest(selector)
   } catch {
@@ -8,7 +8,7 @@ function safeClosest(element: Element, selector: string): Element | null {
 }
 
 function safeMatches(element: Element, selector: string): boolean {
-  if (!selector) return false
+  if (!selector.trim()) return false
   try {
     return element.matches(selector)
   } catch {
@@ -17,7 +17,7 @@ function safeMatches(element: Element, selector: string): boolean {
 }
 
 function safeQuerySelectorAll(element: Element, selector: string): Element[] {
-  if (!selector) return []
+  if (!selector.trim()) return []
   try {
     return Array.from(element.querySelectorAll(selector))
   } catch {
@@ -96,7 +96,7 @@ function collectMatchingElementsFromSubtree(
     collectFromShadowRoot(rootElement.shadowRoot)
   }
   for (const descendant of safeQuerySelectorAll(rootElement, "*")) {
-    if (descendant.shadowRoot) {
+    if (descendant.shadowRoot && !isIgnored(descendant)) {
       collectFromShadowRoot(descendant.shadowRoot)
     }
   }
@@ -108,9 +108,10 @@ export function isIgnoredMutation(
   selector: string,
   options?: { shadow?: boolean },
 ): boolean {
-  if (!selector) return false
+  const normalizedSelector = selector.trim()
+  if (!normalizedSelector) return false
   const shadow = options?.shadow ?? false
-  const isIgnored = (node: Node) => Boolean(closestAcrossShadow(node, selector, shadow))
+  const isIgnored = (node: Node) => Boolean(closestAcrossShadow(node, normalizedSelector, shadow))
   if (isIgnored(mutation.target)) return true
   if (mutation.type !== "childList") return false
 
@@ -127,19 +128,35 @@ export function collectChangedElements(
 ): Set<Element> {
   const shadow = options?.shadow ?? false
   const elements = new Set<Element>()
-  if (!selector) return elements
+  const normalizedSelector = selector.trim()
+  if (!normalizedSelector) return elements
+  const normalizedIgnoreSelector = ignoreSelector?.trim() || undefined
 
   for (const mutation of mutations) {
-    if (ignoreSelector && isIgnoredMutation(mutation, ignoreSelector, { shadow })) continue
+    if (
+      normalizedIgnoreSelector &&
+      isIgnoredMutation(mutation, normalizedIgnoreSelector, { shadow })
+    ) {
+      continue
+    }
 
-    const target = closestAcrossShadow(mutation.target, selector, shadow)
-    if (target && (!ignoreSelector || !closestAcrossShadow(target, ignoreSelector, shadow))) {
+    const target = closestAcrossShadow(mutation.target, normalizedSelector, shadow)
+    if (
+      target &&
+      (!normalizedIgnoreSelector || !closestAcrossShadow(target, normalizedIgnoreSelector, shadow))
+    ) {
       elements.add(target)
     }
 
     for (const node of mutation.addedNodes) {
       if (!(node instanceof Element)) continue
-      collectMatchingElementsFromSubtree(node, selector, ignoreSelector, shadow, elements)
+      collectMatchingElementsFromSubtree(
+        node,
+        normalizedSelector,
+        normalizedIgnoreSelector,
+        shadow,
+        elements,
+      )
     }
   }
 
