@@ -34,6 +34,7 @@ export class ReadingHistoryManager {
 
   private isRecording = false
   private isRestoring = false // 恢复过程中暂停记录
+  private destroyed = false
   private currentSessionId: string | null = null
   private listeningContainer: Element | null = null
   private scrollHandler: ((e: Event) => void) | null = null
@@ -97,6 +98,7 @@ export class ReadingHistoryManager {
   }
 
   updateSettings(settings: Settings["readingHistory"]) {
+    if (this.destroyed) return
     this.settings = settings
     if (!this.settings.persistence) {
       this.stopRecording()
@@ -110,7 +112,7 @@ export class ReadingHistoryManager {
   }
 
   startRecording(options: { initialCooldownMs?: number } = {}) {
-    if (!this.settings.persistence || this.isRecording) return
+    if (this.destroyed || !this.settings.persistence || this.isRecording) return
     this.isRecording = true
     this.currentSessionId = null
 
@@ -163,10 +165,17 @@ export class ReadingHistoryManager {
     this.cancelRestore()
   }
 
+  destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.stopRecording()
+  }
+
   private startUserInteractionTracking() {
     if (this.userInteractionHandler) return
 
     this.userInteractionHandler = (event: Event) => {
+      if (this.destroyed) return
       const isExplicitNavigation = event.type === READING_HISTORY_USER_NAVIGATION_EVENT
 
       // loadHistoryUntil 会派发合成 wheel 事件来触发懒加载，不能把它当作用户输入。
@@ -264,7 +273,7 @@ export class ReadingHistoryManager {
   }
 
   private handleScroll(e: Event) {
-    if (!this.settings.persistence) return
+    if (this.destroyed || !this.settings.persistence) return
 
     // 如果是滚动事件，过滤非主容器的滚动（例如侧边栏）
     if (e.type === "scroll") {
@@ -391,7 +400,7 @@ export class ReadingHistoryManager {
   }
 
   private saveProgress(): boolean {
-    if (!this.isRecording || this.isRestoring) return false
+    if (this.destroyed || !this.isRecording || this.isRestoring) return false
     const sessionId = this.getSessionId()
     // 检查对话一致性：如果当前 URL 的对话 ID 与记录时不一致，说明发生了切换但还没重置
     if (this.currentSessionId && sessionId && sessionId !== this.currentSessionId) {
@@ -451,7 +460,7 @@ export class ReadingHistoryManager {
     onProgress?: (msg: string) => void,
     options: { delayMs?: number } = {},
   ): Promise<boolean> {
-    if (!this.settings.persistence || !this.settings.autoRestore) {
+    if (this.destroyed || !this.settings.persistence || !this.settings.autoRestore) {
       return false
     }
 
@@ -566,25 +575,32 @@ export class ReadingHistoryManager {
       if (this.restoreAbortController === restoreController) {
         this.restoreAbortController = null
 
-        if (
-          restoredSuccessfully &&
-          !restoreController.signal.aborted &&
-          this.restoredTop !== undefined
-        ) {
-          this.startPositionKeeper(this.restoredTop)
-        } else {
-          this.stopPositionKeeper()
-        }
-
-        this.restoreStateResetTimer = window.setTimeout(() => {
+        if (this.destroyed) {
           this.isRestoring = false
-          this.restoreStateResetTimer = null
-        }, 1000)
+          this.stopPositionKeeper()
+        } else {
+          if (
+            restoredSuccessfully &&
+            !restoreController.signal.aborted &&
+            this.restoredTop !== undefined
+          ) {
+            this.startPositionKeeper(this.restoredTop)
+          } else {
+            this.stopPositionKeeper()
+          }
+
+          this.restoreStateResetTimer = window.setTimeout(() => {
+            this.restoreStateResetTimer = null
+            if (this.destroyed) return
+            this.isRestoring = false
+          }, 1000)
+        }
       }
     }
   }
 
   cleanup() {
+    if (this.destroyed) return
     const days = this.settings.cleanupDays || 7
     getReadingHistoryStore().cleanup(days)
   }

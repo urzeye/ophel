@@ -327,8 +327,8 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     let rafId: number | null = null
 
     const handleMouseMove = (e: MouseEvent) => {
-      // 感应距离为 0 时不需要近距离检测，直接短路
-      if (rafId !== null || proximityRadius === 0) return
+      // 感应距离为 0 或面板/工具菜单已活跃时直接短路，不申请 rAF
+      if (rafId !== null || proximityRadius === 0 || isActiveRef.current) return
 
       rafId = requestAnimationFrame(() => {
         rafId = null

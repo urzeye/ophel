@@ -361,17 +361,32 @@ class SharedObserverManager {
     if (!this.observers.has(rootNode)) {
       const callbacks = new Set<(node: Node, mutation: MutationRecord) => void>()
       const observer = new MutationObserver((mutations) => {
+        if (callbacks.size === 0) return
+        // 契约说明：
+        // 1) 同批新增元素通过 seenNodes 去重，避免多条 MutationRecord 重复触发回调；
+        // 2) 仅当 rootNode 已挂载到文档（rootNode.isConnected === true）时，剪枝已被同帧移除的
+        //    瞬态游离节点（addedNode.isConnected === false）；
+        // 3) 对游离容器（rootNode.isConnected === false）或缺少 isConnected 的测试桩保持全量分发。
+        const pruneDisconnectedNodes = rootNode.isConnected === true
+        const seenNodes = new Set<Node>()
         for (const mutation of mutations) {
           for (const addedNode of mutation.addedNodes) {
-            if (addedNode.nodeType === NODE_TYPES.ELEMENT) {
-              callbacks.forEach((cb) => {
-                try {
-                  cb(addedNode, mutation)
-                } catch (error) {
-                  console.error("[DOMToolkit] Observer callback error:", error)
-                }
-              })
+            if (
+              addedNode.nodeType !== NODE_TYPES.ELEMENT ||
+              (pruneDisconnectedNodes && addedNode.isConnected === false) ||
+              seenNodes.has(addedNode)
+            ) {
+              continue
             }
+            seenNodes.add(addedNode)
+            callbacks.forEach((cb) => {
+              if (pruneDisconnectedNodes && addedNode.isConnected === false) return
+              try {
+                cb(addedNode, mutation)
+              } catch (error) {
+                console.error("[DOMToolkit] Observer callback error:", error)
+              }
+            })
           }
         }
       })
@@ -729,6 +744,16 @@ class DOMToolkitClass {
 
     const processed = new WeakSet<Element>()
     let active = true
+    let observerHandle: ReturnType<SharedObserverManager["getSharedObserver"]> | null = null
+    let observerCallback: ((addedNode: Node) => void) | null = null
+
+    const stop = () => {
+      if (!active) return
+      active = false
+      if (observerHandle && observerCallback) {
+        observerHandle.removeCallback(observerCallback)
+      }
+    }
 
     const processNode = (node: Element, isNew: boolean) => {
       if (!active || processed.has(node)) return
@@ -752,32 +777,31 @@ class DOMToolkitClass {
     }) as Element[]
     existing.forEach((node) => processNode(node, false))
 
-    // 监听新元素
-    const observerHandle = this.observerManager.getSharedObserver(parent as Node)
+    if (!active) {
+      return stop
+    }
 
-    const observerCallback = (addedNode: Node) => {
+    // 监听新元素
+    observerHandle = this.observerManager.getSharedObserver(parent as Node)
+
+    observerCallback = (addedNode: Node) => {
       if (!active) return
 
       try {
-        if ((addedNode as Element).matches?.(selector)) {
-          processNode(addedNode as Element, true)
-        }
-
-        if ((addedNode as ParentNode).querySelectorAll) {
-          ;(addedNode as ParentNode)
-            .querySelectorAll(selector)
-            .forEach((node) => processNode(node, true))
+        if (addedNode.nodeType === NODE_TYPES.ELEMENT) {
+          const element = addedNode as Element
+          if (element.matches(selector)) {
+            processNode(element, true)
+          }
+          // 叶节点不可能包含后代元素，直接跳过高开销的 querySelectorAll
+          if (element.childElementCount > 0) {
+            element.querySelectorAll(selector).forEach((node) => processNode(node, true))
+          }
         }
       } catch {}
     }
 
     observerHandle.addCallback(observerCallback)
-
-    const stop = () => {
-      if (!active) return
-      active = false
-      observerHandle.removeCallback(observerCallback)
-    }
 
     return stop
   }

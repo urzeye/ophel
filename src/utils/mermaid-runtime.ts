@@ -1,8 +1,11 @@
 import { setSafeScriptSrc } from "~utils/trusted-types"
 
 const REQUEST_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_REQUEST"
+const STARTED_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_STARTED"
 const RESPONSE_EVENT = "OPHEL_ASSISTANT_MERMAID_RENDER_RESPONSE"
 const TIMEOUT_MS = 15000
+const QUEUE_HEARTBEAT_TIMEOUT_MS = 15000
+const MAX_QUEUE_WAIT_MS = 120000
 let runtimePromise: Promise<void> | null = null
 
 function injectScript(src: string, marker: string): Promise<void> {
@@ -77,32 +80,88 @@ export function requestMermaidRender(
     source: string
     theme: "default" | "dark"
     exportImage?: boolean
+    allowShadowLookup?: boolean
   },
   signal?: AbortSignal,
 ): Promise<void> {
   signal?.throwIfAborted()
   return new Promise((resolve, reject) => {
+    let settled = false
+    let started = false
+    let queueIdleTimer: ReturnType<typeof setTimeout> | null = null
+    let maxQueueTimer: ReturnType<typeof setTimeout> | null = null
+    let renderTimer: ReturnType<typeof setTimeout> | null = null
+
+    const clearQueueTimers = () => {
+      if (queueIdleTimer !== null) {
+        clearTimeout(queueIdleTimer)
+        queueIdleTimer = null
+      }
+      if (maxQueueTimer !== null) {
+        clearTimeout(maxQueueTimer)
+        maxQueueTimer = null
+      }
+    }
+
     const cleanup = () => {
-      clearTimeout(timer)
+      clearQueueTimers()
+      if (renderTimer !== null) {
+        clearTimeout(renderTimer)
+        renderTimer = null
+      }
       window.removeEventListener("message", onMessage)
       signal?.removeEventListener("abort", onAbort)
     }
+
+    const failTimeout = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(new Error("Assistant Mermaid render timed out"))
+    }
+
+    const resetQueueIdleTimer = () => {
+      if (settled || started) return
+      if (queueIdleTimer !== null) {
+        clearTimeout(queueIdleTimer)
+      }
+      queueIdleTimer = setTimeout(failTimeout, QUEUE_HEARTBEAT_TIMEOUT_MS)
+    }
+
     const onAbort = () => {
+      if (settled) return
+      settled = true
       cleanup()
       reject(signal?.reason || new DOMException("Aborted", "AbortError"))
     }
+
     const onMessage = (event: MessageEvent) => {
+      if (settled) return
       const payload = event.data
+      const type = payload?.type
+
+      // 排队期以任意任务的 STARTED / RESPONSE 作为 runner 活跃心跳，避免多图后台排队触发假超时
+      if (!started && (type === STARTED_EVENT || type === RESPONSE_EVENT)) {
+        resetQueueIdleTimer()
+      }
+
+      if (type === STARTED_EVENT && payload.requestId === request.requestId && !started) {
+        started = true
+        clearQueueTimers()
+        renderTimer = setTimeout(failTimeout, TIMEOUT_MS)
+        return
+      }
+
       // 油猴沙箱的 event.source 可能是页面 window 的代理，按唯一请求标识匹配。
-      if (payload?.type !== RESPONSE_EVENT || payload.requestId !== request.requestId) return
+      if (type !== RESPONSE_EVENT || payload.requestId !== request.requestId) return
+      settled = true
       cleanup()
       if (payload.success === true) resolve()
       else reject(new Error(payload.error || "Mermaid render failed"))
     }
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(new Error("Assistant Mermaid render timed out"))
-    }, TIMEOUT_MS)
+
+    resetQueueIdleTimer()
+    maxQueueTimer = setTimeout(failTimeout, MAX_QUEUE_WAIT_MS)
     window.addEventListener("message", onMessage)
     signal?.addEventListener("abort", onAbort, { once: true })
     window.postMessage({ type: REQUEST_EVENT, ...request }, "*")
