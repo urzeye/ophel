@@ -23,6 +23,7 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -643,13 +644,15 @@ export class QianwenAdapter extends SiteAdapter {
       html.setAttribute("color-scheme-lock", targetMode)
       html.style.colorScheme = targetMode
 
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: THEME_STORAGE_KEY,
-          newValue: targetMode,
-          storageArea: localStorage,
-        }),
-      )
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: THEME_STORAGE_KEY,
+            newValue: targetMode,
+            storageArea: localStorage,
+          }),
+        )
+      }, `storage:${THEME_STORAGE_KEY}`)
 
       return true
     } catch (error) {

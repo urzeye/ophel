@@ -24,6 +24,7 @@ import {
   loadConversationList,
   waitForConversationLoad,
 } from "~utils/conversation-list-loader"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -1175,13 +1176,15 @@ export class KimiAdapter extends SiteAdapter {
       html.classList.remove("light", "dark")
       html.classList.add(targetMode)
 
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: THEME_STORAGE_KEY,
-          newValue: storageValue,
-          storageArea: localStorage,
-        }),
-      )
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: THEME_STORAGE_KEY,
+            newValue: storageValue,
+            storageArea: localStorage,
+          }),
+        )
+      }, `storage:${THEME_STORAGE_KEY}`)
       return true
     } catch (error) {
       console.error("[KimiAdapter] toggleTheme error:", error)

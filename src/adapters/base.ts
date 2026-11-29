@@ -872,6 +872,16 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 宿主页主题切换的视觉同步策略：
+   * - "sync"：toggleTheme() 调用返回前已同步完成宿主页 DOM 换肤（默认）
+   * - "event"：依赖 StorageEvent 等由宿主在当前帧/微任务异步更新 DOM（如 Yuanbao）
+   * - "async-ui"：通过模拟点击原生菜单等长耗时异步 UI 流程换肤（如 Gemini Enterprise / ChatGLM）
+   */
+  getThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    return "sync"
+  }
+
+  /**
    * 返回站点原生主题覆盖 CSS。
    * 默认不提供，子类可按需覆盖。
    */

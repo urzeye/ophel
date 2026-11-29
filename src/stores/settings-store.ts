@@ -19,6 +19,8 @@ import { chromeStorageAdapter } from "./chrome-adapter"
 
 let isUpdatingFromStorage = false
 let skippedPersistWrites = 0
+// 记录本上下文最近一次写入 storage 的原始串，用于 chrome.storage.onChanged O(1) 跳过自回弹序列化
+let lastWrittenSettingsRaw: string | null = null
 export const SETTINGS_STORAGE_SCHEMA_VERSION = 1
 
 const releaseSkippedPersistWrite = () => {
@@ -57,14 +59,30 @@ const sortedStringify = (obj: unknown): string => {
   )
 }
 
-// 包装 adapter 以支持防循环写入
+// 包装 adapter 以支持防循环写入与自回弹快速去重
 const storageAdapter: StateStorage = {
   ...chromeStorageAdapter,
   setItem: async (name, value) => {
     if (isUpdatingFromStorage || skippedPersistWrites > 0) {
       return
     }
-    return chromeStorageAdapter.setItem(name, value)
+    if (name === "settings") {
+      lastWrittenSettingsRaw = value
+    }
+    try {
+      return await chromeStorageAdapter.setItem(name, value)
+    } catch (error) {
+      if (name === "settings" && lastWrittenSettingsRaw === value) {
+        lastWrittenSettingsRaw = null
+      }
+      throw error
+    }
+  },
+  removeItem: async (name) => {
+    if (name === "settings") {
+      lastWrittenSettingsRaw = null
+    }
+    return chromeStorageAdapter.removeItem(name)
   },
 }
 
@@ -380,6 +398,10 @@ if (isExtension) {
     const newValue = changes.settings.newValue
     if (!newValue) return
     if (changes.settings.oldValue !== undefined && changes.settings.oldValue === newValue) return
+    // 命中本上下文刚写入的原始串时 O(1) 早退，省去 JSON.parse + normalizeSettings + sortedStringify
+    if (typeof newValue === "string" && newValue === lastWrittenSettingsRaw) return
+    // 收到来自其他上下文的新值时清空本地写入指纹，防止后续跨上下文改回旧值被误判为自回弹
+    lastWrittenSettingsRaw = null
 
     try {
       // 解析 Zustand persist 格式的数据

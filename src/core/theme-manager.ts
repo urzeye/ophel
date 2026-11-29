@@ -16,11 +16,30 @@ import {
   themeVariablesToCSS,
   type ThemeVariables,
 } from "~utils/themes"
+import {
+  THEME_TRANSITION_ATTR,
+  THEME_TRANSITION_END_EVENT,
+  flushDeferredThemeTransitionTasks,
+  isThemeTransitionActive,
+  runAfterThemeTransition,
+} from "~utils/theme-transition"
 
 export type ThemeMode = "light" | "dark"
 export type ThemePreference = "light" | "dark" | "system"
 export type ThemeTransitionOrigin = Pick<MouseEvent, "clientX" | "clientY">
 type ThemeTransitionDirection = "expand" | "shrink"
+
+export interface ThemeSetModeOptions {
+  /**
+   * 可选预置覆盖：在过渡回调内原子切换目标明暗对应的预置 ID，
+   * 避免设置页异色切预置时先用旧预置播完动画再二次跳变。
+   */
+  presetId?: string
+  /**
+   * 由调用方自行合并持久化设置时跳过 onModeChange，避免重复触发两次 setSettings。
+   */
+  skipOnModeChange?: boolean
+}
 
 /**
  * 从交互事件提取主题过渡动画中心坐标；键盘触发（detail === 0）时回退到触发控件几何中心
@@ -72,6 +91,13 @@ type Listener = () => void
 const DEFAULT_LIGHT_PRESET_ID = "google-gradient"
 const DEFAULT_DARK_PRESET_ID = "classic-dark"
 const HOST_THEME_OVERRIDE_STYLE_ID = "ophel-native-adaptive-style"
+const SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
+const THEME_TRANSITION_DURATION_MS = 380
+// 浅->深（expand）与深->浅（shrink）均采用指数减速曲线，点击后立刻响应并轻柔落位
+const THEME_TRANSITION_EXPAND_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
+const THEME_TRANSITION_SHRINK_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
+const EVENT_THEME_SYNC_TIMEOUT_MS = 100
+const ASYNC_UI_THEME_SYNC_TIMEOUT_MS = 2200
 
 export interface GlobalThemeManagerOptions {
   mode: ThemePreference | string
@@ -98,14 +124,20 @@ export class ThemeManager {
   private rootVariableKeys: string[] = [] // 上一次写到 :root 的预置变量名，换预置时据此清掉新预置没有的
   private lastSyncedUiSignature = "" // 上一次同步到插件 UI（:root + Shadow DOM）的签名，用于无变化早退
   private lastCachedThemeCss = "" // 上一次写入 localStorage 预注入缓存的 CSS，避免重复写盘
+  private pendingThemeCacheCss: string | null = null // 过渡窗口内延后落盘的缓存 CSS
+  private themeCacheFlushHandle: { type: "idle" | "timeout"; id: number } | null = null
+  private pendingModeChange: { mode: ThemeMode; preference: ThemePreference } | null = null
+  private modeChangeTimer: number | null = null
   private skipNextDetection = false // 标志：跳过下一次主题检测，避免 toggle 后被 observer 立即反写
   private transitionId = 0 // 递增过渡序号，防止快速连点时旧过渡的收尾清理干扰新过渡
-  private activeTransitionAnimation: Animation | null = null // 当前或刚结束的伪元素动画引用，必须在结束后显式 cancel
-  private savedBodyViewTransitionName: string | null = null // ChatGPT 临时覆盖 body view-transition-name 前的原始值
+  private transitionAnimations = new Set<Animation>() // 由 Ophel 创建的伪元素动画集合，替代全树 getAnimations({ subtree: true })
   private listeners: Set<Listener> = new Set() // 订阅者集合
   private systemMediaQuery: MediaQueryList | null = null
   private handleShadowHostMounted = () => {
     this.syncPluginUiTheme()
+    if (this.isTransitioning()) {
+      this.setShadowHostsTransitionActive(true)
+    }
   }
   private handleSystemChange = (event: MediaQueryListEvent) => {
     if (this.preference !== "system") return
@@ -182,20 +214,32 @@ export class ThemeManager {
   /**
    * 将 Ophel 的主题偏好同步到宿主页。
    * 这一步可能调用站点 adapter 的原生切换逻辑，也可能退回到通用 DOM fallback。
+   * 返回的 Promise 用于 async-ui 站点等待宿主页异步切换完成后再恢复监听。
    */
-  private syncHostTheme(targetMode: ThemeMode, preference: ThemePreference = targetMode) {
+  private syncHostTheme(
+    targetMode: ThemeMode,
+    preference: ThemePreference = targetMode,
+  ): Promise<void> {
     if (!this.isHostThemeSyncActive()) {
       this.applyTheme(targetMode)
-      return
+      return Promise.resolve()
     }
 
+    let pendingAdapterToggle: Promise<unknown> | null = null
+
     if (preference === "system") {
-      const handled = this.applySystemPreferenceToHost(targetMode)
-      if (!handled && this.adapter && typeof this.adapter.toggleTheme === "function") {
+      const result = this.applySystemPreferenceToHost(targetMode)
+      if (result.pending) {
+        pendingAdapterToggle = result.pending
+      } else if (
+        !result.handled &&
+        this.adapter &&
+        typeof this.adapter.toggleTheme === "function"
+      ) {
         // 声明支持 system 语义的适配器（声明式 themeSync）直接传 "system"，
         // 其余适配器只接受已解析的 light/dark，传解析值避免回归。
         if (this.adapter.acceptsSystemThemePreference()) {
-          ;(
+          pendingAdapterToggle = (
             this.adapter as SiteAdapter & {
               toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
             }
@@ -203,35 +247,46 @@ export class ThemeManager {
             .toggleTheme("system")
             .catch(() => {})
         } else {
-          this.adapter.toggleTheme(targetMode).catch(() => {})
+          pendingAdapterToggle = this.adapter.toggleTheme(targetMode).catch(() => {})
         }
       }
     } else if (this.adapter && typeof this.adapter.toggleTheme === "function") {
-      this.adapter.toggleTheme(preference).catch(() => {})
+      pendingAdapterToggle = this.adapter.toggleTheme(preference).catch(() => {})
     }
     this.applyTheme(targetMode)
+
+    if (!pendingAdapterToggle) return Promise.resolve()
+    return pendingAdapterToggle.then(
+      () => undefined,
+      () => undefined,
+    )
   }
 
   /**
    * 站点处于“跟随系统”偏好时，尝试把宿主页切到对应的实际明暗模式。
-   * 返回 true 表示该站点已由此分支完整处理。
+   * 返回 handled 表示该站点已由此分支完整处理；pending 透传异步 toggleTheme 句柄。
    */
-  private applySystemPreferenceToHost(targetMode: ThemeMode): boolean {
-    if (!this.adapter) return false
+  private applySystemPreferenceToHost(targetMode: ThemeMode): {
+    handled: boolean
+    pending?: Promise<unknown>
+  } {
+    if (!this.adapter) return { handled: false }
     const siteId = this.adapter.getSiteId()
     try {
       switch (siteId) {
         case SITE_IDS.CHATGPT: {
           localStorage.setItem("theme", "system")
           applyChatGPTThemeMode(targetMode)
-          window.dispatchEvent(
-            new StorageEvent("storage", {
-              key: "theme",
-              newValue: "system",
-              storageArea: localStorage,
-            }),
-          )
-          return true
+          runAfterThemeTransition(() => {
+            window.dispatchEvent(
+              new StorageEvent("storage", {
+                key: "theme",
+                newValue: "system",
+                storageArea: localStorage,
+              }),
+            )
+          }, "storage:theme")
+          return { handled: true }
         }
         case SITE_IDS.ZAI: {
           localStorage.setItem("theme", "system")
@@ -239,14 +294,16 @@ export class ThemeManager {
           document.documentElement.classList.add(targetMode)
           document.documentElement.style.colorScheme = targetMode
           document.body.style.colorScheme = targetMode
-          window.dispatchEvent(
-            new StorageEvent("storage", {
-              key: "theme",
-              newValue: "system",
-              storageArea: localStorage,
-            }),
-          )
-          return true
+          runAfterThemeTransition(() => {
+            window.dispatchEvent(
+              new StorageEvent("storage", {
+                key: "theme",
+                newValue: "system",
+                storageArea: localStorage,
+              }),
+            )
+          }, "storage:theme")
+          return { handled: true }
         }
         case SITE_IDS.GROK: {
           localStorage.setItem("theme", "system")
@@ -254,7 +311,7 @@ export class ThemeManager {
           document.documentElement.classList.add(targetMode)
           document.documentElement.style.colorScheme = targetMode
           // 同 toggleTheme：不派发合成 storage 事件，避免 Grok 回弹触发回写循环
-          return true
+          return { handled: true }
         }
         case SITE_IDS.QWENAI: {
           const previousTheme = localStorage.getItem("theme")
@@ -273,23 +330,26 @@ export class ThemeManager {
           }
 
           if (previousTheme !== "system" && this.adapter?.toggleTheme) {
-            ;(
+            const pending = (
               this.adapter as SiteAdapter & {
                 toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
               }
             )
               .toggleTheme("system")
               .catch(() => {})
+            return { handled: true, pending }
           } else {
-            window.dispatchEvent(
-              new StorageEvent("storage", {
-                key: "theme",
-                newValue: "system",
-                storageArea: localStorage,
-              }),
-            )
+            runAfterThemeTransition(() => {
+              window.dispatchEvent(
+                new StorageEvent("storage", {
+                  key: "theme",
+                  newValue: "system",
+                  storageArea: localStorage,
+                }),
+              )
+            }, "storage:theme")
           }
-          return true
+          return { handled: true }
         }
         case SITE_IDS.AISTUDIO: {
           const prefStr = localStorage.getItem("aiStudioUserPreference") || "{}"
@@ -313,45 +373,51 @@ export class ThemeManager {
           }
           body.style.colorScheme = targetMode
 
-          window.dispatchEvent(
-            new StorageEvent("storage", {
-              key: "aiStudioUserPreference",
-              newValue: nextValue,
-              storageArea: localStorage,
-            }),
-          )
+          runAfterThemeTransition(() => {
+            window.dispatchEvent(
+              new StorageEvent("storage", {
+                key: "aiStudioUserPreference",
+                newValue: nextValue,
+                storageArea: localStorage,
+              }),
+            )
+          }, "storage:aiStudioUserPreference")
 
-          const appRoot = document.querySelector("app-root, ms-app, body")
-          if (appRoot) {
-            appRoot.dispatchEvent(new CustomEvent("themechange", { detail: { theme: targetMode } }))
-          }
-          return true
+          runAfterThemeTransition(() => {
+            const appRoot = document.querySelector("app-root, ms-app, body")
+            if (appRoot) {
+              appRoot.dispatchEvent(
+                new CustomEvent("themechange", { detail: { theme: targetMode } }),
+              )
+            }
+          }, "event:aistudio:themechange")
+          return { handled: true }
         }
         case SITE_IDS.DEEPSEEK: {
           if (this.adapter && typeof this.adapter.toggleTheme === "function") {
-            ;(
+            const pending = (
               this.adapter as SiteAdapter & {
                 toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
               }
             )
               .toggleTheme("system")
               .catch(() => {})
-            return true
+            return { handled: true, pending }
           }
-          return false
+          return { handled: false }
         }
         case SITE_IDS.CHATGLM: {
           if (this.adapter && typeof this.adapter.toggleTheme === "function") {
-            ;(
+            const pending = (
               this.adapter as SiteAdapter & {
                 toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
               }
             )
               .toggleTheme("system")
               .catch(() => {})
-            return true
+            return { handled: true, pending }
           }
-          return false
+          return { handled: false }
         }
         case SITE_IDS.GEMINI: {
           localStorage.removeItem("Bard-Color-Theme")
@@ -363,53 +429,55 @@ export class ThemeManager {
             document.body.classList.add("light-theme")
           }
           document.body.style.colorScheme = targetMode
-          window.dispatchEvent(
-            new StorageEvent("storage", {
-              key: "Bard-Color-Theme",
-              newValue: null,
-              storageArea: localStorage,
-            }),
-          )
-          return true
+          runAfterThemeTransition(() => {
+            window.dispatchEvent(
+              new StorageEvent("storage", {
+                key: "Bard-Color-Theme",
+                newValue: null,
+                storageArea: localStorage,
+              }),
+            )
+          }, "storage:Bard-Color-Theme")
+          return { handled: true }
         }
         case SITE_IDS.CLAUDE: {
           if (this.adapter && typeof this.adapter.toggleTheme === "function") {
-            ;(
+            const pending = (
               this.adapter as SiteAdapter & {
                 toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
               }
             )
               .toggleTheme("system")
               .catch(() => {})
-            return true
+            return { handled: true, pending }
           }
-          return false
+          return { handled: false }
         }
         case SITE_IDS.GEMINI_ENTERPRISE: {
           if (this.adapter && typeof this.adapter.toggleTheme === "function") {
-            ;(
+            const pending = (
               this.adapter as SiteAdapter & {
                 toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
               }
             )
               .toggleTheme("system")
               .catch(() => {})
-            return true
+            return { handled: true, pending }
           }
-          return false
+          return { handled: false }
         }
         case SITE_IDS.DOUBAO: {
           if (this.adapter && typeof this.adapter.toggleTheme === "function") {
-            ;(
+            const pending = (
               this.adapter as SiteAdapter & {
                 toggleTheme: (targetMode: "light" | "dark" | "system") => Promise<boolean>
               }
             )
               .toggleTheme("system")
               .catch(() => {})
-            return true
+            return { handled: true, pending }
           }
-          return false
+          return { handled: false }
         }
         case SITE_IDS.YUANBAO: {
           localStorage.setItem("yb_web_theme_mode", "system")
@@ -422,13 +490,13 @@ export class ThemeManager {
           )
           // 清除之前 toggleTheme 写入的 colorScheme，让浏览器跟随系统
           document.documentElement.style.colorScheme = ""
-          return true
+          return { handled: true }
         }
         default:
-          return false
+          return { handled: false }
       }
     } catch {
-      return false
+      return { handled: false }
     }
   }
 
@@ -436,6 +504,9 @@ export class ThemeManager {
    * 注入全局样式到主文档 head
    * 主要是 View Transitions 相关的样式，因为它们必须在 document context 下才生效。
    * 通过 html[data-gh-vt] 限定在 Ophel 主题过渡期间生效，避免干扰宿主页自身的 View Transitions：
+   * - 冻结宿主页 CSS transition 与暂停背景动画（使用 paused 而非 none，防止重置加载态与保留动效）
+   * - 将宿主页子元素 view-transition-name 归零并锁定 html 为唯一 root 视口槽位，
+   *   根治 ChatGPT 等站点局部命名槽位导致的动画穿帮，避免超长 body 快照重绘
    * - expand（浅 -> 深）：新深色视图在顶层从点击点向外圆形扩散
    * - shrink（深 -> 浅）：旧深色快照在顶层向点击点圆形收缩，露出底层新浅色视图
    */
@@ -447,33 +518,44 @@ export class ThemeManager {
       document.head.appendChild(style)
     }
     style.textContent = `
+      html[data-gh-vt] {
+        view-transition-name: root !important;
+      }
+
+      html[data-gh-vt],
+      html[data-gh-vt] *,
+      html[data-gh-vt] *::before,
+      html[data-gh-vt] *::after {
+        transition: none !important;
+        animation-play-state: paused !important;
+      }
+
+      html[data-gh-vt] *,
+      html[data-gh-vt] *::before,
+      html[data-gh-vt] *::after {
+        view-transition-name: none !important;
+      }
+
       html[data-gh-vt]::view-transition-old(root),
-      html[data-gh-vt]::view-transition-new(root),
-      html[data-gh-vt]::view-transition-old(gh-page),
-      html[data-gh-vt]::view-transition-new(gh-page) {
+      html[data-gh-vt]::view-transition-new(root) {
         animation: none;
         mix-blend-mode: normal;
       }
 
-      html[data-gh-vt="expand-root"]::view-transition-old(root),
-      html[data-gh-vt="expand-page"]::view-transition-old(gh-page) {
+      html[data-gh-vt="expand"]::view-transition-old(root) {
         z-index: 1;
       }
 
-      html[data-gh-vt="expand-root"]::view-transition-new(root),
-      html[data-gh-vt="expand-page"]::view-transition-new(root),
-      html[data-gh-vt="expand-page"]::view-transition-new(gh-page) {
+      html[data-gh-vt="expand"]::view-transition-new(root) {
         z-index: 2;
         clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 50%));
       }
 
-      html[data-gh-vt="shrink-root"]::view-transition-new(root),
-      html[data-gh-vt="shrink-page"]::view-transition-new(gh-page) {
+      html[data-gh-vt="shrink"]::view-transition-new(root) {
         z-index: 1;
       }
 
-      html[data-gh-vt="shrink-root"]::view-transition-old(root),
-      html[data-gh-vt="shrink-page"]::view-transition-old(gh-page) {
+      html[data-gh-vt="shrink"]::view-transition-old(root) {
         z-index: 2;
       }
     `
@@ -835,7 +917,7 @@ export class ThemeManager {
 
     // 轻量无变化早退守卫：模式/预置/自定义样式内容与 DOM/ShadowHost 均已对齐时直接跳过重绘
     const uiSignature = `${currentMode}|${presetId}|${customStyle ? `custom:${customStyle.css}` : "preset"}`
-    const shadowHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
+    const shadowHosts = document.querySelectorAll(SHADOW_HOST_SELECTOR)
     if (
       this.lastSyncedUiSignature === uiSignature &&
       this.areBodyAndShadowHostsAligned(currentMode, uiSignature, shadowHosts)
@@ -946,16 +1028,13 @@ ${cssVars}
     }
 
     // 将主题 CSS 缓存到 localStorage，供 getStyle() 预注入，消除下次页面刷新时的主题闪烁
-    // 浏览器扩展与油猴脚本使用不同的 key，避免同时启用时互相覆盖
+    // 过渡窗口内仅暂存，待过渡结束后在空闲帧落盘，避免在快照准备期同步写盘 4~5KB 字符串
     if (themeCSS && themeCSS !== this.lastCachedThemeCss) {
-      try {
-        const cacheKey =
-          typeof chrome !== "undefined" && chrome.runtime?.id
-            ? "ophel_ext_theme_cache"
-            : "ophel_us_theme_cache"
-        localStorage.setItem(cacheKey, themeCSS)
-        this.lastCachedThemeCss = themeCSS
-      } catch {}
+      if (this.isTransitioning()) {
+        this.pendingThemeCacheCss = themeCSS
+      } else {
+        this.writeThemeCache(themeCSS)
+      }
     }
 
     // 恢复 MutationObserver
@@ -974,6 +1053,94 @@ ${cssVars}
         attributeFilter: ["class", "data-theme", "yb-theme-mode"],
       })
     }
+  }
+
+  private writeThemeCache(themeCSS: string) {
+    if (!themeCSS || themeCSS === this.lastCachedThemeCss) return
+    try {
+      // 浏览器扩展与油猴脚本使用不同的 key，避免同时启用时互相覆盖
+      const cacheKey =
+        typeof chrome !== "undefined" && chrome.runtime?.id
+          ? "ophel_ext_theme_cache"
+          : "ophel_us_theme_cache"
+      localStorage.setItem(cacheKey, themeCSS)
+      this.lastCachedThemeCss = themeCSS
+    } catch {}
+  }
+
+  private cancelScheduledThemeCacheFlush() {
+    if (!this.themeCacheFlushHandle) return
+    const handle = this.themeCacheFlushHandle
+    this.themeCacheFlushHandle = null
+    if (handle.type === "idle" && typeof window.cancelIdleCallback === "function") {
+      window.cancelIdleCallback(handle.id)
+    } else if (handle.type === "timeout") {
+      window.clearTimeout(handle.id)
+    }
+  }
+
+  private flushPendingThemeCache() {
+    this.cancelScheduledThemeCacheFlush()
+    const css = this.pendingThemeCacheCss
+    this.pendingThemeCacheCss = null
+    if (css) {
+      this.writeThemeCache(css)
+    }
+  }
+
+  private scheduleFlushPendingThemeCache() {
+    if (!this.pendingThemeCacheCss) return
+    this.cancelScheduledThemeCacheFlush()
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(
+        () => {
+          this.themeCacheFlushHandle = null
+          this.flushPendingThemeCache()
+        },
+        { timeout: 500 },
+      )
+      this.themeCacheFlushHandle = { type: "idle", id }
+      return
+    }
+    const id = window.setTimeout(() => {
+      this.themeCacheFlushHandle = null
+      this.flushPendingThemeCache()
+    }, 0)
+    this.themeCacheFlushHandle = { type: "timeout", id }
+  }
+
+  private clearPendingModeChange() {
+    if (this.modeChangeTimer !== null) {
+      window.clearTimeout(this.modeChangeTimer)
+      this.modeChangeTimer = null
+    }
+    this.pendingModeChange = null
+  }
+
+  private flushPendingModeChange() {
+    const pending = this.pendingModeChange
+    this.clearPendingModeChange()
+    if (pending && this.onModeChange) {
+      this.onModeChange(pending.mode, pending.preference)
+    }
+  }
+
+  private scheduleModeChangeNotification(
+    mode: ThemeMode,
+    preference: ThemePreference,
+    defer: boolean,
+  ) {
+    this.clearPendingModeChange()
+    if (!this.onModeChange) return
+    if (!defer) {
+      this.onModeChange(mode, preference)
+      return
+    }
+    // 动画尾帧与解除冻结、emitChange 错峰：把 settings 持久化推迟到下一个宏任务
+    this.pendingModeChange = { mode, preference }
+    this.modeChangeTimer = window.setTimeout(() => {
+      this.flushPendingModeChange()
+    }, 0)
   }
 
   /**
@@ -1104,7 +1271,7 @@ ${cssVars}
       return computed.visibility !== "hidden" && Number.parseFloat(computed.opacity || "1") > 0
     }
 
-    const shadowHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
+    const shadowHosts = document.querySelectorAll(SHADOW_HOST_SELECTOR)
     for (const selector of selectors) {
       for (const host of Array.from(shadowHosts)) {
         const candidate = host.shadowRoot?.querySelector(selector) ?? null
@@ -1120,99 +1287,196 @@ ${cssVars}
     return null
   }
 
-  private getTransitionOrigin(event?: ThemeTransitionOrigin) {
+  private getTransitionOrigin(event?: ThemeTransitionOrigin): { x: number; y: number } {
     const width = window.innerWidth || 1
     const height = window.innerHeight || 1
-    let x = 95
-    let y = 5
-    if (event && event.clientX !== undefined) {
-      x = (event.clientX / width) * 100
-      y = (event.clientY / height) * 100
-      return { x, y }
+    if (event && Number.isFinite(event.clientX) && Number.isFinite(event.clientY)) {
+      return { x: event.clientX, y: event.clientY }
     }
 
     const themeBtn = this.findFallbackThemeButton()
     if (themeBtn) {
       const rect = themeBtn.getBoundingClientRect()
-      x = ((rect.left + rect.width / 2) / width) * 100
-      y = ((rect.top + rect.height / 2) / height) * 100
+      return {
+        x: rect.left + rect.width / 2,
+        y: rect.top + rect.height / 2,
+      }
     }
-    return { x, y }
+    return { x: width * 0.95, y: height * 0.05 }
   }
 
   /**
-   * 取消 View Transition 遗留的 Web Animation。
-   * fill: "forwards" 的伪元素动画在过渡结束后不会被浏览器自动销毁；
-   * 若不显式 cancel()，下次创建 ::view-transition-old(...) 时会重新命中上一次收缩留下的 circle(0px)，
-   * 导致浅 -> 深扩散开始前旧浅色快照直接不可见、整页提前变黑。
+   * 当前是否正处于 Ophel 主题 View Transition 过渡窗口内
    */
-  private cancelTransitionAnimations() {
-    if (this.activeTransitionAnimation) {
-      this.activeTransitionAnimation.cancel()
-      this.activeTransitionAnimation = null
-    }
-    if (typeof document.documentElement?.getAnimations === "function") {
-      for (const anim of document.documentElement.getAnimations({ subtree: true })) {
-        const pseudo = (anim.effect as KeyframeEffect | null)?.pseudoElement
-        if (
-          pseudo === "::view-transition-old(root)" ||
-          pseudo === "::view-transition-new(root)" ||
-          pseudo === "::view-transition-old(gh-page)" ||
-          pseudo === "::view-transition-new(gh-page)"
-        ) {
-          anim.cancel()
-        }
+  isTransitioning(): boolean {
+    return isThemeTransitionActive()
+  }
+
+  private setShadowHostsTransitionActive(active: boolean) {
+    const shadowHosts = document.querySelectorAll(SHADOW_HOST_SELECTOR)
+    for (const host of Array.from(shadowHosts)) {
+      if (active) {
+        ;(host as HTMLElement).setAttribute(THEME_TRANSITION_ATTR, "1")
+      } else {
+        ;(host as HTMLElement).removeAttribute(THEME_TRANSITION_ATTR)
       }
     }
+  }
+
+  /**
+   * 取消由 Ophel 创建的 View Transition Web Animation。
+   * fill: "forwards" 的伪元素动画在过渡结束后不会被浏览器自动销毁；
+   * 通过内部 Set 精确追踪并 cancel()，在保留防残留黑屏语义的同时彻底避免
+   * documentElement.getAnimations({ subtree: true }) 的全树同步遍历开销。
+   */
+  private cancelTransitionAnimations() {
+    for (const anim of this.transitionAnimations) {
+      try {
+        anim.cancel()
+      } catch {
+        // 忽略已失效动画的 cancel 异常
+      }
+    }
+    this.transitionAnimations.clear()
   }
 
   private cleanupTransitionSnapshotTarget() {
     this.cancelTransitionAnimations()
-    delete document.documentElement.dataset.ghVt
-    if (this.savedBodyViewTransitionName !== null && document.body) {
-      if (this.savedBodyViewTransitionName) {
-        document.body.style.setProperty("view-transition-name", this.savedBodyViewTransitionName)
-      } else {
-        document.body.style.removeProperty("view-transition-name")
-      }
-      this.savedBodyViewTransitionName = null
+    const hadTransitionAttr = document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
+    document.documentElement.removeAttribute(THEME_TRANSITION_ATTR)
+    this.setShadowHostsTransitionActive(false)
+    // 解除过渡标记后立即冲刷被延后的非视觉宿主通知（StorageEvent 等），
+    // 此时 hostThemeObserver 尚未恢复，既不卡顿动画也避免触发误判回写。
+    flushDeferredThemeTransitionTasks()
+    if (hadTransitionAttr && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(THEME_TRANSITION_END_EVENT))
     }
+    this.scheduleFlushPendingThemeCache()
   }
 
   /**
-   * 准备 View Transition 的目标伪元素与根标记。
-   * - 普通站点裁剪 root 快照；ChatGPT 新版页面裁剪命名快照 gh-page（root 上 clip-path 会被页面命名槽位静默忽略）
-   * - expand（浅 -> 深）裁剪 ::view-transition-new(...)；shrink（深 -> 浅）裁剪 ::view-transition-old(...)
+   * 准备 View Transition 的目标伪元素与根/Shadow Host 冻结标记。
+   * - 通过 html[data-gh-vt] 将宿主页所有子元素 view-transition-name 归零并锁定 root 唯一视口槽位
+   * - 同步标记 Shadow Host[data-gh-vt="1"]，冻结面板与设置弹窗内的 CSS transition 及循环动画
+   * - expand（浅 -> 深）裁剪 ::view-transition-new(root)；shrink（深 -> 浅）裁剪 ::view-transition-old(root)
    */
   private prepareTransitionSnapshotTarget(direction: ThemeTransitionDirection): {
     pseudoElement: string
   } {
-    const isChatGPT = this.adapter?.getSiteId() === SITE_IDS.CHATGPT && Boolean(document.body)
-    const snapshotName = isChatGPT ? "gh-page" : "root"
     const phase = direction === "shrink" ? "old" : "new"
-
-    if (isChatGPT && document.body) {
-      if (this.savedBodyViewTransitionName === null) {
-        this.savedBodyViewTransitionName =
-          document.body.style.getPropertyValue("view-transition-name")
-      }
-      document.body.style.setProperty("view-transition-name", "gh-page")
-    }
-
-    document.documentElement.dataset.ghVt = `${direction}-${isChatGPT ? "page" : "root"}`
+    document.documentElement.setAttribute(THEME_TRANSITION_ATTR, direction)
+    this.setShadowHostsTransitionActive(true)
 
     return {
-      pseudoElement: `::view-transition-${phase}(${snapshotName})`,
+      pseudoElement: `::view-transition-${phase}(root)`,
+    }
+  }
+
+  private waitWithTimeout(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = () => {
+        if (settled) return
+        settled = true
+        window.clearTimeout(timer)
+        resolve()
+      }
+      const timer = window.setTimeout(finish, timeoutMs)
+      promise.then(finish, finish)
+    })
+  }
+
+  /**
+   * 针对依赖 StorageEvent 异步更新 DOM 的站点（如元宝），在 View Transition 回调内
+   * 短暂等待宿主页 DOM 切换至目标模式（已匹配时 0ms 立即返回，超时自动兜底）。
+   */
+  private waitForHostThemeMode(targetMode: ThemeMode, timeoutMs: number): Promise<void> {
+    const getObservedMode = () => this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
+
+    if (getObservedMode() === targetMode) {
+      return Promise.resolve()
+    }
+
+    return new Promise((resolve) => {
+      let settled = false
+      let observer: MutationObserver | null = null
+      const finish = () => {
+        if (settled) return
+        settled = true
+        observer?.disconnect()
+        window.clearTimeout(timer)
+        resolve()
+      }
+      const timer = window.setTimeout(finish, timeoutMs)
+
+      if (typeof MutationObserver === "function") {
+        observer = new MutationObserver(() => {
+          if (getObservedMode() === targetMode) {
+            finish()
+          }
+        })
+        observer.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+        })
+        if (document.body) {
+          observer.observe(document.body, {
+            attributes: true,
+            attributeFilter: ["class", "data-theme", "style"],
+          })
+        }
+      }
+    })
+  }
+
+  private async runHostSyncWithoutTransition(
+    targetMode: ThemeMode,
+    preference: ThemePreference,
+  ): Promise<void> {
+    if (this.getEffectiveThemeTransitionMode() !== "async-ui") {
+      await this.syncHostTheme(targetMode, preference)
+      return
+    }
+
+    const wasMonitoring = Boolean(this.hostThemeObserver || this.storageListener)
+    if (wasMonitoring) {
+      this.stopThemeMonitoring()
+    }
+    try {
+      await this.waitWithTimeout(
+        this.syncHostTheme(targetMode, preference),
+        ASYNC_UI_THEME_SYNC_TIMEOUT_MS,
+      )
+    } finally {
+      if (wasMonitoring) {
+        this.skipNextDetection = true
+        this.startThemeMonitoring()
+      }
+    }
+  }
+
+  private getEffectiveThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    if (!this.isHostThemeSyncActive()) return "sync"
+    return this.adapter?.getThemeTransitionMode() ?? "sync"
+  }
+
+  private applyPresetOverride(targetMode: ThemeMode, presetId?: string) {
+    if (!presetId) return
+    if (targetMode === "dark") {
+      this.darkPresetId = presetId
+    } else {
+      this.lightPresetId = presetId
     }
   }
 
   /**
    * 统一执行带圆形过渡的主题切换：
-   * - 切换到深色（targetMode === "dark"）：从点击点向外圆形扩散新深色界面（ease-in）
-   * - 切换到浅色（targetMode === "light"）：将旧深色快照向点击点圆形收缩（ease-out），类似 Telegram 效果
+   * - 切换到深色（targetMode === "dark"）：从点击点向外圆形扩散新深色界面
+   * - 切换到浅色（targetMode === "light"）：将旧深色快照向点击点圆形收缩
+   * - async-ui 站点（如 Gemini Enterprise / ChatGLM）：跳过全屏快照冻结，等待异步 UI 切换完成后再恢复监听
    */
   private async applyWithTransition(
-    action: () => void,
+    action: () => Promise<void> | void,
     targetMode: ThemeMode,
     event?: ThemeTransitionOrigin,
   ): Promise<{ animated: boolean; superseded: boolean }> {
@@ -1220,17 +1484,23 @@ ${cssVars}
     this.cancelTransitionAnimations()
     const { x, y } = this.getTransitionOrigin(event)
 
-    document.documentElement.style.setProperty("--theme-x", `${x}%`)
-    document.documentElement.style.setProperty("--theme-y", `${y}%`)
+    document.documentElement.style.setProperty("--theme-x", `${x}px`)
+    document.documentElement.style.setProperty("--theme-y", `${y}px`)
 
-    // 暂停 MutationObserver，防止在 View Transition 期间触发额外的 DOM 修改
+    // 暂停 MutationObserver，防止在 View Transition / 异步切换期间触发误判回写
     this.stopThemeMonitoring()
 
+    const transitionMode = this.getEffectiveThemeTransitionMode()
     let animated = false
     try {
-      const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      if (!document.startViewTransition || prefersReducedMotion) {
-        action()
+      const prefersReducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      if (!document.startViewTransition || prefersReducedMotion || transitionMode === "async-ui") {
+        const result = action()
+        if (result && typeof result.then === "function") {
+          await this.waitWithTimeout(result, ASYNC_UI_THEME_SYNC_TIMEOUT_MS)
+        }
       } else {
         const isShrink = targetMode === "light"
         const direction: ThemeTransitionDirection = isShrink ? "shrink" : "expand"
@@ -1238,11 +1508,18 @@ ${cssVars}
 
         let transition: ViewTransition | null = null
         try {
-          transition = document.startViewTransition(() => {
-            action()
-          })
+          transition = document.startViewTransition(
+            transitionMode === "event"
+              ? async () => {
+                  void action()
+                  await this.waitForHostThemeMode(targetMode, EVENT_THEME_SYNC_TIMEOUT_MS)
+                }
+              : () => {
+                  void action()
+                },
+          )
         } catch {
-          action()
+          void action()
         }
 
         if (transition) {
@@ -1251,30 +1528,31 @@ ${cssVars}
             .then(() => {
               if (currentTransitionId !== this.transitionId) return
 
-              const originX = (x / 100) * window.innerWidth
-              const originY = (y / 100) * window.innerHeight
-              const right = window.innerWidth - originX
-              const bottom = window.innerHeight - originY
-              const maxRadius = Math.hypot(Math.max(originX, right), Math.max(originY, bottom))
+              const right = window.innerWidth - x
+              const bottom = window.innerHeight - y
+              const maxRadius = Math.hypot(Math.max(x, right), Math.max(y, bottom))
 
-              const collapsedCircle = `circle(0px at ${x}% ${y}%)`
-              const expandedCircle = `circle(${maxRadius}px at ${x}% ${y}%)`
+              const collapsedCircle = `circle(0px at ${x}px ${y}px)`
+              const expandedCircle = `circle(${maxRadius}px at ${x}px ${y}px)`
               const clipPath = isShrink
                 ? [expandedCircle, collapsedCircle]
                 : [collapsedCircle, expandedCircle]
 
               this.cancelTransitionAnimations()
-              this.activeTransitionAnimation = document.documentElement.animate(
+              const animation = document.documentElement.animate(
                 {
                   clipPath,
                 },
                 {
-                  duration: 500,
-                  easing: isShrink ? "ease-out" : "ease-in",
+                  duration: THEME_TRANSITION_DURATION_MS,
+                  easing: isShrink
+                    ? THEME_TRANSITION_SHRINK_EASING
+                    : THEME_TRANSITION_EXPAND_EASING,
                   pseudoElement: transitionTarget.pseudoElement,
                   fill: "forwards",
                 },
               )
+              this.transitionAnimations.add(animation)
             })
             .catch(() => {
               // 忽略被中断或跳过的过渡
@@ -1304,26 +1582,30 @@ ${cssVars}
   private async switchToMode(
     nextMode: ThemeMode,
     event?: ThemeTransitionOrigin,
-  ): Promise<{ mode: ThemeMode; animated: boolean }> {
+    options?: ThemeSetModeOptions,
+  ): Promise<{ mode: ThemeMode; animated: boolean; superseded?: boolean }> {
     this.preference = nextMode
 
     const { animated, superseded } = await this.applyWithTransition(
       () => {
-        this.syncHostTheme(nextMode, nextMode)
+        this.applyPresetOverride(nextMode, options?.presetId)
+        return this.syncHostTheme(nextMode, nextMode)
       },
       nextMode,
       event,
     )
 
     if (superseded) {
-      return { mode: this.mode, animated }
+      return { mode: this.mode, animated, superseded: true }
     }
 
     this.emitChange()
-    if (this.onModeChange) {
-      this.onModeChange(nextMode, this.preference)
+    if (options?.skipOnModeChange) {
+      this.clearPendingModeChange()
+    } else {
+      this.scheduleModeChangeNotification(nextMode, this.preference, animated)
     }
-    return { mode: nextMode, animated }
+    return { mode: nextMode, animated, superseded: false }
   }
 
   /**
@@ -1345,15 +1627,16 @@ ${cssVars}
   /**
    * 设置主题模式（绝对操作）
    * 与 toggle() 不同，此方法明确指定目标模式，无论调用多少次结果都是确定的
-   * 如果当前已是目标模式，则不做任何操作
    * @param targetMode 目标模式
    * @param event 可选的鼠标事件，用于确定动画中心
-   * @returns 包含最终模式和是否触发了动画
+   * @param options 可选预置覆盖与持久化控制
+   * @returns 包含最终模式、是否触发了动画以及是否被后续切换取代
    */
   async setMode(
     targetMode: ThemePreference,
     event?: ThemeTransitionOrigin,
-  ): Promise<{ mode: ThemeMode; animated: boolean }> {
+    options?: ThemeSetModeOptions,
+  ): Promise<{ mode: ThemeMode; animated: boolean; superseded?: boolean }> {
     const normalizedPreference: ThemePreference =
       targetMode === "system" ? "system" : targetMode === "dark" ? "dark" : "light"
 
@@ -1367,44 +1650,56 @@ ${cssVars}
       if (shouldAnimate) {
         const result = await this.applyWithTransition(
           () => {
-            this.syncHostTheme(resolved, "system")
+            this.applyPresetOverride(resolved, options?.presetId)
+            return this.syncHostTheme(resolved, "system")
           },
           resolved,
           event,
         )
         animated = result.animated
         if (result.superseded) {
-          return { mode: this.mode, animated }
+          return { mode: this.mode, animated, superseded: true }
         }
       } else {
-        this.syncHostTheme(resolved, "system")
+        this.applyPresetOverride(resolved, options?.presetId)
+        await this.runHostSyncWithoutTransition(resolved, "system")
       }
       if (modeChanged) {
         this.mode = resolved
         this.emitChange()
       }
-      if (this.onModeChange) {
-        this.onModeChange(resolved, this.preference)
+      if (options?.skipOnModeChange) {
+        this.clearPendingModeChange()
+      } else {
+        this.scheduleModeChangeNotification(resolved, this.preference, animated)
       }
-      return { mode: resolved, animated }
+      return { mode: resolved, animated, superseded: false }
     }
 
     const currentMode = this.isHostThemeSyncActive()
       ? this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
       : this.mode
 
-    // 如果已经是目标模式，仅更新偏好
+    // 如果已经是目标模式，仅按需更新预置与偏好，同模式同偏好时不重复同步宿主页
     if (currentMode === normalizedPreference) {
+      const preferenceChanged = this.preference !== normalizedPreference
       this.preference = normalizedPreference
-      this.syncHostTheme(normalizedPreference, normalizedPreference)
-      if (this.onModeChange) {
-        this.onModeChange(normalizedPreference, this.preference)
+      this.applyPresetOverride(normalizedPreference, options?.presetId)
+      if (preferenceChanged) {
+        await this.runHostSyncWithoutTransition(normalizedPreference, normalizedPreference)
+      } else {
+        this.syncPluginUiTheme(normalizedPreference)
       }
-      return { mode: normalizedPreference, animated: false }
+      if (options?.skipOnModeChange) {
+        this.clearPendingModeChange()
+      } else {
+        this.scheduleModeChangeNotification(normalizedPreference, this.preference, false)
+      }
+      return { mode: normalizedPreference, animated: false, superseded: false }
     }
 
     // 否则执行切换动画
-    return this.switchToMode(normalizedPreference, event)
+    return this.switchToMode(normalizedPreference, event, options)
   }
 
   /**
@@ -1453,7 +1748,9 @@ ${cssVars}
    */
   destroy() {
     this.transitionId++
+    this.flushPendingModeChange()
     this.cleanupTransitionSnapshotTarget()
+    this.flushPendingThemeCache()
     this.stopThemeMonitoring()
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("ophel:shadowHostMounted", this.handleShadowHostMounted)

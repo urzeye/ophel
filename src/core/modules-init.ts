@@ -553,7 +553,11 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   const siteSettingsKey = adapter.getSiteSettingsKey()
   // 使用 initCoreModules 初始化各模块时所用的 ctx.settings 作为差量基线，避免异步初始化窗口内漏掉变更
   const initialSettings = ctx.settings
+  const initialSiteTheme = getSiteTheme(initialSettings, siteSettingsKey)
   let lastLanguage = initialSettings.language
+  let lastSyncNativePageTheme = initialSettings.theme?.syncNativePageTheme ?? true
+  let lastLightStyleId = initialSiteTheme.lightStyleId || "google-gradient"
+  let lastDarkStyleId = initialSiteTheme.darkStyleId || "classic-dark"
   let lastPageWidthKey = JSON.stringify(getSitePageWidth(initialSettings, siteSettingsKey))
   let lastUserQueryWidthKey = JSON.stringify(
     getSiteUserQueryWidth(initialSettings, siteSettingsKey),
@@ -570,6 +574,18 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   let lastAutoHideInputEnabled =
     Boolean(adapter.getAutoHideInputConfig()) &&
     getSiteAutoHideInput(initialSettings, siteSettingsKey).enabled
+  let lastModelLockKey = JSON.stringify(getSiteModelLock(initialSettings, siteSettingsKey))
+  let lastPreventAutoScroll = Boolean(initialSettings.panel?.preventAutoScroll)
+  let lastMarkdownFixEnabled = getSiteMarkdownFix(initialSettings, siteId)
+  let lastAIStudioRemoveWatermark = Boolean(initialSettings.aistudio?.removeWatermark)
+  let lastContentWatermarkRemoval = Boolean(initialSettings.content?.watermarkRemoval)
+  let lastTabKey = JSON.stringify(initialSettings.tab)
+  let lastUsageMonitorKey = JSON.stringify(initialSettings.usageMonitor)
+  let lastReadingHistoryKey = JSON.stringify(initialSettings.readingHistory)
+  let lastContentKey = JSON.stringify(initialSettings.content)
+  let lastUserQueryMarkdownEnabled = Boolean(initialSettings.content?.userQueryMarkdown)
+  let lastAssistantMermaidEnabled = isAssistantMermaidEnabled(initialSettings)
+  let lastChatGptKey = JSON.stringify(initialSettings.chatgpt)
 
   const handleSettingsUpdate = (newSettings: Settings) => {
     // 异步初始化期间适配器可能已被停用或切换，过期上下文不得再重建或更新模块
@@ -585,13 +601,18 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     // 1. Theme Manager - 只更新覆盖 CSS 与主题预置（不在此调用 applyModePreference 避免跨页反写回退）
     const newSiteTheme = getSiteTheme(newSettings, siteSettingsKey)
     if (newSiteTheme && modules.themeManager) {
-      modules.themeManager.setNativeThemeOverrideEnabled(
-        newSettings.theme?.syncNativePageTheme ?? true,
-      )
-      modules.themeManager.setPresets(
-        newSiteTheme.lightStyleId || "google-gradient",
-        newSiteTheme.darkStyleId || "classic-dark",
-      )
+      const nextSyncNativePageTheme = newSettings.theme?.syncNativePageTheme ?? true
+      if (nextSyncNativePageTheme !== lastSyncNativePageTheme) {
+        lastSyncNativePageTheme = nextSyncNativePageTheme
+        modules.themeManager.setNativeThemeOverrideEnabled(nextSyncNativePageTheme)
+      }
+      const nextLightStyleId = newSiteTheme.lightStyleId || "google-gradient"
+      const nextDarkStyleId = newSiteTheme.darkStyleId || "classic-dark"
+      if (nextLightStyleId !== lastLightStyleId || nextDarkStyleId !== lastDarkStyleId) {
+        lastLightStyleId = nextLightStyleId
+        lastDarkStyleId = nextDarkStyleId
+        modules.themeManager.setPresets(nextLightStyleId, nextDarkStyleId)
+      }
     }
 
     // 2. Layout Manager update（minimal 站点允许主题与布局）
@@ -681,83 +702,122 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
 
     // 3. Model Locker update
     const newModelConfig = getSiteModelLock(newSettings, siteSettingsKey)
-    if (newModelConfig && modules.modelLocker) {
-      modules.modelLocker.updateConfig(newModelConfig)
+    const nextModelLockKey = JSON.stringify(newModelConfig)
+    if (nextModelLockKey !== lastModelLockKey) {
+      lastModelLockKey = nextModelLockKey
+      if (newModelConfig && modules.modelLocker) {
+        modules.modelLocker.updateConfig(newModelConfig)
+      }
     }
 
     // 4. Scroll Lock update
-    if (newSettings && modules.scrollLockManager) {
-      updateCoreModule(modules.scrollLockManager, newSettings)
+    const nextPreventAutoScroll = Boolean(newSettings?.panel?.preventAutoScroll)
+    if (nextPreventAutoScroll !== lastPreventAutoScroll) {
+      lastPreventAutoScroll = nextPreventAutoScroll
+      if (newSettings && modules.scrollLockManager) {
+        updateCoreModule(modules.scrollLockManager, newSettings)
+      }
     }
 
     // 5. Markdown Fix update
-    const config = adapter.getMarkdownFixerConfig()
     const markdownFixEnabled = getSiteMarkdownFix(newSettings, siteId)
-
-    if (config && markdownFixEnabled) {
-      if (!modules.markdownFixer) {
-        modules.markdownFixer = new MarkdownFixer(config)
+    if (markdownFixEnabled !== lastMarkdownFixEnabled) {
+      lastMarkdownFixEnabled = markdownFixEnabled
+      const config = adapter.getMarkdownFixerConfig()
+      if (config && markdownFixEnabled) {
+        if (!modules.markdownFixer) {
+          modules.markdownFixer = new MarkdownFixer(config)
+        }
+        modules.markdownFixer.start()
+      } else {
+        modules.markdownFixer?.stop()
       }
-      modules.markdownFixer.start()
-    } else {
-      modules.markdownFixer?.stop()
     }
 
     // 6. Watermark Remover update
-    if (newSettings) syncWatermarkRemover(newSettings, siteId)
+    const nextAIStudioRemoveWatermark = Boolean(newSettings?.aistudio?.removeWatermark)
+    const nextContentWatermarkRemoval = Boolean(newSettings?.content?.watermarkRemoval)
+    if (
+      nextAIStudioRemoveWatermark !== lastAIStudioRemoveWatermark ||
+      nextContentWatermarkRemoval !== lastContentWatermarkRemoval
+    ) {
+      lastAIStudioRemoveWatermark = nextAIStudioRemoveWatermark
+      lastContentWatermarkRemoval = nextContentWatermarkRemoval
+      if (newSettings) syncWatermarkRemover(newSettings, siteId)
+    }
 
     // 7. Tab Manager update
-    if (newSettings?.tab) {
-      if (modules.tabManager) {
-        modules.tabManager.updateSettings(newSettings.tab)
-      } else {
-        modules.tabManager = new TabManager(adapter, newSettings.tab)
-        modules.tabManager.start()
+    const nextTabKey = JSON.stringify(newSettings?.tab)
+    if (nextTabKey !== lastTabKey) {
+      lastTabKey = nextTabKey
+      if (newSettings?.tab) {
+        if (modules.tabManager) {
+          modules.tabManager.updateSettings(newSettings.tab)
+        } else {
+          modules.tabManager = new TabManager(adapter, newSettings.tab)
+          modules.tabManager.start()
+        }
       }
     }
 
     // 8. Usage Counter update
-    if (newSettings?.usageMonitor) {
-      if (modules.usageCounterManager) {
-        modules.usageCounterManager.updateSettings(newSettings.usageMonitor)
-      } else {
-        modules.usageCounterManager = new UsageCounterManager(
-          adapter,
-          newSettings.usageMonitor,
-          siteId,
-        )
-        modules.usageCounterManager.start()
+    const nextUsageMonitorKey = JSON.stringify(newSettings?.usageMonitor)
+    if (nextUsageMonitorKey !== lastUsageMonitorKey) {
+      lastUsageMonitorKey = nextUsageMonitorKey
+      if (newSettings?.usageMonitor) {
+        if (modules.usageCounterManager) {
+          modules.usageCounterManager.updateSettings(newSettings.usageMonitor)
+        } else {
+          modules.usageCounterManager = new UsageCounterManager(
+            adapter,
+            newSettings.usageMonitor,
+            siteId,
+          )
+          modules.usageCounterManager.start()
+        }
       }
     }
 
     // 9. Reading History update
-    if (newSettings?.readingHistory) {
-      if (modules.readingHistoryManager) {
-        modules.readingHistoryManager.updateSettings(newSettings.readingHistory)
-      } else if (
-        newSettings.readingHistory.persistence &&
-        adapter.hasFeatureCapability("reading-history")
-      ) {
-        modules.readingHistoryManager = new ReadingHistoryManager(
-          adapter,
-          newSettings.readingHistory,
-        )
-        modules.readingHistoryManager.startRecording()
+    const nextReadingHistoryKey = JSON.stringify(newSettings?.readingHistory)
+    if (nextReadingHistoryKey !== lastReadingHistoryKey) {
+      lastReadingHistoryKey = nextReadingHistoryKey
+      if (newSettings?.readingHistory) {
+        if (modules.readingHistoryManager) {
+          modules.readingHistoryManager.updateSettings(newSettings.readingHistory)
+        } else if (
+          newSettings.readingHistory.persistence &&
+          adapter.hasFeatureCapability("reading-history")
+        ) {
+          modules.readingHistoryManager = new ReadingHistoryManager(
+            adapter,
+            newSettings.readingHistory,
+          )
+          modules.readingHistoryManager.startRecording()
+        }
       }
     }
 
     // 10. Copy Manager update
-    if (newSettings?.content) {
-      if (modules.copyManager) {
-        modules.copyManager.updateSettings(newSettings.content)
-      } else {
-        modules.copyManager = new CopyManager(newSettings.content, adapter)
-        if (newSettings.content.formulaCopy) modules.copyManager.initFormulaCopy()
-        if (newSettings.content.tableCopy) modules.copyManager.initTableCopy()
+    const nextContentKey = JSON.stringify(newSettings?.content)
+    if (nextContentKey !== lastContentKey) {
+      lastContentKey = nextContentKey
+      if (newSettings?.content) {
+        if (modules.copyManager) {
+          modules.copyManager.updateSettings(newSettings.content)
+        } else {
+          modules.copyManager = new CopyManager(newSettings.content, adapter)
+          if (newSettings.content.formulaCopy) modules.copyManager.initFormulaCopy()
+          if (newSettings.content.tableCopy) modules.copyManager.initTableCopy()
+        }
       }
+    }
 
-      // 11. User Query Markdown Renderer update
-      if (newSettings.content.userQueryMarkdown) {
+    // 11. User Query Markdown Renderer update
+    const nextUserQueryMarkdownEnabled = Boolean(newSettings?.content?.userQueryMarkdown)
+    if (nextUserQueryMarkdownEnabled !== lastUserQueryMarkdownEnabled) {
+      lastUserQueryMarkdownEnabled = nextUserQueryMarkdownEnabled
+      if (nextUserQueryMarkdownEnabled) {
         if (modules.userQueryMarkdownRenderer) {
           modules.userQueryMarkdownRenderer.updateSettings(true)
         } else {
@@ -769,20 +829,28 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 12. Assistant Mermaid Renderer update
-    initAssistantMermaidRenderer({
-      adapter,
-      settings: newSettings,
-      siteId,
-      isStale: ctx.isStale,
-    })
+    const nextAssistantMermaidEnabled = isAssistantMermaidEnabled(newSettings)
+    if (nextAssistantMermaidEnabled !== lastAssistantMermaidEnabled) {
+      lastAssistantMermaidEnabled = nextAssistantMermaidEnabled
+      initAssistantMermaidRenderer({
+        adapter,
+        settings: newSettings,
+        siteId,
+        isStale: ctx.isStale,
+      })
+    }
 
     // 13. ChatGPT 长对话渲染性能优化 update
-    if (siteId === SITE_IDS.CHATGPT && newSettings?.chatgpt) {
-      if (modules.chatgptPerfManager) {
-        modules.chatgptPerfManager.update(newSettings.chatgpt)
-      } else {
-        modules.chatgptPerfManager = new ChatGptPerfManager(adapter, newSettings.chatgpt)
-        modules.chatgptPerfManager.start()
+    const nextChatGptKey = JSON.stringify(newSettings?.chatgpt)
+    if (nextChatGptKey !== lastChatGptKey) {
+      lastChatGptKey = nextChatGptKey
+      if (siteId === SITE_IDS.CHATGPT && newSettings?.chatgpt) {
+        if (modules.chatgptPerfManager) {
+          modules.chatgptPerfManager.update(newSettings.chatgpt)
+        } else {
+          modules.chatgptPerfManager = new ChatGptPerfManager(adapter, newSettings.chatgpt)
+          modules.chatgptPerfManager.start()
+        }
       }
     }
   }

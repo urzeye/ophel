@@ -251,7 +251,10 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   const [anchorTapId, setAnchorTapId] = useState(0)
   const [scrollTopTapId, setScrollTopTapId] = useState(0)
   const [scrollBottomTapId, setScrollBottomTapId] = useState(0)
-  const [themeTapId, setThemeTapId] = useState(0)
+  const themeTapRef = useRef<HTMLSpanElement | null>(null)
+  const prevThemeModeRef = useRef(themeMode)
+  const themeTapRafRef = useRef<number | null>(null)
+  const themeTapTimerRef = useRef<number | null>(null)
 
   // prefers-reduced-motion 下 animation 为 none，不会触发 animationend；用 timeout 充当兜底重置
   useEffect(() => {
@@ -272,11 +275,62 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     return () => clearTimeout(timer)
   }, [scrollBottomTapId])
 
+  // 在主题模式真正翻转（View Transition 结束后图标太阳/月亮切换）时触发轻倾反馈，
+  // 避免点击瞬间同步重渲染 + key 卸载重建 SVG 抢占快照准备帧
   useEffect(() => {
-    if (themeTapId === 0) return
-    const timer = setTimeout(() => setThemeTapId(0), 400)
-    return () => clearTimeout(timer)
-  }, [themeTapId])
+    const prevMode = prevThemeModeRef.current
+    prevThemeModeRef.current = themeMode
+    if (prevMode === undefined || prevMode === themeMode) return
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return
+    }
+    const el = themeTapRef.current
+    if (!el) return
+
+    if (themeTapRafRef.current !== null) {
+      window.cancelAnimationFrame(themeTapRafRef.current)
+      themeTapRafRef.current = null
+    }
+    if (themeTapTimerRef.current !== null) {
+      window.clearTimeout(themeTapTimerRef.current)
+      themeTapTimerRef.current = null
+    }
+
+    const startTilt = () => {
+      el.classList.add("is-tapping")
+      themeTapTimerRef.current = window.setTimeout(() => {
+        themeTapTimerRef.current = null
+        el.classList.remove("is-tapping")
+      }, 420)
+    }
+
+    if (el.classList.contains("is-tapping")) {
+      el.classList.remove("is-tapping")
+      themeTapRafRef.current = window.requestAnimationFrame(() => {
+        themeTapRafRef.current = null
+        startTilt()
+      })
+    } else {
+      startTilt()
+    }
+  }, [themeMode])
+
+  useEffect(() => {
+    return () => {
+      if (themeTapRafRef.current !== null) {
+        window.cancelAnimationFrame(themeTapRafRef.current)
+        themeTapRafRef.current = null
+      }
+      if (themeTapTimerRef.current !== null) {
+        window.clearTimeout(themeTapTimerRef.current)
+        themeTapTimerRef.current = null
+      }
+    }
+  }, [])
 
   // 悬浮隐藏状态
   const [_isHovered, setIsHovered] = useState(false)
@@ -814,7 +868,6 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     anchor: handleAnchorClick,
     theme: (e) => {
       e?.stopPropagation()
-      setThemeTapId((id) => id + 1)
       const button = e?.currentTarget
       if (button) {
         onThemeToggle?.(getButtonCenter(button))
@@ -964,9 +1017,15 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
             </span>
           ) : id === "theme" ? (
             <span
-              key={themeTapId}
-              className={`theme-tap${themeTapId > 0 ? " is-tapping" : ""}`}
-              onAnimationEnd={() => setThemeTapId(0)}
+              ref={themeTapRef}
+              className="theme-tap"
+              onAnimationEnd={(event) => {
+                if (themeTapTimerRef.current !== null) {
+                  window.clearTimeout(themeTapTimerRef.current)
+                  themeTapTimerRef.current = null
+                }
+                event.currentTarget.classList.remove("is-tapping")
+              }}
               style={{ display: "flex" }}>
               {icon}
             </span>

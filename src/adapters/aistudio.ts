@@ -45,6 +45,7 @@ import {
 import { t } from "~utils/i18n"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
 import { isApiOutlineStale, shouldAttemptApiOutlineFetch } from "~utils/outline-api-source"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 import {
   alignScrollTop,
   settleVirtualScroll,
@@ -4544,8 +4545,9 @@ export class AIStudioAdapter extends SiteAdapter {
       // 更新主题设置
       pref.theme = targetMode
 
+      const nextPrefValue = JSON.stringify(pref)
       // 写回 localStorage
-      localStorage.setItem("aiStudioUserPreference", JSON.stringify(pref))
+      localStorage.setItem("aiStudioUserPreference", nextPrefValue)
 
       // AI Studio 使用 Angular Material，尝试更新 body 类名
       // Angular Material 主题类通常在 body 上：mat-app-background, dark-theme 等
@@ -4561,22 +4563,24 @@ export class AIStudioAdapter extends SiteAdapter {
       // 更新 color-scheme
       body.style.colorScheme = targetMode
 
-      // 触发 storage 事件（Angular 可能监听这个事件）
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: "aiStudioUserPreference",
-          newValue: JSON.stringify(pref),
-          storageArea: localStorage,
-        }),
-      )
+      // 触发 storage 与 Angular themechange 事件（过渡窗口内延后至动画结束后派发，避免首帧全树变更检测）
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "aiStudioUserPreference",
+            newValue: nextPrefValue,
+            storageArea: localStorage,
+          }),
+        )
+      }, "storage:aiStudioUserPreference")
 
-      // 通知 Angular：尝试触发变更检测
-      // AI Studio 可能需要刷新页面才能完全应用主题
-      // 但我们先尝试无刷新方式
-      const appRoot = document.querySelector(this.config.sitePrivateSelectors.themeEventTarget)
-      if (appRoot) {
-        appRoot.dispatchEvent(new CustomEvent("themechange", { detail: { theme: targetMode } }))
-      }
+      const eventTargetSelector = this.config.sitePrivateSelectors.themeEventTarget
+      runAfterThemeTransition(() => {
+        const appRoot = document.querySelector(eventTargetSelector)
+        if (appRoot) {
+          appRoot.dispatchEvent(new CustomEvent("themechange", { detail: { theme: targetMode } }))
+        }
+      }, "event:aistudio:themechange")
 
       return true
     } catch (error) {

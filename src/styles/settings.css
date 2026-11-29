@@ -7162,3 +7162,12 @@ html[data-theme="dark"] .about-sponsor-qr-alipay:hover {
   font-size: 12px;
   color: var(--gh-text-secondary, #6b7280);
 }
+
+/* Shadow DOM 主题过渡窗口内同步冻结设置弹窗内过渡与暂停循环动画，兼容 Firefox（不使用 :host-context） */
+:host([data-gh-vt]),
+:host([data-gh-vt]) *,
+:host([data-gh-vt]) *::before,
+:host([data-gh-vt]) *::after {
+  transition: none !important;
+  animation-play-state: paused !important;
+}
