@@ -1020,6 +1020,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
               ref={themeTapRef}
               className="theme-tap"
               onAnimationEnd={(event) => {
+                if (event.target !== event.currentTarget) return
                 if (themeTapTimerRef.current !== null) {
                   window.clearTimeout(themeTapTimerRef.current)
                   themeTapTimerRef.current = null

@@ -19,8 +19,10 @@ import { chromeStorageAdapter } from "./chrome-adapter"
 
 let isUpdatingFromStorage = false
 let skippedPersistWrites = 0
-// 记录本上下文最近一次写入 storage 的原始串，用于 chrome.storage.onChanged O(1) 跳过自回弹序列化
-let lastWrittenSettingsRaw: string | null = null
+// 有界记录本上下文最近发出的写入原始串，用于 chrome.storage.onChanged O(1) 跳过自回弹序列化
+// （支持同上下文短时间内连续多次 setSettings 产生的多个在途 onChanged，避免旧事件回滚新状态）
+const MAX_RECENT_SELF_WRITES = 16
+const recentSelfWrittenSettingsRaw: string[] = []
 export const SETTINGS_STORAGE_SCHEMA_VERSION = 1
 
 const releaseSkippedPersistWrite = () => {
@@ -67,20 +69,26 @@ const storageAdapter: StateStorage = {
       return
     }
     if (name === "settings") {
-      lastWrittenSettingsRaw = value
+      recentSelfWrittenSettingsRaw.push(value)
+      if (recentSelfWrittenSettingsRaw.length > MAX_RECENT_SELF_WRITES) {
+        recentSelfWrittenSettingsRaw.shift()
+      }
     }
     try {
       return await chromeStorageAdapter.setItem(name, value)
     } catch (error) {
-      if (name === "settings" && lastWrittenSettingsRaw === value) {
-        lastWrittenSettingsRaw = null
+      if (name === "settings") {
+        const failedIndex = recentSelfWrittenSettingsRaw.lastIndexOf(value)
+        if (failedIndex !== -1) {
+          recentSelfWrittenSettingsRaw.splice(failedIndex, 1)
+        }
       }
       throw error
     }
   },
   removeItem: async (name) => {
     if (name === "settings") {
-      lastWrittenSettingsRaw = null
+      recentSelfWrittenSettingsRaw.length = 0
     }
     return chromeStorageAdapter.removeItem(name)
   },
@@ -398,10 +406,16 @@ if (isExtension) {
     const newValue = changes.settings.newValue
     if (!newValue) return
     if (changes.settings.oldValue !== undefined && changes.settings.oldValue === newValue) return
-    // 命中本上下文刚写入的原始串时 O(1) 早退，省去 JSON.parse + normalizeSettings + sortedStringify
-    if (typeof newValue === "string" && newValue === lastWrittenSettingsRaw) return
-    // 收到来自其他上下文的新值时清空本地写入指纹，防止后续跨上下文改回旧值被误判为自回弹
-    lastWrittenSettingsRaw = null
+    // 命中本上下文最近发出的写入串时消费对应队列项并 O(1) 早退，省去 JSON.parse + normalize + sortedStringify
+    if (typeof newValue === "string") {
+      const matchedSelfWriteIndex = recentSelfWrittenSettingsRaw.indexOf(newValue)
+      if (matchedSelfWriteIndex !== -1) {
+        recentSelfWrittenSettingsRaw.splice(0, matchedSelfWriteIndex + 1)
+        return
+      }
+    }
+    // 收到来自其他上下文的新值时清空本地写入队列，防止后续跨上下文改回旧值被误判为自回弹
+    recentSelfWrittenSettingsRaw.length = 0
 
     try {
       // 解析 Zustand persist 格式的数据

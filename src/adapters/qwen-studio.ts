@@ -1902,7 +1902,12 @@ export class QwenAiAdapter extends SiteAdapter {
           }
         })
         .catch((error) => {
-          if (error instanceof DOMException && error.name === "AbortError") return
+          if (
+            controller.signal.aborted ||
+            (error as { name?: string } | null)?.name === "AbortError"
+          ) {
+            return
+          }
           console.warn("[QwenAiAdapter] toggleTheme remote persist failed:", error)
         })
         .finally(() => {

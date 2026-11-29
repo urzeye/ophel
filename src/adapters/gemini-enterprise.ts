@@ -68,6 +68,9 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
   private stealthSessionCount = 0
   private stealthCleanupTimer: ReturnType<typeof setTimeout> | null = null
   private stealthStyles = new Map<ParentNode, HTMLStyleElement>()
+  private knownMenuRoots = new Set<ShadowRoot>()
+  private themeToggleSeq = 0
+  private activeThemePollCancel: (() => void) | null = null
 
   private cloneWithoutSrOnly(element: Element): Element {
     const clone = element.cloneNode(true) as Element
@@ -1703,17 +1706,48 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
     this.stealthStyles.set(container, style)
   }
 
+  private injectStealthStyleChain(node: Node | null) {
+    let currentRoot: Node | null = node ? node.getRootNode() : null
+    while (currentRoot instanceof ShadowRoot) {
+      this.ensureStealthStyle(currentRoot)
+      this.knownMenuRoots.add(currentRoot)
+      currentRoot = currentRoot.host.getRootNode()
+    }
+  }
+
+  private injectStealthStylesForMountedMenus() {
+    try {
+      const menus = DOMToolkit.query(this.config.sitePrivateSelectors.themeMenu, {
+        all: true,
+        shadow: true,
+      }) as Element[]
+      for (const menu of menus) {
+        this.injectStealthStyleChain(menu)
+      }
+    } catch {
+      // 忽略菜单预扫描异常，依赖后续点击探测兜底
+    }
+  }
+
   private injectStealthStylesForAnchor(anchor: Element) {
     if (document.head) {
       this.ensureStealthStyle(document.head)
     }
 
-    // 沿设置按钮所在的 ShadowRoot 向上逐层注入（通常仅 2~4 层，O(1) 替代每帧全树 Shadow 递归）
-    let currentRoot: Node = anchor.getRootNode()
-    while (currentRoot instanceof ShadowRoot) {
-      this.ensureStealthStyle(currentRoot)
-      currentRoot = currentRoot.host.getRootNode()
+    // 1. 沿设置按钮所在的 ShadowRoot 向上逐层注入
+    this.injectStealthStyleChain(anchor)
+
+    // 2. 对历史上命中过的菜单 ShadowRoot 预先注入（清理已断连的节点防内存泄漏）
+    for (const root of Array.from(this.knownMenuRoots)) {
+      if (!root.host?.isConnected) {
+        this.knownMenuRoots.delete(root)
+        continue
+      }
+      this.ensureStealthStyle(root)
     }
+
+    // 3. 点击前做一次轻量菜单容器扫描（替代每帧 rAF 死循环），覆盖嵌套在 <md-menu> 或兄弟 ShadowRoot 的预挂载菜单
+    this.injectStealthStylesForMountedMenus()
   }
 
   private cleanupStealthStyles() {
@@ -1721,27 +1755,33 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
       style.remove()
     }
     this.stealthStyles.clear()
-    document.body?.classList.remove("gh-stealth-mode")
   }
 
   /**
    * 模拟点击原生设置切换主题 (针对 Gemini Enterprise)
-   * 通过按需向目标 ShadowRoot 链注入高优先级隐身样式替代每帧 rAF 全树遍历。
+   * 通过点击前一次性向已知/已挂载菜单 ShadowRoot 注入高优先级隐身样式替代每帧 rAF 全树遍历，
+   * 并用请求序号保护快速连点（复用已展开菜单，避免二次误点把菜单关掉）。
    * @param targetMode 目标主题模式
    */
   async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
+    const currentSeq = ++this.themeToggleSeq
+    // 立即中止前一次尚未结束的菜单轮询，防止并发轮询互相打架
+    const hadActivePoll = this.activeThemePollCancel !== null
+    this.activeThemePollCancel?.()
+    this.activeThemePollCancel = null
+
     if (this.stealthCleanupTimer !== null) {
       clearTimeout(this.stealthCleanupTimer)
       this.stealthCleanupTimer = null
     }
     this.stealthSessionCount++
-    document.body?.classList.add("gh-stealth-mode")
+    const canReuseOpenMenu = hadActivePoll || this.stealthSessionCount > 1
     if (document.head) {
       this.ensureStealthStyle(document.head)
     }
 
     try {
-      // 1. 找到并点击设置按钮
+      // 1. 查找设置按钮并预注入隐身样式
       const settingsBtn = DOMToolkit.query(this.config.sitePrivateSelectors.settingsButton, {
         shadow: true,
       }) as HTMLElement
@@ -1755,19 +1795,7 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
 
       this.injectStealthStylesForAnchor(settingsBtn)
 
-      if (typeof settingsBtn.click === "function") {
-        settingsBtn.click()
-      } else {
-        settingsBtn.dispatchEvent(
-          new MouseEvent("click", {
-            bubbles: true,
-            cancelable: true,
-            view: window,
-          }),
-        )
-      }
-
-      // 2. 等待菜单弹出并点击目标（优先在 settingsBtn 所在 root 局部查询，未命中再兜底全局 Shadow 查询）
+      // 2. 目标图标匹配与点击辅助（优先在 settingsBtn 所在 root 局部查询，未命中再兜底全局 Shadow 查询）
       const targetIcon =
         targetMode === "system" ? "computer" : targetMode === "dark" ? "dark_mode" : "light_mode"
       const settingsRoot = settingsBtn.getRootNode()
@@ -1781,10 +1809,7 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
               shadow: true,
             }) as Element | null)
           if (icon && icon.textContent?.trim() === targetIcon) {
-            const tabRoot = tab.getRootNode()
-            if (tabRoot instanceof ShadowRoot) {
-              this.ensureStealthStyle(tabRoot)
-            }
+            this.injectStealthStyleChain(tab)
             ;(tab as HTMLElement).click()
             return true
           }
@@ -1807,14 +1832,44 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
         return matchAndClickTab(tabs)
       }
 
+      // 快速连点重入时原生设置菜单已由前一次点击展开：先直接尝试命中目标选项，避免再次点击 settingsBtn 把菜单关掉
+      if (canReuseOpenMenu && findAndClickOption()) {
+        return true
+      }
+
+      if (typeof settingsBtn.click === "function") {
+        settingsBtn.click()
+      } else {
+        settingsBtn.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+          }),
+        )
+      }
+
       return await new Promise((resolve) => {
         let settled = false
         let attempts = 0
         let pollTimer: ReturnType<typeof setInterval> | null = null
+        let rafId: number | null = null
+        let initTimer: ReturnType<typeof setTimeout> | null = null
 
         const finish = (success: boolean) => {
           if (settled) return
           settled = true
+          if (this.activeThemePollCancel === cancelForSuperseded) {
+            this.activeThemePollCancel = null
+          }
+          if (rafId !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(rafId)
+            rafId = null
+          }
+          if (initTimer !== null) {
+            clearTimeout(initTimer)
+            initTimer = null
+          }
           if (pollTimer !== null) {
             clearInterval(pollTimer)
             pollTimer = null
@@ -1822,22 +1877,41 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
           resolve(success)
         }
 
+        const cancelForSuperseded = () => {
+          finish(false)
+        }
+        this.activeThemePollCancel = cancelForSuperseded
+
         const tryOnce = () => {
+          if (currentSeq !== this.themeToggleSeq) {
+            finish(false)
+            return
+          }
           attempts++
           if (findAndClickOption()) {
             finish(true)
             return
           }
+          // 若新弹出的菜单落在之前未挂载的新 ShadowRoot 中，顺手补注隐身样式
+          this.injectStealthStylesForMountedMenus()
           if (attempts >= 40) {
             console.error("[GeminiEnterpriseAdapter] Target theme option not found")
             finish(false)
-            // 超时未能命中目标选项时再次点击设置按钮关闭菜单
-            if (settingsBtn && typeof settingsBtn.click === "function") settingsBtn.click()
+            // 仅在仍为最新请求且超时未命中时再次点击设置按钮关闭菜单
+            if (
+              currentSeq === this.themeToggleSeq &&
+              settingsBtn &&
+              typeof settingsBtn.click === "function"
+            ) {
+              settingsBtn.click()
+            }
           }
         }
 
         // 先在下一帧立即探测（通常菜单 16~50ms 内即完成渲染），未命中再 50ms 轻轮询至 2s 超时
         const scheduleInitialProbe = () => {
+          rafId = null
+          initTimer = null
           if (settled) return
           tryOnce()
           if (!settled) {
@@ -1846,9 +1920,9 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
         }
 
         if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(scheduleInitialProbe)
+          rafId = requestAnimationFrame(scheduleInitialProbe)
         } else {
-          setTimeout(scheduleInitialProbe, 16)
+          initTimer = setTimeout(scheduleInitialProbe, 16)
         }
       })
     } finally {

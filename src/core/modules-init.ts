@@ -583,7 +583,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
   let lastUsageMonitorKey = JSON.stringify(initialSettings.usageMonitor)
   let lastReadingHistoryKey = JSON.stringify(initialSettings.readingHistory)
   let lastContentKey = JSON.stringify(initialSettings.content)
-  let lastUserQueryMarkdownEnabled = Boolean(initialSettings.content?.userQueryMarkdown)
+  let lastUserQueryMarkdownEnabled = initialSettings.content?.userQueryMarkdown ?? true
   let lastAssistantMermaidEnabled = isAssistantMermaidEnabled(initialSettings)
   let lastChatGptKey = JSON.stringify(initialSettings.chatgpt)
 
@@ -814,7 +814,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
     }
 
     // 11. User Query Markdown Renderer update
-    const nextUserQueryMarkdownEnabled = Boolean(newSettings?.content?.userQueryMarkdown)
+    const nextUserQueryMarkdownEnabled = newSettings?.content?.userQueryMarkdown ?? true
     if (nextUserQueryMarkdownEnabled !== lastUserQueryMarkdownEnabled) {
       lastUserQueryMarkdownEnabled = nextUserQueryMarkdownEnabled
       if (nextUserQueryMarkdownEnabled) {

@@ -98,6 +98,7 @@ const THEME_TRANSITION_EXPAND_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
 const THEME_TRANSITION_SHRINK_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
 const EVENT_THEME_SYNC_TIMEOUT_MS = 100
 const ASYNC_UI_THEME_SYNC_TIMEOUT_MS = 2200
+const ASYNC_UI_DOM_SETTLE_TIMEOUT_MS = 400
 
 export interface GlobalThemeManagerOptions {
   mode: ThemePreference | string
@@ -129,7 +130,10 @@ export class ThemeManager {
   private pendingModeChange: { mode: ThemeMode; preference: ThemePreference } | null = null
   private modeChangeTimer: number | null = null
   private skipNextDetection = false // 标志：跳过下一次主题检测，避免 toggle 后被 observer 立即反写
-  private transitionId = 0 // 递增过渡序号，防止快速连点时旧过渡的收尾清理干扰新过渡
+  private transitionId = 0 // 递增过渡序号，管 View Transition DOM 生命周期（防止旧过渡清理干扰新过渡）
+  private modeRequestId = 0 // 递增模式切换请求序号，与 transitionId 解耦（同模式快速路径也能取代旧请求）
+  private inFlightTargetMode: ThemeMode | null = null // 在途过渡的目标模式，供连点 toggle/setMode 及时感知
+  private activeHostModeWaitCancel: (() => void) | null = null // 当前等待宿主页 DOM 落位的取消句柄
   private transitionAnimations = new Set<Animation>() // 由 Ophel 创建的伪元素动画集合，替代全树 getAnimations({ subtree: true })
   private listeners: Set<Listener> = new Set() // 订阅者集合
   private systemMediaQuery: MediaQueryList | null = null
@@ -610,6 +614,10 @@ export class ThemeManager {
    * 这使得单一 ThemeManager 实例可以在扩展启动后，由 App.tsx 动态注册回调
    */
   setOnModeChange(callback: ThemeModeChangeCallback | undefined) {
+    // 若动画尾帧的延迟持久化尚未触发，在解绑或切换回调前同步冲刷，避免卸载/切路由时丢失状态
+    if (this.pendingModeChange && this.onModeChange && this.onModeChange !== callback) {
+      this.flushPendingModeChange()
+    }
     this.onModeChange = callback
   }
 
@@ -631,8 +639,14 @@ export class ThemeManager {
   applyModePreference(mode: ThemePreference | string) {
     const normalizedPreference: ThemePreference =
       mode === "system" ? "system" : mode === "dark" ? "dark" : "light"
+    this.modeRequestId++
+    this.clearPendingModeChange()
+    const nextMode = this.resolveMode(normalizedPreference)
+    if (this.inFlightTargetMode !== null || this.isTransitioning()) {
+      this.abortInFlightTransition()
+    }
     this.preference = normalizedPreference
-    this.mode = this.resolveMode(normalizedPreference)
+    this.mode = nextMode
     this.emitChange()
     if (this.preference === "system") {
       this.syncHostTheme(this.mode, "system")
@@ -1387,8 +1401,8 @@ ${cssVars}
   }
 
   /**
-   * 针对依赖 StorageEvent 异步更新 DOM 的站点（如元宝），在 View Transition 回调内
-   * 短暂等待宿主页 DOM 切换至目标模式（已匹配时 0ms 立即返回，超时自动兜底）。
+   * 针对依赖 StorageEvent 或异步 UI 更新 DOM 的站点（如元宝、Gemini Enterprise），
+   * 短暂等待宿主页 DOM 切换至目标模式（已匹配时 0ms 立即返回，被新过渡取代或超时自动兜底）。
    */
   private waitForHostThemeMode(targetMode: ThemeMode, timeoutMs: number): Promise<void> {
     const getObservedMode = () => this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
@@ -1397,16 +1411,22 @@ ${cssVars}
       return Promise.resolve()
     }
 
+    this.activeHostModeWaitCancel?.()
+
     return new Promise((resolve) => {
       let settled = false
       let observer: MutationObserver | null = null
       const finish = () => {
         if (settled) return
         settled = true
+        if (this.activeHostModeWaitCancel === finish) {
+          this.activeHostModeWaitCancel = null
+        }
         observer?.disconnect()
         window.clearTimeout(timer)
         resolve()
       }
+      this.activeHostModeWaitCancel = finish
       const timer = window.setTimeout(finish, timeoutMs)
 
       if (typeof MutationObserver === "function") {
@@ -1429,6 +1449,18 @@ ${cssVars}
     })
   }
 
+  private abortInFlightTransition(resumeMonitoring = true) {
+    this.transitionId++
+    this.inFlightTargetMode = null
+    this.activeHostModeWaitCancel?.()
+    this.activeHostModeWaitCancel = null
+    this.cleanupTransitionSnapshotTarget()
+    if (resumeMonitoring) {
+      this.skipNextDetection = true
+      this.startThemeMonitoring()
+    }
+  }
+
   private async runHostSyncWithoutTransition(
     targetMode: ThemeMode,
     preference: ThemePreference,
@@ -1447,6 +1479,7 @@ ${cssVars}
         this.syncHostTheme(targetMode, preference),
         ASYNC_UI_THEME_SYNC_TIMEOUT_MS,
       )
+      await this.waitForHostThemeMode(targetMode, ASYNC_UI_DOM_SETTLE_TIMEOUT_MS)
     } finally {
       if (wasMonitoring) {
         this.skipNextDetection = true
@@ -1473,7 +1506,7 @@ ${cssVars}
    * 统一执行带圆形过渡的主题切换：
    * - 切换到深色（targetMode === "dark"）：从点击点向外圆形扩散新深色界面
    * - 切换到浅色（targetMode === "light"）：将旧深色快照向点击点圆形收缩
-   * - async-ui 站点（如 Gemini Enterprise / ChatGLM）：跳过全屏快照冻结，等待异步 UI 切换完成后再恢复监听
+   * - async-ui 站点（如 Gemini Enterprise / ChatGLM）：跳过全屏快照冻结，等待异步 UI 切换与 DOM 落位后再恢复监听
    */
   private async applyWithTransition(
     action: () => Promise<void> | void,
@@ -1481,6 +1514,9 @@ ${cssVars}
     event?: ThemeTransitionOrigin,
   ): Promise<{ animated: boolean; superseded: boolean }> {
     const currentTransitionId = ++this.transitionId
+    this.inFlightTargetMode = targetMode
+    this.activeHostModeWaitCancel?.()
+    this.activeHostModeWaitCancel = null
     this.cancelTransitionAnimations()
     const { x, y } = this.getTransitionOrigin(event)
 
@@ -1497,9 +1533,17 @@ ${cssVars}
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches
       if (!document.startViewTransition || prefersReducedMotion || transitionMode === "async-ui") {
+        // 若此前中断了带快照的过渡，进入无快照分支前先移除残留的冻结标记
+        if (document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)) {
+          this.cleanupTransitionSnapshotTarget()
+        }
         const result = action()
         if (result && typeof result.then === "function") {
           await this.waitWithTimeout(result, ASYNC_UI_THEME_SYNC_TIMEOUT_MS)
+        }
+        if (transitionMode === "async-ui" && currentTransitionId === this.transitionId) {
+          // 点击菜单选项后宿主可能异步更新 colorScheme/class，短暂等待落位后再恢复 observer 防闪回
+          await this.waitForHostThemeMode(targetMode, ASYNC_UI_DOM_SETTLE_TIMEOUT_MS)
         }
       } else {
         const isShrink = targetMode === "light"
@@ -1572,6 +1616,7 @@ ${cssVars}
       return { animated, superseded }
     } finally {
       if (currentTransitionId === this.transitionId) {
+        this.inFlightTargetMode = null
         this.cleanupTransitionSnapshotTarget()
         this.skipNextDetection = true
         this.startThemeMonitoring()
@@ -1583,6 +1628,7 @@ ${cssVars}
     nextMode: ThemeMode,
     event?: ThemeTransitionOrigin,
     options?: ThemeSetModeOptions,
+    requestId = ++this.modeRequestId,
   ): Promise<{ mode: ThemeMode; animated: boolean; superseded?: boolean }> {
     this.preference = nextMode
 
@@ -1599,7 +1645,13 @@ ${cssVars}
       return { mode: this.mode, animated, superseded: true }
     }
 
+    // 物理过渡正常收尾（即便期间发生了不打断动画的同模式预置更新），仍需通知 UI 刷新 mode
     this.emitChange()
+
+    if (requestId !== this.modeRequestId) {
+      return { mode: this.mode, animated, superseded: true }
+    }
+
     if (options?.skipOnModeChange) {
       this.clearPendingModeChange()
     } else {
@@ -1613,11 +1665,12 @@ ${cssVars}
    * @param event 可选的鼠标事件，用于确定动画中心
    */
   async toggle(event?: ThemeTransitionOrigin): Promise<ThemeMode> {
-    // 检测当前宿主页状态：适配器读回优先，其次通用 DOM 检测
+    // 存在在途过渡时优先以在途目标为准，确保非宿主同步站点与异步站点连点可立刻反向切回
     const currentMode =
-      this.preference === "system" || !this.isHostThemeSyncActive()
+      this.inFlightTargetMode ??
+      (this.preference === "system" || !this.isHostThemeSyncActive()
         ? this.mode
-        : this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
+        : this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode())
     const nextMode: ThemeMode = currentMode === "dark" ? "light" : "dark"
 
     const { mode } = await this.switchToMode(nextMode, event)
@@ -1637,6 +1690,7 @@ ${cssVars}
     event?: ThemeTransitionOrigin,
     options?: ThemeSetModeOptions,
   ): Promise<{ mode: ThemeMode; animated: boolean; superseded?: boolean }> {
+    const requestId = ++this.modeRequestId
     const normalizedPreference: ThemePreference =
       targetMode === "system" ? "system" : targetMode === "dark" ? "dark" : "light"
 
@@ -1644,7 +1698,8 @@ ${cssVars}
       this.preference = "system"
       this.ensureSystemListener()
       const resolved = this.getSystemMode()
-      const modeChanged = this.mode !== resolved
+      const effectiveCurrentMode = this.inFlightTargetMode ?? this.mode
+      const modeChanged = effectiveCurrentMode !== resolved
       const shouldAnimate = Boolean(event) && modeChanged
       let animated = false
       if (shouldAnimate) {
@@ -1660,13 +1715,32 @@ ${cssVars}
         if (result.superseded) {
           return { mode: this.mode, animated, superseded: true }
         }
+        if (modeChanged) {
+          this.mode = resolved
+          this.emitChange()
+        }
+        if (requestId !== this.modeRequestId) {
+          return { mode: this.mode, animated, superseded: true }
+        }
       } else {
+        const abortedConflictingTransition =
+          this.inFlightTargetMode !== null && this.inFlightTargetMode !== resolved
+        if (abortedConflictingTransition) {
+          this.abortInFlightTransition(false)
+        }
         this.applyPresetOverride(resolved, options?.presetId)
         await this.runHostSyncWithoutTransition(resolved, "system")
-      }
-      if (modeChanged) {
-        this.mode = resolved
-        this.emitChange()
+        if (abortedConflictingTransition && requestId === this.modeRequestId) {
+          this.skipNextDetection = true
+          this.startThemeMonitoring()
+        }
+        if (requestId !== this.modeRequestId) {
+          return { mode: this.mode, animated: false, superseded: true }
+        }
+        if (this.inFlightTargetMode === null && this.mode !== resolved) {
+          this.mode = resolved
+          this.emitChange()
+        }
       }
       if (options?.skipOnModeChange) {
         this.clearPendingModeChange()
@@ -1676,11 +1750,13 @@ ${cssVars}
       return { mode: resolved, animated, superseded: false }
     }
 
-    const currentMode = this.isHostThemeSyncActive()
-      ? this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
-      : this.mode
+    const currentMode =
+      this.inFlightTargetMode ??
+      (this.isHostThemeSyncActive()
+        ? this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
+        : this.mode)
 
-    // 如果已经是目标模式，仅按需更新预置与偏好，同模式同偏好时不重复同步宿主页
+    // 如果已经是目标模式（含正在向该目标过渡中），仅按需更新预置与偏好，不打断在途过渡也不重复同步宿主页
     if (currentMode === normalizedPreference) {
       const preferenceChanged = this.preference !== normalizedPreference
       this.preference = normalizedPreference
@@ -1689,6 +1765,13 @@ ${cssVars}
         await this.runHostSyncWithoutTransition(normalizedPreference, normalizedPreference)
       } else {
         this.syncPluginUiTheme(normalizedPreference)
+      }
+      if (requestId !== this.modeRequestId) {
+        return { mode: this.mode, animated: false, superseded: true }
+      }
+      if (this.inFlightTargetMode === null && this.mode !== normalizedPreference) {
+        this.mode = normalizedPreference
+        this.emitChange()
       }
       if (options?.skipOnModeChange) {
         this.clearPendingModeChange()
@@ -1699,7 +1782,7 @@ ${cssVars}
     }
 
     // 否则执行切换动画
-    return this.switchToMode(normalizedPreference, event, options)
+    return this.switchToMode(normalizedPreference, event, options, requestId)
   }
 
   /**
@@ -1747,7 +1830,11 @@ ${cssVars}
    * 销毁，清理资源
    */
   destroy() {
+    this.modeRequestId++
     this.transitionId++
+    this.inFlightTargetMode = null
+    this.activeHostModeWaitCancel?.()
+    this.activeHostModeWaitCancel = null
     this.flushPendingModeChange()
     this.cleanupTransitionSnapshotTarget()
     this.flushPendingThemeCache()

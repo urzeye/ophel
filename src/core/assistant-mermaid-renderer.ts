@@ -495,18 +495,16 @@ export class AssistantMermaidRenderer {
 
     const handleThemeTransitionEnd = () => {
       if (!this.enabled) return
-      const shouldCheckTheme = this.pendingThemeRefresh
-      const shouldResumePending = this.deferredForThemeTransition
-      this.pendingThemeRefresh = false
-      this.deferredForThemeTransition = false
-      if (!shouldCheckTheme && !shouldResumePending) return
+      if (!this.pendingThemeRefresh && !this.deferredForThemeTransition) return
 
       this.scheduleAfterThemeTransition(() => {
         if (isThemeTransitionActive()) {
-          if (shouldCheckTheme) this.pendingThemeRefresh = true
-          if (shouldResumePending) this.deferredForThemeTransition = true
           return
         }
+        const shouldCheckTheme = this.pendingThemeRefresh
+        const shouldResumePending = this.deferredForThemeTransition
+        this.pendingThemeRefresh = false
+        this.deferredForThemeTransition = false
         if (shouldCheckTheme) {
           checkThemeChange()
         }

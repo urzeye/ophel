@@ -2,7 +2,7 @@
  * 外观主题页面
  * 包含：主题预置 | 自定义样式
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   AppearanceIcon,
@@ -573,6 +573,9 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
     [customStyles],
   )
 
+  // 追踪最新一次预置点击序号，防止 380ms 过渡在途时同色/跨色新点击后被早先挂起调用写回旧预置
+  const presetSelectSeqRef = useRef(0)
+
   // 选择浅色/深色预置：
   // - 同模式同偏好：直接 setPresets + 单次 setSettings，不触发无谓的 syncHostTheme
   // - 异色切换：通过 ThemeManager 原子预置覆盖一步到位播放过渡，跳过 onModeChange 并在完成后合并写 1 次 setSettings
@@ -583,6 +586,7 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
       presetId: string,
       event?: React.MouseEvent<HTMLButtonElement>,
     ) => {
+      const requestSeq = ++presetSelectSeqRef.current
       const latestBefore = useSettingsStore.getState().persistedSettings
       const currentSiteBefore = getSiteTheme(latestBefore, siteId)
       const isSystemMode = currentSiteBefore.mode === "system"
@@ -609,10 +613,12 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
               skipOnModeChange: true,
             },
           )
-          // 若过渡期间被新的点击取代，放弃写入过期的预置配置
-          if (result.superseded) return
+          // 若过渡期间被新的点击取代（含同色快速点击或外部模式切换），放弃写入过期的预置配置
+          if (result.superseded || requestSeq !== presetSelectSeqRef.current) return
         }
       }
+
+      if (requestSeq !== presetSelectSeqRef.current) return
 
       // 动画结束后从 store 读取最新 settings，防止 380ms 窗口内覆盖其他并发设置改动
       const latestSettings = useSettingsStore.getState().persistedSettings
