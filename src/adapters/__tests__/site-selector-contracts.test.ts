@@ -122,10 +122,10 @@ function validateCssSelectorSyntax(selector: string): string | null {
     if (/^[>+~]/.test(branch)) return `top-level selector starts with combinator: "${branch}"`
     if (/[>+~]$/.test(branch)) return `selector ends with combinator: "${branch}"`
     if (/[.#:]$/.test(branch)) return `selector ends with incomplete token: "${branch}"`
-    // 检查顶层（不在括号/方括号/引号内）是否出现连续组合符
+    // 检查顶层（不在括号/方括号/引号内）是否出现连续组合符/空块/重复前缀，以及方括号属性选择器完整性
     let q: "" | "'" | '"' = ""
     let esc = false
-    let depth = 0
+    const delims: Array<{ type: "(" | "["; start: number }> = []
     let prevCombinator = false
     for (let i = 0; i < branch.length; i++) {
       const c = branch[i]
@@ -148,16 +148,26 @@ function validateCssSelectorSyntax(selector: string): string | null {
         continue
       }
       if (c === "(" || c === "[") {
-        depth++
+        delims.push({ type: c, start: i })
         prevCombinator = false
         continue
       }
       if (c === ")" || c === "]") {
-        depth--
+        const opened = delims.pop()
+        if (opened) {
+          const inner = branch.slice(opened.start + 1, i).trim()
+          if (!inner) return `empty "${opened.type}${c}" in "${branch}"`
+          if (opened.type === "[" && /[=~|^$*]$/.test(inner)) {
+            return `attribute selector missing value in "${branch}"`
+          }
+        }
         prevCombinator = false
         continue
       }
-      if (depth > 0) continue
+      if (delims.length > 0) continue
+      if ((c === "." || c === "#") && (branch[i + 1] === "." || branch[i + 1] === "#")) {
+        return `consecutive "${c}${branch[i + 1]}" token in "${branch}"`
+      }
       if (/\s/.test(c)) continue
       if (c === ">" || c === "+" || c === "~") {
         if (prevCombinator) return `consecutive combinators in "${branch}"`
@@ -169,6 +179,61 @@ function validateCssSelectorSyntax(selector: string): string | null {
   }
 
   return null
+}
+
+function splitTopLevelSelectorBranches(selector: string): string[] {
+  const branches: string[] = []
+  let start = 0
+  let quote: "" | "'" | '"' = ""
+  let escaped = false
+  let depth = 0
+  for (let i = 0; i < selector.length; i++) {
+    const ch = selector[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === "\\") {
+      escaped = true
+      continue
+    }
+    if (quote) {
+      if (ch === quote) quote = ""
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === "(" || ch === "[") depth++
+    else if (ch === ")" || ch === "]") depth--
+    else if (ch === "," && depth === 0) {
+      const part = selector.slice(start, i).trim().replace(/\s+/g, " ")
+      if (part) branches.push(part)
+      start = i + 1
+    }
+  }
+  const tail = selector.slice(start).trim().replace(/\s+/g, " ")
+  if (tail) branches.push(tail)
+  return branches
+}
+
+function assertDisjointSelectorBranches(
+  siteLabel: string,
+  fieldA: string,
+  selectorA: string | undefined | null,
+  fieldB: string,
+  selectorB: string | undefined | null,
+): void {
+  if (!selectorA?.trim() || !selectorB?.trim()) return
+  const branchesA = new Set(splitTopLevelSelectorBranches(selectorA))
+  const overlaps = splitTopLevelSelectorBranches(selectorB).filter((branch) =>
+    branchesA.has(branch),
+  )
+  expect(
+    overlaps,
+    `${siteLabel}: ${fieldA} and ${fieldB} share identical top-level selector branch(es): ${overlaps.join(", ")}`,
+  ).toEqual([])
 }
 
 function collectConfigSelectors(config: Record<string, unknown>): Array<[string, string]> {
@@ -261,6 +326,38 @@ function collectConfigSelectors(config: Record<string, unknown>): Array<[string,
       },
     )
   }
+
+  const conversation = config.conversation as Record<string, unknown> | undefined
+  if (conversation) {
+    pushString("conversation.itemSelector", conversation.itemSelector)
+    pushString("conversation.titleSelector", conversation.titleSelector)
+    pushString("conversation.activeMatch", conversation.activeMatch)
+  }
+  pushString("conversationTitleSelector", config.conversationTitleSelector)
+
+  const generating = config.generating as Record<string, unknown> | undefined
+  if (generating) {
+    pushStringList("generating.existsSelectors", generating.existsSelectors)
+  }
+
+  const modelSwitcher = config.modelSwitcher as Record<string, unknown> | undefined
+  if (modelSwitcher) {
+    pushStringList("modelSwitcher.selectorButtonSelectors", modelSwitcher.selectorButtonSelectors)
+    pushString("modelSwitcher.menuItemSelector", modelSwitcher.menuItemSelector)
+    pushString("modelSwitcher.subMenuSelector", modelSwitcher.subMenuSelector)
+  }
+
+  const documentOutline = config.documentOutline as Record<string, unknown> | undefined
+  if (documentOutline) {
+    pushString("documentOutline.container", documentOutline.container)
+    pushString("documentOutline.scrollContainer", documentOutline.scrollContainer)
+    pushStringList("documentOutline.exclude", documentOutline.exclude)
+  }
+
+  const themeSync = config.themeSync as Record<string, unknown> | undefined
+  ;(themeSync?.domSync as Array<Record<string, unknown>> | undefined)?.forEach((item, index) => {
+    pushString(`themeSync.domSync[${index}].selector`, item.selector)
+  })
 
   const privateSelectors = config.sitePrivateSelectors as Record<string, unknown> | undefined
   if (privateSelectors) {
@@ -372,6 +469,13 @@ describe("34-site selector & export contract tests (16 built-in + 18 registry)",
           `built-in ${siteId} -> ${selectorPath} invalid CSS selector "${selectorValue}": ${syntaxError}`,
         ).toBeNull()
       }
+      assertDisjointSelectorBranches(
+        `built-in ${siteId}`,
+        "selectors.userQuery",
+        config.selectors.userQuery,
+        "selectors.assistantResponse",
+        config.selectors.assistantResponse,
+      )
     }
 
     // 2. 校验 16 个内置适配器实例运行时返回的选择器，且运行时选择器绝不含导出期虚拟标记
@@ -413,16 +517,14 @@ describe("34-site selector & export contract tests (16 built-in + 18 registry)",
             `adapter ${siteId}.${field} invalid selector "${selectorValue}": ${syntaxError}`,
           ).toBeNull()
         }
-        // userQuerySelector 与 assistantResponseSelector 不可完全相同
-        if (
-          exportConfig.userQuerySelector?.trim() &&
-          exportConfig.assistantResponseSelector?.trim()
-        ) {
-          expect(
-            exportConfig.userQuerySelector.trim(),
-            `adapter ${siteId} export userQuerySelector equals assistantResponseSelector`,
-          ).not.toBe(exportConfig.assistantResponseSelector.trim())
-        }
+        // userQuerySelector 与 assistantResponseSelector 不可共享相同顶层分支
+        assertDisjointSelectorBranches(
+          `adapter ${siteId}`,
+          "export.userQuerySelector",
+          exportConfig.userQuerySelector,
+          "export.assistantResponseSelector",
+          exportConfig.assistantResponseSelector,
+        )
       }
     }
 
@@ -441,25 +543,44 @@ describe("34-site selector & export contract tests (16 built-in + 18 registry)",
           `registry/${fileName} -> ${selectorPath} invalid CSS selector "${selectorValue}": ${syntaxError}`,
         ).toBeNull()
       }
+      assertDisjointSelectorBranches(
+        `registry/${fileName}`,
+        "selectors.userQuery",
+        manifest.selectors.userQuery,
+        "selectors.assistantResponse",
+        manifest.selectors.assistantResponse,
+      )
 
       const adapter = new DeclarativeAdapter(manifest)
-      const userQuerySelector = adapter.getUserQuerySelector()
+      const runtimeSelectors: Array<[string, string | null | undefined]> = [
+        ["getUserQuerySelector", adapter.getUserQuerySelector()],
+        ["getResponseContainerSelector", adapter.getResponseContainerSelector()],
+        ...adapter
+          .getChatContentSelectors()
+          .map((sel, idx): [string, string] => [`getChatContentSelectors[${idx}]`, sel]),
+      ]
+      for (const [methodName, selectorValue] of runtimeSelectors) {
+        if (!selectorValue?.trim()) continue
+        const syntaxError = validateCssSelectorSyntax(selectorValue)
+        expect(
+          syntaxError,
+          `registry/${fileName} ${methodName}() invalid selector "${selectorValue}": ${syntaxError}`,
+        ).toBeNull()
+        for (const markerPattern of EXPORT_ONLY_MARKER_PATTERNS) {
+          expect(
+            markerPattern.test(selectorValue),
+            `registry/${fileName} ${methodName}() must not use export-only marker selector "${selectorValue}"`,
+          ).toBe(false)
+        }
+      }
       const exportConfig = adapter.getExportConfig()
-      for (const markerPattern of EXPORT_ONLY_MARKER_PATTERNS) {
-        expect(
-          markerPattern.test(userQuerySelector),
-          `registry/${fileName} runtime userQuerySelector must not use export-only marker`,
-        ).toBe(false)
-      }
-      if (
-        exportConfig?.userQuerySelector?.trim() &&
-        exportConfig?.assistantResponseSelector?.trim()
-      ) {
-        expect(
-          exportConfig.userQuerySelector.trim(),
-          `registry/${fileName} export userQuerySelector equals assistantResponseSelector`,
-        ).not.toBe(exportConfig.assistantResponseSelector.trim())
-      }
+      assertDisjointSelectorBranches(
+        `registry/${fileName}`,
+        "export.userQuerySelector",
+        exportConfig?.userQuerySelector,
+        "export.assistantResponseSelector",
+        exportConfig?.assistantResponseSelector,
+      )
     }
   })
 
@@ -631,6 +752,11 @@ describe("34-site selector & export contract tests (16 built-in + 18 registry)",
     expect(validateCssSelectorSyntax(".a, , .b")).not.toBeNull()
     expect(validateCssSelectorSyntax("div >")).not.toBeNull()
     expect(validateCssSelectorSyntax("[data-id='x'")).not.toBeNull()
+    expect(validateCssSelectorSyntax("div..foo")).not.toBeNull()
+    expect(validateCssSelectorSyntax("div##bar")).not.toBeNull()
+    expect(validateCssSelectorSyntax("div[]")).not.toBeNull()
+    expect(validateCssSelectorSyntax("[data-id=]")).not.toBeNull()
+    expect(validateCssSelectorSyntax("div:has()")).not.toBeNull()
     expect(validateCssSelectorSyntax("div:has(> span)")).toBeNull()
     expect(validateCssSelectorSyntax(".a { color: red; }")).not.toBeNull()
   })

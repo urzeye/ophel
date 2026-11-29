@@ -1051,11 +1051,12 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     )
     expect(collected.has(queryHost as unknown as Element)).toBe(true)
 
-    // 非法 CSS 选择器保护：closest / matches / querySelectorAll 抛 SyntaxError 时不得崩溃
+    // 非法与纯空白 CSS 选择器保护：closest / matches / querySelectorAll 抛 SyntaxError 时不得崩溃，纯空白直接早退
     const throwingEl = new TinyElement("div", "user-query")
-    throwingEl.closest = () => {
+    const closestThrowSpy = vi.fn(() => {
       throw new SyntaxError("invalid selector")
-    }
+    })
+    throwingEl.closest = closestThrowSpy
     throwingEl.matches = () => {
       throw new SyntaxError("invalid selector")
     }
@@ -1068,12 +1069,61 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       addedNodes: [throwingEl],
       removedNodes: [],
     } as unknown as MutationRecord
+    expect(isIgnoredMutation(invalidMutation, "   ")).toBe(false)
+    expect(collectChangedElements([invalidMutation], "   ", "   ").size).toBe(0)
+    expect(closestThrowSpy).not.toHaveBeenCalled()
+
     expect(() => isIgnoredMutation(invalidMutation, "[invalid")).not.toThrow()
     expect(isIgnoredMutation(invalidMutation, "[invalid")).toBe(false)
     expect(() =>
       collectChangedElements([invalidMutation], "[invalid", "[also-invalid"),
     ).not.toThrow()
     expect(collectChangedElements([invalidMutation], "[invalid", "[also-invalid").size).toBe(0)
+
+    // 多层嵌套 ShadowRoot 穿透 + 被忽略子孙的 shadowRoot 剪枝
+    const outerIgnored = new TinyElement("div", "gh-quick-quote-chip-row")
+    const outerShadow = new RealLikeShadowRoot(outerIgnored)
+    const innerHost = new TinyElement("div", "inner-host")
+    innerHost.getRootNode = () => outerShadow as unknown as TinyElement
+    const innerShadow = new RealLikeShadowRoot(innerHost)
+    const deepDirectText = new RealLikeText(innerShadow)
+    innerShadow.childNodes.push(deepDirectText)
+    expect(
+      isIgnoredMutation(
+        {
+          type: "characterData",
+          target: deepDirectText,
+          addedNodes: [],
+          removedNodes: [],
+        } as unknown as MutationRecord,
+        ".gh-quick-quote-chip-row",
+        { shadow: true },
+      ),
+    ).toBe(true)
+
+    const parentWrapper = new TinyElement("div")
+    const ignoredDescendant = new TinyElement("div", "gh-quick-quote-chip-row")
+    const ignoredDescShadow = new RealLikeShadowRoot(ignoredDescendant)
+    const fakeQueryInIgnoredShadow = new TinyElement("div", "user-query")
+    fakeQueryInIgnoredShadow.getRootNode = () => ignoredDescShadow as unknown as TinyElement
+    ignoredDescShadow.childNodes.push(fakeQueryInIgnoredShadow)
+    ;(ignoredDescendant as unknown as { shadowRoot: unknown }).shadowRoot = ignoredDescShadow
+    parentWrapper.appendChild(ignoredDescendant)
+
+    const prunedCollected = collectChangedElements(
+      [
+        {
+          type: "childList",
+          target: new TinyElement("div"),
+          addedNodes: [parentWrapper],
+          removedNodes: [],
+        } as unknown as MutationRecord,
+      ],
+      ".user-query",
+      ".gh-quick-quote-chip-row",
+      { shadow: true },
+    )
+    expect(prunedCollected.size).toBe(0)
   })
 
   it("Bug #5 & #6: LayoutManager seeds 0px initial width for first expansion and preserves cascade priority across all layout styles and late host stylesheets with zero steady-state DOM moves", async () => {
@@ -1177,23 +1227,30 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       expect(head.children.indexOf(el)).toBeLessThan(avoidanceIdx)
     }
 
-    // 末尾追加非样式表节点（<meta> 与 <link rel="icon">）后，稳态重复调用 apply / upsertStyle 必须 0 次 DOM 移动
+    // 末尾追加非样式表节点（<meta> 与 <link rel="icon">）后，
+    // 即使 pageWidth 后方存在 Ophel 自身其余布局样式，稳态重复调用 apply / upsertStyle 也必须严格 0 次 DOM 移动，
+    // 且不得把 pageWidth 挪到 userQueryWidth / zenMode / cleanMode / autoHideInput 之后破坏内部层序
     const metaNode = new TinyElement("meta")
     const iconLink = new TinyElement("link")
     iconLink.setAttribute("rel", "icon")
     head.appendChild(metaNode)
     head.appendChild(iconLink)
 
-    // 先把 pageWidth 对齐到紧邻 panelAvoidance 之前
-    layout.apply()
     const appendSpy = vi.spyOn(head, "appendChild")
     const insertBeforeSpy = vi.spyOn(head, "insertBefore")
     layout.apply()
     internals.upsertStyle("gh-panel-avoidance-styles", ".chat-col { max-width: 720px; }", avoidance)
     expect(appendSpy).not.toHaveBeenCalled()
     expect(insertBeforeSpy).not.toHaveBeenCalled()
+    expect(head.children.indexOf(head.querySelector("#gh-page-width-styles")!)).toBeLessThan(
+      head.children.indexOf(head.querySelector("#gh-user-query-width-styles")!),
+    )
+    expect(head.children.indexOf(head.querySelector("#gh-user-query-width-styles")!)).toBeLessThan(
+      head.children.indexOf(head.querySelector("#gh-zen-mode-styles")!),
+    )
 
-    // 宿主异步在末尾追加 <link rel="stylesheet"> 后，apply() 即使内容未变也应恢复 pageWidth 与 panelAvoidance 级联位置
+    // 宿主异步在末尾追加 <link rel="stylesheet"> 后，apply() 即使内容未变也应恢复全套布局样式高于宿主样式表，
+    // 并保持 pageWidth < userQueryWidth < zenMode < cleanMode < autoHideInput < panelAvoidance 完整层序
     appendSpy.mockRestore()
     insertBeforeSpy.mockRestore()
     const hostLateLink = new TinyElement("link")
@@ -1202,10 +1259,19 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
 
     layout.apply()
     const lateLinkIdx = head.children.indexOf(hostLateLink)
-    const pageWidthIdx = head.children.indexOf(head.querySelector("#gh-page-width-styles")!)
-    const updatedAvoidanceIdx = head.children.indexOf(avoidance as unknown as TinyElement)
-    expect(pageWidthIdx).toBeGreaterThan(lateLinkIdx)
-    expect(updatedAvoidanceIdx).toBeGreaterThan(pageWidthIdx)
+    const orderedIds = [
+      "#gh-page-width-styles",
+      "#gh-user-query-width-styles",
+      "#gh-zen-mode-styles",
+      "#gh-clean-mode-styles",
+      "#gh-auto-hide-input-styles",
+      "#gh-panel-avoidance-styles",
+    ]
+    const orderedIndices = orderedIds.map((id) => head.children.indexOf(head.querySelector(id)!))
+    expect(orderedIndices[0]).toBeGreaterThan(lateLinkIdx)
+    for (let i = 1; i < orderedIndices.length; i++) {
+      expect(orderedIndices[i]).toBeGreaterThan(orderedIndices[i - 1])
+    }
 
     // 宿主异步在末尾追加 <style> 后，upsertStyle 即使内容未变也必须把 panelAvoidance 移回末尾
     const hostLateStyle = new TinyElement("style")
@@ -1236,9 +1302,11 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     vi.stubGlobal("GM_info", { script: { version: "1.3.7" } })
     vi.stubGlobal("__PLATFORM__", "userscript")
 
-    const { createOutlineScrollSyncObserver, syncOutlineVisibilityHighlight } = await import(
-      "~components/OutlineTab"
-    )
+    const {
+      createOutlineScrollSyncObserver,
+      reconcileVirtualScrollSyncHighlight,
+      syncOutlineVisibilityHighlight,
+    } = await import("~components/OutlineTab")
 
     // 3.3：面板折叠或页面后台时，createOutlineScrollSyncObserver 必须在 isIgnoredMutation 之前直接标脏早退
     const markStale = vi.fn()
@@ -1375,6 +1443,72 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     expect(updateActiveIndex).toHaveBeenCalledWith(7, rebuiltNode)
     expect(updateVisibleHighlightIndex).toHaveBeenCalledWith(7)
     expect(scrollOutlineNodeIntoView).toHaveBeenCalledWith(7, "center")
+
+    // Bug #7 (3)：current + hasPositionless === true 在隐藏态下节点仍有效时，
+    // 跳过 DOM 测量但仍执行纯内存可见祖先映射；恢复前台停留在无标题区时，
+    // reconcileVirtualScrollSyncHighlight 对失效节点与有效节点可见祖先漂移均完成自愈
+    updateVisibleHighlightIndex.mockClear()
+    getScrollContainer.mockClear()
+    syncOutlineVisibilityHighlight({
+      followMode: "current",
+      isPanelVisible: false,
+      isDocumentHidden: true,
+      activeNode: rebuiltNode,
+      activeIndex: 7,
+      visibleHighlightIndex: 7,
+      isUserScrollingOutline: false,
+      isCurrentVisibilityNode: () => true,
+      hasPositionlessOutlineNodes: () => true,
+      getScrollContainer,
+      findMountedActiveNode,
+      holdsVirtualHighlight: () => true,
+      findRetainedOutlineNode: () => rebuiltNode,
+      getVisibleHeadingHighlightIndex: () => 2,
+      getVisibleHighlightIndex: () => 2,
+      updateActiveIndex,
+      updateVisibleHighlightIndex,
+      scrollOutlineNodeIntoView,
+    })
+    expect(getScrollContainer).not.toHaveBeenCalled()
+    expect(updateVisibleHighlightIndex).toHaveBeenCalledWith(2)
+
+    const scheduleAutoScroll = vi.fn()
+    const cancelAutoScroll = vi.fn()
+    updateActiveIndex.mockClear()
+    updateVisibleHighlightIndex.mockClear()
+    reconcileVirtualScrollSyncHighlight({
+      currentActiveNode: staleNode,
+      visibleHighlightIndex: 3,
+      isUserScrollingOutline: false,
+      isCurrentVisibilityNode: () => false,
+      findRetainedOutlineNode: (prev) => (prev?.id === "msg-42" ? rebuiltNode : null),
+      getVisibleHeadingHighlightIndex: (node) => node?.index ?? null,
+      updateActiveIndex,
+      updateVisibleHighlightIndex,
+      scheduleOutlineAutoScroll: scheduleAutoScroll,
+      cancelOutlineAutoScroll: cancelAutoScroll,
+    })
+    expect(updateActiveIndex).toHaveBeenCalledWith(7, rebuiltNode)
+    expect(updateVisibleHighlightIndex).toHaveBeenCalledWith(7)
+    expect(scheduleAutoScroll).toHaveBeenCalledWith(7)
+
+    // 有效节点因后台折叠导致可见祖先漂移（7 -> 2）时同样自愈
+    scheduleAutoScroll.mockClear()
+    updateVisibleHighlightIndex.mockClear()
+    reconcileVirtualScrollSyncHighlight({
+      currentActiveNode: rebuiltNode,
+      visibleHighlightIndex: 7,
+      isUserScrollingOutline: false,
+      isCurrentVisibilityNode: () => true,
+      findRetainedOutlineNode: () => rebuiltNode,
+      getVisibleHeadingHighlightIndex: () => 2,
+      updateActiveIndex,
+      updateVisibleHighlightIndex,
+      scheduleOutlineAutoScroll: scheduleAutoScroll,
+      cancelOutlineAutoScroll: cancelAutoScroll,
+    })
+    expect(updateVisibleHighlightIndex).toHaveBeenCalledWith(2)
+    expect(scheduleAutoScroll).toHaveBeenCalledWith(2)
   })
 
   it("Bug #8 + 3.1 + 3.6 + 3.2: OutlineManager bookmarkMode/setLevel/forceRebuild/origin, outline-sync shallow equality, and UserQueryMarkdown steady-state polling", async () => {
@@ -1435,17 +1569,21 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
       ...DEFAULT_SETTINGS.features.outline,
       enabled: true,
       autoUpdate: true,
-      expandLevel: 6,
+      expandLevel: 2,
     }
     const outlineManager = new OutlineManager(adapter, baseSettings)
     outlineManager.setActive(true)
     expect(outlineManager.getState().tree).toHaveLength(1)
     expect(outlineManager.getState().tree[0].collapsed).toBe(false)
 
-    // Bug #8.1：收藏模式下通过 updateSettings 同步 expandLevel，绝不可下发 overrideLevel 冲散收藏折叠状态
+    // Bug #8.1：收藏模式下通过 updateSettings 同步变化的 expandLevel（2 -> 6）及伴随结构变更时，
+    // 绝不可下发 overrideLevel 冲散收藏折叠状态
     outlineManager.setBookmarkMode(true)
     expect(outlineManager.getState().tree[0].collapsed).toBe(true)
     outlineManager.updateSettings({ ...baseSettings, expandLevel: 6 })
+    vi.advanceTimersByTime(400)
+    expect(outlineManager.getState().tree[0].collapsed).toBe(true)
+    outlineManager.updateSettings({ ...baseSettings, expandLevel: 5, showWordCount: true })
     vi.advanceTimersByTime(400)
     expect(outlineManager.getState().tree[0].collapsed).toBe(true)
     outlineManager.setBookmarkMode(false)
@@ -1552,6 +1690,82 @@ describe("core performance & stability regressions (H1, H2, H7, M1, M2, M4, M5, 
     expect(mdQsaSpy).toHaveBeenCalledTimes(1)
     expect(mdQsaSpy).toHaveBeenCalledWith(".gh-user-query-markdown")
     expect(containerQsSpy).not.toHaveBeenCalled()
+
+    // 3.2 边界 1：外层固定 wrapper 下内层标签从 <p> 变为 <strong>（textContent 与外层 childElementCount 不变）
+    // 必须被 O(1) 快照指纹感知并重新提取，同时仍 0 次 querySelectorAll
+    const wrappedQuery = new TinyElement("div", "user-bubble")
+    const innerWrapper = new TinyElement("div", "inner")
+    const innerP = new TinyElement("p")
+    innerWrapper.appendChild(innerP)
+    wrappedQuery.appendChild(innerWrapper)
+    wrappedQuery.textContent = "Hello"
+    body.appendChild(wrappedQuery)
+
+    let extractWrappedCount = 0
+    uqmAdapter.extractUserQueryMarkdown = (el: Element) => {
+      if (el === (wrappedQuery as unknown as Element)) {
+        extractWrappedCount += 1
+        return innerWrapper.firstElementChild?.tagName === "STRONG" ? "**Hello**" : "Hello"
+      }
+      return el.textContent || ""
+    }
+    const wrappedQsaSpy = vi.spyOn(wrappedQuery, "querySelectorAll")
+    processQuery(wrappedQuery as unknown as Element)
+    expect(extractWrappedCount).toBe(1)
+    expect(wrappedQsaSpy).not.toHaveBeenCalled()
+
+    // 稳态未变：命中快照短路
+    processQuery(wrappedQuery as unknown as Element)
+    expect(extractWrappedCount).toBe(1)
+
+    // 宿主仅将内层 <p> 替换为 <strong>，保持外层 wrapper 与文本不变：必须感知并完成渲染
+    innerWrapper.replaceChildren(new TinyElement("strong"))
+    processQuery(wrappedQuery as unknown as Element)
+    expect(extractWrappedCount).toBe(2)
+    expect(wrappedQuery.querySelector(".gh-user-query-markdown")).toBeTruthy()
+
+    // 3.2 边界 2：异步 KaTeX CSS 正在加载期间，稳态重扫不得反复调用 applyRenderedEnhancements / 堆积 .then
+    let resolveMathStyles: ((css: string) => void) | null = null
+    const pendingMathPromise = new Promise<string>((resolve) => {
+      resolveMathStyles = resolve
+    })
+    const rendererInternals = renderer as unknown as {
+      mathStylesPromise: Promise<string | null> | null
+      mathStylesText: string | null
+      applyRenderedEnhancements: (...args: unknown[]) => void
+      enabled: boolean
+    }
+    rendererInternals.enabled = true
+    rendererInternals.mathStylesText = null
+    rendererInternals.mathStylesPromise = pendingMathPromise
+
+    const mathQuery = new TinyElement("div", "user-bubble")
+    mathQuery.textContent = "Solve $x^2 + 1 = 0$"
+    body.appendChild(mathQuery)
+    const origReplace = uqmAdapter.replaceUserQueryContent
+    uqmAdapter.replaceUserQueryContent = (element: Element, html: string) => {
+      const ok = origReplace.call(uqmAdapter, element, html)
+      if (element === (mathQuery as unknown as Element)) {
+        const rendered = (element as unknown as TinyElement).querySelector(
+          ".gh-user-query-markdown",
+        )
+        rendered?.appendChild(new TinyElement("span", "katex"))
+      }
+      return ok
+    }
+    processQuery(mathQuery as unknown as Element)
+
+    const enhanceSpy = vi.spyOn(rendererInternals, "applyRenderedEnhancements")
+    processQuery(mathQuery as unknown as Element)
+    processQuery(mathQuery as unknown as Element)
+    expect(enhanceSpy).not.toHaveBeenCalled()
+
+    resolveMathStyles!(".katex { display: inline; }")
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(document.getElementById("gh-user-query-markdown-math-style")?.textContent).toBe(
+      ".katex { display: inline; }",
+    )
     renderer.destroy()
   })
 
