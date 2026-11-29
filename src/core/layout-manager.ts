@@ -238,16 +238,31 @@ export class LayoutManager {
   }
 
   apply() {
-    this.removeStyle(this.pageWidthStyle)
-    this.pageWidthStyle = null
-
     if (!this.pageWidthConfig?.enabled) {
+      this.removeStyle(this.pageWidthStyle)
+      this.pageWidthStyle = null
       this.refreshShadowInjection()
       return
     }
 
     const css = this.generatePageWidthCSS()
-    this.pageWidthStyle = this.injectStyle(STYLE_IDS.PAGE_WIDTH, css)
+    if (this.pageWidthStyle?.parentElement === document.head) {
+      if (this.pageWidthStyle.textContent !== css) {
+        this.pageWidthStyle.textContent = css
+      }
+    } else {
+      this.removeStyle(this.pageWidthStyle)
+      const style = document.createElement("style")
+      style.id = STYLE_IDS.PAGE_WIDTH
+      style.textContent = css
+      // 若面板避让样式已在 head 中，插入其前保持 PANEL_AVOIDANCE > PAGE_WIDTH 级联优先级
+      if (this.panelAvoidanceStyle?.parentElement === document.head) {
+        document.head.insertBefore(style, this.panelAvoidanceStyle)
+      } else {
+        document.head.appendChild(style)
+      }
+      this.pageWidthStyle = style
+    }
     this.refreshShadowInjection()
   }
 
@@ -1686,11 +1701,23 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.schedulePanelAvoidanceUpdate()
   }
 
+  private seedObservedElementWidth(element: HTMLElement) {
+    const width = element.offsetWidth
+    if (typeof width === "number" && Number.isFinite(width) && width > 0) {
+      this.panelAvoidanceLastWidths.set(element, Math.round(width))
+    }
+  }
+
   private hasHorizontalResizeChanged(entries: ResizeObserverEntry[]): boolean {
     let widthChanged = false
     for (const entry of entries) {
       const target = entry.target
-      const nextWidth = Math.round(entry.contentRect.width)
+      const borderInlineSize = entry.borderBoxSize?.[0]?.inlineSize
+      const nextWidth = Math.round(
+        typeof borderInlineSize === "number" && Number.isFinite(borderInlineSize)
+          ? borderInlineSize
+          : entry.contentRect.width,
+      )
       const prevWidth = this.panelAvoidanceLastWidths.get(target)
       if (prevWidth === undefined) {
         this.panelAvoidanceLastWidths.set(target, nextWidth)
@@ -1752,6 +1779,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
         })
 
         if (typeof ResizeObserver !== "undefined") {
+          this.seedObservedElementWidth(panel)
           this.panelAvoidanceResizeObserver = new ResizeObserver(
             this.handlePanelAvoidancePanelResize,
           )
@@ -1788,7 +1816,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     this.panelAvoidanceScopeResizeObserver = new ResizeObserver(
       this.handlePanelAvoidanceScopeResize,
     )
-    scopes.forEach((scope) => this.panelAvoidanceScopeResizeObserver!.observe(scope))
+    scopes.forEach((scope) => {
+      this.seedObservedElementWidth(scope)
+      this.panelAvoidanceScopeResizeObserver!.observe(scope)
+    })
   }
 
   private syncPanelAvoidanceScopeObserver(scope: HTMLElement | null) {
@@ -1808,6 +1839,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
     if (!scope || typeof ResizeObserver === "undefined") return
 
+    this.seedObservedElementWidth(scope)
     this.panelAvoidanceScopeResizeObserver = new ResizeObserver(
       this.handlePanelAvoidanceScopeResize,
     )
@@ -1988,6 +2020,21 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     return style
   }
 
+  private isStyleFollowedBy(style: HTMLStyleElement, other: HTMLStyleElement | null): boolean {
+    if (!other || other === style || other.parentElement !== document.head) {
+      return false
+    }
+    if (typeof style.compareDocumentPosition === "function" && typeof Node !== "undefined") {
+      return Boolean(style.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)
+    }
+    let cursor: Element | null = style.nextElementSibling
+    while (cursor) {
+      if (cursor === other) return true
+      cursor = cursor.nextElementSibling
+    }
+    return false
+  }
+
   private upsertStyle(
     id: string,
     css: string,
@@ -2003,10 +2050,13 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     if (contentChanged) {
       style.textContent = css
     }
-    // 仅在首次挂载或内容变更时操作 DOM；新建始终 appendChild 至 head 末尾保持最高级联优先级
+    const mustMoveAfterPageWidth =
+      id === STYLE_IDS.PANEL_AVOIDANCE && this.isStyleFollowedBy(style, this.pageWidthStyle)
+    // 仅在首次挂载、内容变更或避让样式落到页面宽度样式之前时操作 DOM；
+    // 新建始终 appendChild 至 head 末尾保持最高级联优先级。
     if (style.parentElement !== document.head) {
       document.head.appendChild(style)
-    } else if (contentChanged && style.nextSibling) {
+    } else if ((contentChanged && style.nextSibling) || mustMoveAfterPageWidth) {
       document.head.appendChild(style)
     }
 

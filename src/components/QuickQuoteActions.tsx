@@ -66,24 +66,39 @@ const QUICK_QUOTE_STYLE_ID = "gh-quick-quote-host-styles"
 const QUICK_QUOTE_PRIMARY_CHAIN_LIMIT = 3
 const QUICK_QUOTE_CHIP_ROW_SELECTOR = ".gh-quick-quote-chip-row"
 const QUICK_QUOTE_CHIP_SELECTOR = "button.gh-quick-quote-chip"
+const OPHEL_QUICK_QUOTE_IGNORE_SELECTOR =
+  "plasmo-csui, #ophel-userscript-root, #plasmo-shadow-container, .gh-root, .gh-main-panel"
+const MAX_QUICK_QUOTE_SHADOW_DEPTH = 12
 
-const shouldSkipQuickQuoteShadowHost = (
-  host: Element,
-  assistantResponseSelector?: string,
-): boolean => {
+const safeMatchesSelector = (element: Element, selector: string): boolean => {
+  if (!selector) return false
+  try {
+    return element.matches(selector)
+  } catch {
+    return false
+  }
+}
+
+const isOphelOwnShadowHost = (host: Element): boolean => {
   const id = host.id || ""
   if (id === "ophel-userscript-root" || id === "plasmo-shadow-container") return true
   const tag = host.tagName?.toLowerCase()
   if (tag === "plasmo-csui") return true
   if (host.classList?.contains("gh-root") || host.classList?.contains("gh-main-panel")) return true
   if (host.hasAttribute("data-ophel-export-renderer")) return true
-  if (
-    assistantResponseSelector &&
-    isElementInsideSelectorAcrossShadow(host, assistantResponseSelector)
-  ) {
-    return true
-  }
   return false
+}
+
+const shouldSkipQuickQuoteShadowHost = (
+  host: Element,
+  assistantResponseSelector?: string,
+  checkAncestors = true,
+): boolean => {
+  if (isOphelOwnShadowHost(host)) return true
+  if (!assistantResponseSelector) return false
+  return checkAncestors
+    ? isElementInsideSelectorAcrossShadow(host, assistantResponseSelector)
+    : safeMatchesSelector(host, assistantResponseSelector)
 }
 
 const isElementInsideSelectorAcrossShadow = (element: Element, selector: string): boolean => {
@@ -170,36 +185,70 @@ export function observeQuickQuoteTargetRoots(
   const assistantResponseSelector = extraOptions?.assistantResponseSelector
   const shouldSkipMutationWork = extraOptions?.shouldSkipMutationWork
   const structuralOnlyOptions: MutationObserverInit = { childList: true, subtree: true }
+  const userQueryLeafOptions: MutationObserverInit = {
+    attributes: observerOptions.attributes,
+    attributeFilter: observerOptions.attributeFilter,
+    characterData: observerOptions.characterData,
+    subtree: observerOptions.subtree ?? true,
+  }
   const observersByRoot = new Map<Node, MutationObserver>()
+  let shadowRootsDirty = false
 
   const getOptionsForRoot = (root: Node): MutationObserverInit => {
-    if (
-      userQuerySelector &&
-      typeof ShadowRoot !== "undefined" &&
-      root instanceof ShadowRoot &&
-      root.host instanceof Element &&
-      isElementInsideSelectorAcrossShadow(root.host, userQuerySelector)
-    ) {
-      return observerOptions
+    if (userQuerySelector) {
+      if (root instanceof Element && safeMatchesSelector(root, userQuerySelector)) {
+        // childList 已由其所在外层根（target 或外层 ShadowRoot）统一覆盖，避免双重触发
+        return root === target ? observerOptions : userQueryLeafOptions
+      }
+      if (
+        typeof ShadowRoot !== "undefined" &&
+        root instanceof ShadowRoot &&
+        root.host instanceof Element &&
+        isElementInsideSelectorAcrossShadow(root.host, userQuerySelector)
+      ) {
+        return observerOptions
+      }
     }
     return structuralOnlyOptions
+  }
+
+  const walkNonSkippedSubtree = (node: Node, depth: number) => {
+    if (depth > MAX_QUICK_QUOTE_SHADOW_DEPTH) return
+
+    if (node instanceof Element) {
+      // 遇到 AI 回复或 Ophel 自身宿主立即剪枝，绝不递归遍历其子树与嵌套 ShadowRoot
+      if (shouldSkipQuickQuoteShadowHost(node, assistantResponseSelector, false)) {
+        return
+      }
+      if (userQuerySelector && safeMatchesSelector(node, userQuerySelector)) {
+        observeRoot(node)
+      }
+      if (node.shadowRoot) {
+        observeRoot(node.shadowRoot)
+        walkNonSkippedSubtree(node.shadowRoot, depth + 1)
+      }
+    }
+
+    const children =
+      (node as ParentNode).children && (node as ParentNode).children.length > 0
+        ? Array.from((node as ParentNode).children)
+        : Array.from(node.childNodes || []).filter(
+            (child): child is Element => child instanceof Element,
+          )
+
+    for (const child of children) {
+      walkNonSkippedSubtree(child, depth)
+    }
   }
 
   const observeSubtreeShadowRoots = (root: Node) => {
     if (
       root instanceof Element &&
-      shouldSkipQuickQuoteShadowHost(root, assistantResponseSelector)
+      shouldSkipQuickQuoteShadowHost(root, assistantResponseSelector, true)
     ) {
       return
     }
-    DOMToolkit.walkShadowRoots(
-      (shadowRoot, host) => {
-        if (!shouldSkipQuickQuoteShadowHost(host, assistantResponseSelector)) {
-          observeRoot(shadowRoot)
-        }
-      },
-      { root },
-    )
+    walkNonSkippedSubtree(root, 0)
   }
 
   const pruneDisconnectedShadowObservers = () => {
@@ -210,6 +259,9 @@ export function observeQuickQuoteTargetRoots(
           observer.disconnect()
           observersByRoot.delete(root)
         }
+      } else if (root instanceof Element && !root.isConnected) {
+        observer.disconnect()
+        observersByRoot.delete(root)
       }
     }
   }
@@ -217,8 +269,13 @@ export function observeQuickQuoteTargetRoots(
   const observeRoot = (root: Node) => {
     if (observersByRoot.has(root)) return
     const observer = new MutationObserver((mutations) => {
-      // 防抖等待期内直接早退，待 renderReferenceChips 完成后由 syncShadowRoots 统一补绑与清理
-      if (shouldSkipMutationWork?.()) return
+      // 防抖等待期内直接早退；若发生结构变更则记脏，待 renderReferenceChips 完成后统一补绑与清理
+      if (shouldSkipMutationWork?.()) {
+        if (mutations.some((mutation) => mutation.type === "childList")) {
+          shadowRootsDirty = true
+        }
+        return
+      }
 
       let hasRemovedNodes = false
       for (const mutation of mutations) {
@@ -229,7 +286,7 @@ export function observeQuickQuoteTargetRoots(
         for (const addedNode of mutation.addedNodes) {
           if (
             addedNode instanceof Element &&
-            !shouldSkipQuickQuoteShadowHost(addedNode, assistantResponseSelector)
+            !shouldSkipQuickQuoteShadowHost(addedNode, assistantResponseSelector, true)
           ) {
             observeSubtreeShadowRoots(addedNode)
           }
@@ -245,6 +302,8 @@ export function observeQuickQuoteTargetRoots(
   }
 
   const syncShadowRoots = () => {
+    if (!shadowRootsDirty) return
+    shadowRootsDirty = false
     pruneDisconnectedShadowObservers()
     observeSubtreeShadowRoots(target)
   }
@@ -819,9 +878,10 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         }
       })
       hasRenderedOnceRef.current = true
-      syncShadowRootsRef.current?.()
     } finally {
       isRenderingRef.current = false
+      // 放在 finally 中，确保即便当前轮无消息早退也能补绑防抖等待期内新挂载的外层 ShadowHost
+      syncShadowRootsRef.current?.()
     }
   }, [adapter, enabled])
 
@@ -857,8 +917,8 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
 
     const assistantResponseSelector = adapter.getExportConfig()?.assistantResponseSelector || ""
     const ignoreSelector = assistantResponseSelector
-      ? `${QUICK_QUOTE_CHIP_ROW_SELECTOR}, ${assistantResponseSelector}`
-      : QUICK_QUOTE_CHIP_ROW_SELECTOR
+      ? `${QUICK_QUOTE_CHIP_ROW_SELECTOR}, ${OPHEL_QUICK_QUOTE_IGNORE_SELECTOR}, ${assistantResponseSelector}`
+      : `${QUICK_QUOTE_CHIP_ROW_SELECTOR}, ${OPHEL_QUICK_QUOTE_IGNORE_SELECTOR}`
 
     const observerHandle = observeQuickQuoteTargetRoots(
       target,

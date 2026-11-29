@@ -50,8 +50,10 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
 
   const trackedEditors = new Set<MonacoEditorLike>()
   const appliedEditors = new WeakSet<MonacoEditorLike>()
-  const observedElements = new WeakSet<Element>()
+  const resizeObservedElements = new WeakSet<Element>()
+  const attrObservedElements = new WeakSet<Element>()
   let resizeObserver: ResizeObserver | null = null
+  let canvasAttrObserver: MutationObserver | null = null
   let scheduled = false
   let monacoPatched = false
   let monacoPollId: number | null = null
@@ -99,24 +101,43 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
     editors.forEach(trackEditor)
   }
 
-  const syncResizeObserver = (): void => {
-    if (!pageWindow.ResizeObserver) return
+  const onCanvasActivity = (): void => {
+    ensureMonacoPoll()
+    scheduleRefresh()
+  }
 
-    resizeObserver ||= new pageWindow.ResizeObserver(scheduleRefresh)
-    pageWindow.document
-      .querySelectorAll(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`)
-      .forEach((element) => {
-        if (observedElements.has(element)) return
-        observedElements.add(element)
-        resizeObserver?.observe(element)
-      })
+  const syncContainerObservers = (): void => {
+    const targets = pageWindow.document.querySelectorAll(
+      `${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`,
+    )
+    if (targets.length === 0) return
+
+    if (pageWindow.ResizeObserver) {
+      resizeObserver ||= new pageWindow.ResizeObserver(onCanvasActivity)
+    }
+    canvasAttrObserver ||= new pageWindow.MutationObserver(onCanvasActivity)
+
+    targets.forEach((element) => {
+      if (resizeObserver && !resizeObservedElements.has(element)) {
+        resizeObservedElements.add(element)
+        resizeObserver.observe(element)
+      }
+      if (!attrObservedElements.has(element)) {
+        attrObservedElements.add(element)
+        canvasAttrObserver?.observe(element, {
+          attributes: true,
+          attributeFilter: ["class", "style", "hidden"],
+          subtree: false,
+        })
+      }
+    })
   }
 
   const refresh = (): void => {
     patchMonacoCreate()
     collectExistingEditors()
     trackedEditors.forEach(applyEditor)
-    syncResizeObserver()
+    syncContainerObservers()
   }
 
   function scheduleRefresh(): void {
@@ -188,27 +209,12 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
   }
 
   const observer = new pageWindow.MutationObserver((mutations) => {
-    // 仅在涉及 Canvas / Monaco 容器的新增或原地显隐切换时触发刷新与短暂轮询，
-    // 既避免普通聊天流式吐字空转，又兼容 15s 后原地切换 class/style/hidden 激活编辑器。
+    // 仅观察主文档 childList 新增（避免全页 class/style 属性变更唤醒回调），
+    // 已挂载 Canvas/Monaco 容器的原地显隐切换由仅盯住容器自身的 canvasAttrObserver + ResizeObserver 捕获。
     for (const mutation of mutations) {
-      if (mutation.type === "attributes") {
-        const target = mutation.target
-        if (
-          isHTMLElement(target) &&
-          (target.matches(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) ||
-            target.closest(YUANBAO_CANVAS_SELECTOR) !== null)
-        ) {
-          ensureMonacoPoll()
-          scheduleRefresh()
-          return
-        }
-        continue
-      }
-
       for (const node of mutation.addedNodes) {
         if (hasCanvasOrMonacoNode(node)) {
-          ensureMonacoPoll()
-          scheduleRefresh()
+          onCanvasActivity()
           return
         }
       }
@@ -217,8 +223,6 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
   observer.observe(pageWindow.document.documentElement, {
     childList: true,
     subtree: true,
-    attributes: true,
-    attributeFilter: ["class", "style", "hidden"],
   })
 
   if (

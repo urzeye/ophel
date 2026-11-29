@@ -106,6 +106,7 @@ export class OutlineManager {
   private treeKey: string = ""
   private listeners: (() => void)[] = []
   private isAutoUpdating = false
+  private observedAutoUpdateTarget: Node | null = null
 
   // UI State
   private expandLevel: number = 6
@@ -297,7 +298,13 @@ export class OutlineManager {
    * 避免新对话 DOM 尚未就绪瞬间单次同步刷新卡死为空树。
    */
   private resumePendingRouteProbesIfNeeded(): void {
-    if (this.destroyed || !this.getIsActive() || this.lastRouteChangeAt <= 0) return
+    if (
+      this.destroyed ||
+      !this.settings.enabled ||
+      !this.getIsActive() ||
+      this.lastRouteChangeAt <= 0
+    )
+      return
     if (this.routeRefreshTimers.size > 0) return
 
     const maxDelay = this.ROUTE_REFRESH_DELAYS[this.ROUTE_REFRESH_DELAYS.length - 1]
@@ -377,10 +384,21 @@ export class OutlineManager {
     // 只有当：大纲功能开启 AND 自动更新开启 AND 存在活跃入口 AND 页面在前台 时才启用 Observer
     const shouldEnable = this.shouldEnableAutoUpdate()
 
-    // 避免不必要的 start/stop：只有状态需要变化时才操作
-    if (shouldEnable && !this.isAutoUpdating) {
-      this.startAutoUpdate()
-    } else if (!shouldEnable && this.isAutoUpdating) {
+    // 避免不必要的 start/stop；但若当前观察的容器已断连或已被 SPA 路由替换为新容器，必须重新绑定
+    if (shouldEnable) {
+      if (!this.isAutoUpdating) {
+        this.startAutoUpdate()
+      } else {
+        const nextTarget = this.siteAdapter.getObserveTarget() ?? document.body
+        if (
+          this.observedAutoUpdateTarget !== nextTarget ||
+          (this.observedAutoUpdateTarget && !this.observedAutoUpdateTarget.isConnected)
+        ) {
+          this.stopAutoUpdate()
+          this.startAutoUpdate()
+        }
+      }
+    } else if (this.isAutoUpdating) {
       this.stopAutoUpdate()
     }
 
@@ -539,6 +557,7 @@ export class OutlineManager {
     // 优先观察适配器指定的容器（比整个 document.body 范围更小），
     // 若适配器未提供则 fallback 到 document.body
     const observeTarget = this.siteAdapter.getObserveTarget() ?? document.body
+    this.observedAutoUpdateTarget = observeTarget
     this.observer.observe(observeTarget, {
       childList: true,
       subtree: true,
@@ -551,6 +570,7 @@ export class OutlineManager {
       this.observer.disconnect()
       this.observer = null
     }
+    this.observedAutoUpdateTarget = null
     if (this.updateDebounceTimer) {
       clearTimeout(this.updateDebounceTimer)
       this.updateDebounceTimer = null

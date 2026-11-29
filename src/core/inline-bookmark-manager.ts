@@ -5,7 +5,7 @@
  * 用户可直接点击收藏/取消收藏，无需打开大纲面板。
  */
 
-import type { OutlineItem, SiteAdapter } from "~adapters/base"
+import type { OutlineItem, OutlineSource, SiteAdapter } from "~adapters/base"
 import type { OutlineManager } from "~core/outline-manager"
 import { useBookmarkStore } from "~stores/bookmarks-store"
 
@@ -243,16 +243,14 @@ export class InlineBookmarkManager {
     validElements: Set<Element>,
     activeSourceId: string,
     isFullScan: boolean,
+    isLanding: boolean,
+    availableSources: OutlineSource[],
   ): void {
     if (this.activeIcons.size === 0 && this.activeContainers.size === 0) return
 
-    const isLanding = this.adapter.isNewConversationLanding()
     const supportsDynamicSources = this.adapter.supportsDynamicOutlineSources()
     const availableSourceIds = new Set(
-      this.adapter
-        .getOutlineSources()
-        .filter((source) => source.available)
-        .map((source) => source.id),
+      availableSources.filter((source) => source.available).map((source) => source.id),
     )
     if (isLanding) {
       availableSourceIds.delete("conversation")
@@ -307,16 +305,30 @@ export class InlineBookmarkManager {
     if (requestedAdapterScan) {
       this.lastInjectTimestamp = Date.now()
     }
+    const isLanding = this.adapter.isNewConversationLanding()
     // 切到新对话落地页时升格为全量对账，确保多源动态场景下所有旧星标均被清理
-    const includeAdapterScan = requestedAdapterScan || this.adapter.isNewConversationLanding()
+    const includeAdapterScan = requestedAdapterScan || isLanding
     const activeSourceId = this.outlineManager.getActiveSourceId()
-    const candidates = this.getInlineBookmarkItems(includeAdapterScan)
+    // 单次刷新仅拉取一次可用大纲源，避免 Claude / Gemini 等在 getOutlineSources 内双倍扫描文档大纲
+    const availableSources = this.adapter.getOutlineSources()
+    const candidates = this.getInlineBookmarkItems(
+      includeAdapterScan,
+      activeSourceId,
+      isLanding,
+      availableSources,
+    )
     const validCandidates = candidates.filter(({ item }) =>
       Boolean(item.element && item.element.isConnected),
     )
     const validElements = new Set<Element>(validCandidates.map((c) => c.item.element!))
 
-    this.reconcileInjectedIcons(validElements, activeSourceId, includeAdapterScan)
+    this.reconcileInjectedIcons(
+      validElements,
+      activeSourceId,
+      includeAdapterScan,
+      isLanding,
+      availableSources,
+    )
 
     const nextTrackedSiblings = includeAdapterScan
       ? new WeakSet<Element>()
@@ -372,14 +384,18 @@ export class InlineBookmarkManager {
       this.activeContainers.add(element)
 
       // 2. 注入或就地更新图标：仅检查当前标题元素的直接子图标，避免误覆写嵌套子标题的图标；
-      // 若宿主克隆/重绘保留了 DOM 节点但丢失了点击事件（不在 iconPayloads 中），则移除重建并重绑事件。
-      let existingIcon = Array.from(element.children).find((child) =>
-        child.classList.contains(ICON_CLASS),
-      ) as HTMLElement | undefined
-      if (existingIcon && !this.iconPayloads.has(existingIcon)) {
-        existingIcon.remove()
-        this.activeIcons.delete(existingIcon)
-        existingIcon = undefined
+      // 若宿主克隆/重绘保留了失去点击事件（不在 iconPayloads 中）或重复的图标，全部清除并按需重建。
+      let existingIcon: HTMLElement | undefined
+      for (const child of Array.from(element.children)) {
+        if (!child.classList.contains(ICON_CLASS)) continue
+        const candidateIcon = child as HTMLElement
+        if (!existingIcon && this.iconPayloads.has(candidateIcon)) {
+          existingIcon = candidateIcon
+        } else {
+          candidateIcon.remove()
+          this.iconPayloads.delete(candidateIcon)
+          this.activeIcons.delete(candidateIcon)
+        }
       }
       if (existingIcon) {
         this.activeIcons.add(existingIcon)
@@ -670,7 +686,12 @@ export class InlineBookmarkManager {
     }
   }
 
-  private getInlineBookmarkItems(includeAdapterScan: boolean): InlineBookmarkCandidate[] {
+  private getInlineBookmarkItems(
+    includeAdapterScan: boolean,
+    activeSourceId: string,
+    isLanding: boolean,
+    availableSources: OutlineSource[],
+  ): InlineBookmarkCandidate[] {
     const items: InlineBookmarkCandidate[] = []
     const seenElements = new Set<Element>()
 
@@ -684,13 +705,10 @@ export class InlineBookmarkManager {
       })
     }
 
-    const activeSourceId = this.outlineManager.getActiveSourceId()
-    const availableSources = this.adapter.getOutlineSources()
-
     if (includeAdapterScan) {
       // 与 OutlineManager 的新对话页抑制保持一致：落地页欢迎内容命中的标题
       // 不是真实对话结构，不给它们注入收藏图标，避免产生永不匹配的垃圾书签。
-      if (!this.adapter.isNewConversationLanding()) {
+      if (!isLanding) {
         pushItems(this.adapter.getInlineBookmarkItems(), "conversation")
       }
       // 无论大纲面板激活还是折叠，始终按适配器最新状态收集可用非对话文档源，
@@ -715,7 +733,7 @@ export class InlineBookmarkManager {
 
     // 大纲订阅局部同步：仅在当前源合法且非对话落地页时使用 flatItems
     if (activeSourceId === "conversation") {
-      if (!this.adapter.isNewConversationLanding()) {
+      if (!isLanding) {
         pushItems(this.outlineManager.getFlatItems(), "conversation")
       }
     } else if (
@@ -791,29 +809,34 @@ export class InlineBookmarkManager {
   }
 
   /**
-   * 更新所有图标状态
+   * 更新所有图标状态（直接遍历已追踪的活跃星标，避免 Shadow DOM 站点全页查询）
    */
   updateAllIconStates() {
-    if (this.displayMode === "hidden") return
+    if (this.displayMode === "hidden" || this.activeIcons.size === 0) return
 
     const bookmarkStore = useBookmarkStore.getState()
     const siteInstanceKey = this.adapter.getSiteInstanceKey()
     const legacySiteId = this.adapter.canClaimLegacySiteData()
       ? this.adapter.getSiteId()
       : undefined
+    const sessionIdCache = new Map<string, string>()
 
-    const icons = DOMToolkit.query(`.${ICON_CLASS}`, {
-      all: true,
-      shadow: this.adapter.usesShadowDOM(),
-    }) as Element[]
+    for (const wrapper of Array.from(this.activeIcons)) {
+      if (!wrapper.isConnected) {
+        this.iconPayloads.delete(wrapper)
+        this.activeIcons.delete(wrapper)
+        continue
+      }
 
-    icons.forEach((iconWrapper) => {
-      const wrapper = iconWrapper as HTMLElement
       const signature = wrapper.dataset.signature
       const sourceId = wrapper.dataset.sourceId || "conversation"
-      if (!signature) return
+      if (!signature) continue
 
-      const sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
+      let sessionId = sessionIdCache.get(sourceId)
+      if (sessionId === undefined) {
+        sessionId = this.outlineManager.getBookmarkSessionId(sourceId)
+        sessionIdCache.set(sourceId, sessionId)
+      }
       const isBookmarked =
         bookmarkStore.getBookmarkId(sessionId, siteInstanceKey, signature, legacySiteId) !== null
       const hasClass = wrapper.classList.contains(ICON_BOOKMARKED_CLASS)
@@ -827,7 +850,7 @@ export class InlineBookmarkManager {
           wrapper.replaceChildren(this.createStarSvgElement(false))
         }
       }
-    })
+    }
   }
 
   /**
