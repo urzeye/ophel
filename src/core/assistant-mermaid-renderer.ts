@@ -1,4 +1,8 @@
-import { normalizeAssistantMermaidSource, type SiteAdapter } from "~adapters/base"
+import {
+  ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR,
+  normalizeAssistantMermaidSource,
+  type SiteAdapter,
+} from "~adapters/base"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { collectChangedElements } from "~utils/dom-mutations"
 import { t } from "~utils/i18n"
@@ -484,16 +488,13 @@ export class AssistantMermaidRenderer {
       attributeFilter: ["class", "dark-theme", "data-theme"],
     })
 
-    const codeContainerSelector =
-      "code-block, ms-code-block, pre, code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer"
-
     const contentObserver = new MutationObserver((mutations) => {
       // 保留 characterData 以兼容单文本节点原地追加代码块源码的站点，
       // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块容器内的 characterData。
       const relevantMutations = mutations.filter((mutation) => {
         if (mutation.type !== "characterData") return true
         const parent = mutation.target.parentElement
-        return Boolean(parent?.closest(codeContainerSelector))
+        return Boolean(parent?.closest(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR))
       })
       if (relevantMutations.length === 0) return
 

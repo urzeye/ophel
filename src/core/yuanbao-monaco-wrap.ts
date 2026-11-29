@@ -231,7 +231,7 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
       `${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`,
     )
   ) {
-    ensureMonacoPoll()
     refresh()
+    ensureMonacoPoll()
   }
 }

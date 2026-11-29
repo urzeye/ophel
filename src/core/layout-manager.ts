@@ -250,17 +250,22 @@ export class LayoutManager {
       if (this.pageWidthStyle.textContent !== css) {
         this.pageWidthStyle.textContent = css
       }
+      const avoidance =
+        this.panelAvoidanceStyle?.parentElement === document.head ? this.panelAvoidanceStyle : null
+      if (avoidance && this.hasFollowingStylesheet(avoidance)) {
+        document.head.appendChild(avoidance)
+      }
+      const ignore = avoidance ? new Set<Element>([avoidance]) : undefined
+      if (this.hasFollowingStylesheet(this.pageWidthStyle, ignore)) {
+        this.insertStyleBeforePanelAvoidance(this.pageWidthStyle)
+      }
     } else {
       this.removeStyle(this.pageWidthStyle)
       const style = document.createElement("style")
       style.id = STYLE_IDS.PAGE_WIDTH
       style.textContent = css
       // 若面板避让样式已在 head 中，插入其前保持 PANEL_AVOIDANCE > PAGE_WIDTH 级联优先级
-      if (this.panelAvoidanceStyle?.parentElement === document.head) {
-        document.head.insertBefore(style, this.panelAvoidanceStyle)
-      } else {
-        document.head.appendChild(style)
-      }
+      this.insertStyleBeforePanelAvoidance(style)
       this.pageWidthStyle = style
     }
     this.refreshShadowInjection()
@@ -1703,7 +1708,8 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
   private seedObservedElementWidth(element: HTMLElement) {
     const width = element.offsetWidth
-    if (typeof width === "number" && Number.isFinite(width) && width > 0) {
+    // 初始折叠/隐藏态（offsetWidth === 0）同样需要种下基线 0，避免首次 0 -> N 展开时被首帧去重逻辑静默吞掉
+    if (typeof width === "number" && Number.isFinite(width) && width >= 0) {
       this.panelAvoidanceLastWidths.set(element, Math.round(width))
     }
   }
@@ -2012,27 +2018,46 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
   // ==================== 工具方法 ====================
 
+  private isStylesheetNode(node: Element): boolean {
+    const tag = node.tagName.toLowerCase()
+    if (tag === "style") return true
+    if (tag === "link") {
+      const rel = node.getAttribute("rel")?.toLowerCase() || ""
+      return rel.split(/\s+/).includes("stylesheet")
+    }
+    return false
+  }
+
+  private hasFollowingStylesheet(style: HTMLStyleElement, ignore?: ReadonlySet<Element>): boolean {
+    let cursor = style.nextElementSibling
+    while (cursor) {
+      if (!ignore?.has(cursor) && this.isStylesheetNode(cursor)) {
+        return true
+      }
+      cursor = cursor.nextElementSibling
+    }
+    return false
+  }
+
+  private insertStyleBeforePanelAvoidance(style: HTMLStyleElement) {
+    const avoidance = this.panelAvoidanceStyle
+    if (avoidance?.parentElement === document.head) {
+      if (this.hasFollowingStylesheet(avoidance)) {
+        document.head.appendChild(avoidance)
+      }
+      document.head.insertBefore(style, avoidance)
+    } else {
+      document.head.appendChild(style)
+    }
+  }
+
   private injectStyle(id: string, css: string): HTMLStyleElement {
     const style = document.createElement("style")
     style.id = id
     style.textContent = css
-    document.head.appendChild(style)
+    // Ophel 其余布局样式（zenMode / cleanMode / userQueryWidth / autoHideInput）统一置于 panelAvoidance 之前
+    this.insertStyleBeforePanelAvoidance(style)
     return style
-  }
-
-  private isStyleFollowedBy(style: HTMLStyleElement, other: HTMLStyleElement | null): boolean {
-    if (!other || other === style || other.parentElement !== document.head) {
-      return false
-    }
-    if (typeof style.compareDocumentPosition === "function" && typeof Node !== "undefined") {
-      return Boolean(style.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)
-    }
-    let cursor: Element | null = style.nextElementSibling
-    while (cursor) {
-      if (cursor === other) return true
-      cursor = cursor.nextElementSibling
-    }
-    return false
   }
 
   private upsertStyle(
@@ -2046,17 +2071,11 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     const style = existing || document.createElement("style")
 
     style.id = id
-    const contentChanged = style.textContent !== css
-    if (contentChanged) {
+    if (style.textContent !== css) {
       style.textContent = css
     }
-    const mustMoveAfterPageWidth =
-      id === STYLE_IDS.PANEL_AVOIDANCE && this.isStyleFollowedBy(style, this.pageWidthStyle)
-    // 仅在首次挂载、内容变更或避让样式落到页面宽度样式之前时操作 DOM；
-    // 新建始终 appendChild 至 head 末尾保持最高级联优先级。
-    if (style.parentElement !== document.head) {
-      document.head.appendChild(style)
-    } else if ((contentChanged && style.nextSibling) || mustMoveAfterPageWidth) {
+    // 仅在首次挂载或后方存在其他 <style>/<link rel="stylesheet"> 时移至 head 末尾，稳态零 DOM 移动
+    if (style.parentElement !== document.head || this.hasFollowingStylesheet(style)) {
       document.head.appendChild(style)
     }
 

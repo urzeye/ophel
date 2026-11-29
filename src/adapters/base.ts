@@ -426,19 +426,19 @@ function resolveAssistantMermaidBlockElement(candidate: HTMLElement): HTMLElemen
   return candidate
 }
 
+export const ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR =
+  "code-block, ms-code-block, pre, pre code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer"
+
 export function findAssistantMermaidBlocks(
   root: ParentNode,
   shadow = false,
 ): AssistantMermaidBlock[] {
   const candidates =
-    (DOMToolkit.query(
-      "code-block, ms-code-block, pre, pre code, [data-language], [data-test-language], [data-test-id='code-content'], .cm-content, #code-block-viewer",
-      {
-        parent: root as Node,
-        all: true,
-        shadow,
-      },
-    ) as Element[]) || []
+    (DOMToolkit.query(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR, {
+      parent: root as Node,
+      all: true,
+      shadow,
+    }) as Element[]) || []
 
   const seen = new Set<HTMLElement>()
   const blocks: AssistantMermaidBlock[] = []

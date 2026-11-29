@@ -770,7 +770,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   const globalSearchSyntaxHelpPopoverRef = useRef<HTMLDivElement | null>(null)
   const settingsSearchResultsRef = useRef<HTMLDivElement | null>(null)
   const promptPreviewContainerRef = useRef<HTMLDivElement | null>(null)
-  const preparedGlobalSearchOutlineManagerRef = useRef<OutlineManager | null>(null)
   const globalSearchController = useGlobalSearchController({
     shortcutNudgeText: globalSearchShortcutNudgeText,
     settingsSearchResultsRef,
@@ -1548,24 +1547,19 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       return
     }
 
-    const isAlreadyPrepared = preparedGlobalSearchOutlineManagerRef.current === outlineManager
-    preparedGlobalSearchOutlineManagerRef.current = null
-
-    if (!isAlreadyPrepared) {
-      // 非 openGlobalSettingsSearch 路径或实例替换时兜底激活并同步刷新一次
-      const previousTree = outlineManager.getTree()
-      prepareOutlineForGlobalSearch(outlineManager)
-      if (outlineManager.getTree() !== previousTree) {
-        setOutlineSearchVersion((previousVersion) => previousVersion + 1)
-      }
-    }
-
+    let notified = false
     const unsubscribe = outlineManager.subscribe(() => {
+      notified = true
       setOutlineSearchVersion((previousVersion) => previousVersion + 1)
     })
 
+    const previousTree = outlineManager.getTree()
+    prepareOutlineForGlobalSearch(outlineManager)
+    if (!notified && outlineManager.getTree() !== previousTree) {
+      setOutlineSearchVersion((previousVersion) => previousVersion + 1)
+    }
+
     return () => {
-      preparedGlobalSearchOutlineManagerRef.current = null
       unsubscribe()
       outlineManager.setGlobalSearchActive(false)
     }
@@ -1949,18 +1943,12 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       setSettingsSearchNavigationMode("pointer")
       setExpandedGlobalSearchCategories({})
       settingsSearchWheelFreezeUntilRef.current = 0
-      // 前置唤醒并同步刷新大纲，确保全局搜索首帧即拿到最新大纲树且避免冗余二次重建
-      if (outlineManager) {
-        prepareOutlineForGlobalSearch(outlineManager)
-        preparedGlobalSearchOutlineManagerRef.current = outlineManager
-      }
       setIsGlobalSettingsSearchOpen(true)
     },
     [
       clearSettingsSearchInputDebounceTimer,
       closeSettingsModal,
       edgeSnapState,
-      outlineManager,
       releaseMainPanelHoverWidth,
       setActiveGlobalSearchCategory,
       setActiveSearchSyntaxSuggestionIndex,
@@ -2759,34 +2747,35 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
   }, [themeManager, isSettingsHydrated])
 
-  // 初始化
+  // ConversationManager 独立生命周期
+  useEffect(() => {
+    if (!conversationManager) return
+    conversationManager.init()
+    return () => {
+      conversationManager.destroy()
+    }
+  }, [conversationManager])
+
+  // PromptManager & OutlineManager 初始化与路由事件绑定
   useEffect(() => {
     if (promptManager) {
       promptManager.init()
     }
-    if (conversationManager) {
-      conversationManager.init()
-    }
-    if (outlineManager) {
-      outlineManager.refresh()
-      // SPA 路由变化：立刻让大纲面板清掉上一个对话的内容、并安排几次错峰 refresh，
-      // 避免切换到新对话后大纲面板仍在显示旧对话条目。modules-init.ts 会在
-      // popstate / pushState / replaceState 时 dispatch "gh-url-change"。
-      const onUrlChange = () => outlineManager.handleUrlChange()
-      const onRefreshOutline = () => outlineManager.refresh()
-      window.addEventListener("gh-url-change", onUrlChange)
-      window.addEventListener("ophel:refreshOutline", onRefreshOutline)
-      return () => {
-        window.removeEventListener("gh-url-change", onUrlChange)
-        window.removeEventListener("ophel:refreshOutline", onRefreshOutline)
-        conversationManager?.destroy()
-      }
-    }
+    if (!outlineManager) return
 
+    outlineManager.refresh()
+    // SPA 路由变化：立刻让大纲面板清掉上一个对话的内容、并安排几次错峰 refresh，
+    // 避免切换到新对话后大纲面板仍在显示旧对话条目。modules-init.ts 会在
+    // popstate / pushState / replaceState 时 dispatch "gh-url-change"。
+    const onUrlChange = () => outlineManager.handleUrlChange()
+    const onRefreshOutline = () => outlineManager.refresh()
+    window.addEventListener("gh-url-change", onUrlChange)
+    window.addEventListener("ophel:refreshOutline", onRefreshOutline)
     return () => {
-      conversationManager?.destroy()
+      window.removeEventListener("gh-url-change", onUrlChange)
+      window.removeEventListener("ophel:refreshOutline", onRefreshOutline)
     }
-  }, [promptManager, conversationManager, outlineManager])
+  }, [promptManager, outlineManager])
 
   useEffect(() => {
     if (!conversationManager || typeof chrome === "undefined") return

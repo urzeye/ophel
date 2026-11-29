@@ -129,7 +129,6 @@ export class OutlineManager {
   private wasGenerating: boolean = false
   private postGenerationScheduled: boolean = false // 防止重复触发
   private pendingPostGenerationRefresh: boolean = false // 切 Tab / 面板折叠 / 页面后台时暂存待重建标记
-  private pendingForegroundRefresh: boolean = false // 非活跃态常规刷新暂存标记
   private pendingExpandLevelOverride: number | null = null // 非活跃态跨标签同步 expandLevel 暂存值
   private postGenerationTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -203,7 +202,7 @@ export class OutlineManager {
   }
 
   /**
-   * 统一门控调度入口：活跃且可见时触发刷新，否则暂存待重建/前台补刷标记，避免后台或折叠态无效 DOM 提取
+   * 统一门控调度入口：活跃且可见时触发刷新，否则暂存待重建标记，避免后台或折叠态无效 DOM 提取
    */
   private scheduleRefreshOrDefer(options?: {
     immediate?: boolean
@@ -214,13 +213,14 @@ export class OutlineManager {
     if (!this.getIsActive()) {
       if (options?.forceRebuild) {
         this.pendingPostGenerationRefresh = true
-      } else {
-        this.pendingForegroundRefresh = true
       }
-      if (options?.overrideLevel !== undefined) {
+      if (options?.overrideLevel !== undefined && !this.bookmarkMode) {
         this.pendingExpandLevelOverride = options.overrideLevel
       }
       return
+    }
+    if (options?.forceRebuild) {
+      this.treeKey = ""
     }
     const overrideLevel = options?.overrideLevel ?? this.consumePendingExpandLevelOverride()
     this.refresh(overrideLevel, options?.immediate ?? false)
@@ -229,18 +229,15 @@ export class OutlineManager {
   private consumePendingRefreshFlags(): void {
     if (this.pendingPostGenerationRefresh) {
       this.pendingPostGenerationRefresh = false
-      this.pendingForegroundRefresh = false
       this.treeKey = ""
-      return
     }
-    this.pendingForegroundRefresh = false
   }
 
   private consumePendingExpandLevelOverride(): number | undefined {
     if (this.pendingExpandLevelOverride === null) return undefined
     const level = this.pendingExpandLevelOverride
     this.pendingExpandLevelOverride = null
-    return level
+    return this.bookmarkMode ? undefined : level
   }
 
   /**
@@ -457,16 +454,17 @@ export class OutlineManager {
         this.postGenerationScheduled = false
       }
       this.pendingPostGenerationRefresh = false
-      this.pendingForegroundRefresh = false
       this.pendingExpandLevelOverride = null
       this.updateAutoUpdateState()
       return
     }
 
-    if (structureChanged || expandLevelChanged) {
+    // 收藏模式下禁止跨标签/设置同步下发 overrideLevel 冲散当前收藏折叠路径
+    const shouldApplyExpandLevel = expandLevelChanged && !this.bookmarkMode
+    if (structureChanged || shouldApplyExpandLevel) {
       this.scheduleRefreshOrDefer({
-        forceRebuild: true,
-        overrideLevel: expandLevelChanged ? newSettings.expandLevel : undefined,
+        forceRebuild: structureChanged,
+        overrideLevel: shouldApplyExpandLevel ? newSettings.expandLevel : undefined,
       })
     }
 
@@ -485,10 +483,12 @@ export class OutlineManager {
 
   private handleMessage(event: MessageEvent) {
     if (this.destroyed) return
+    // 兼容性与安全性平衡：与 TabManager 对齐，移除 event.source === window 检查
+    // （油猴沙箱中 source 可能不一致），改用 origin 检查防止跨域 iframe 干扰
+    if (event.origin !== window.location.origin) return
+
     const { type } = event.data || {}
 
-    // 油猴沙箱中 event.source 可能是代理对象而非 window 本身（与 network-monitor
-    // 的放宽校验一致）；这两类事件仅触发一次刷新，无安全风险，按类型放行
     if (type === EVENT_OUTLINE_DATA_UPDATED) {
       // 适配器从站外数据源（如 DeepSeek 历史消息接口）补齐了大纲数据
       this.scheduleRefreshOrDefer({ forceRebuild: true })
@@ -515,8 +515,6 @@ export class OutlineManager {
       }
       return
     }
-
-    if (event.source !== window) return
 
     if (type === EVENT_MONITOR_START) {
       if (this.settings.autoUpdate) {
@@ -617,7 +615,6 @@ export class OutlineManager {
             if (this.updateSources()) {
               this.notify()
             }
-            this.pendingForegroundRefresh = true
           }
         }
       }, 500)
@@ -764,7 +761,6 @@ export class OutlineManager {
     this.lastRouteChangeAt = 0
 
     this.pendingPostGenerationRefresh = false
-    this.pendingForegroundRefresh = false
     this.pendingExpandLevelOverride = null
     this.listeners = []
     this.activeConsumers.clear()
@@ -892,6 +888,7 @@ export class OutlineManager {
   setBookmarkMode(enabled: boolean) {
     if (enabled && !this.siteAdapter.supportsOutlineBookmarks()) return
     if (enabled && !this.bookmarkMode) {
+      this.pendingExpandLevelOverride = null
       // 开启收藏模式：保存当前折叠状态
       this.preBookmarkModeState = this.saveTreeCollapsedState(this.tree)
       // 先全部折叠
@@ -1851,6 +1848,7 @@ export class OutlineManager {
       return
     }
 
+    this.pendingExpandLevelOverride = null
     this.expandLevel = level
 
     // 重置并按层级更新折叠状态

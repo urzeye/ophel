@@ -1,11 +1,49 @@
-function getElement(node: Node): Element | null {
-  return node instanceof Element ? node : node.parentElement
+function safeClosest(element: Element, selector: string): Element | null {
+  if (!selector) return null
+  try {
+    return element.closest(selector)
+  } catch {
+    return null
+  }
+}
+
+function safeMatches(element: Element, selector: string): boolean {
+  if (!selector) return false
+  try {
+    return element.matches(selector)
+  } catch {
+    return false
+  }
+}
+
+function safeQuerySelectorAll(element: Element, selector: string): Element[] {
+  if (!selector) return []
+  try {
+    return Array.from(element.querySelectorAll(selector))
+  } catch {
+    return []
+  }
+}
+
+function getElement(node: Node, shadow: boolean): Element | null {
+  if (node instanceof Element) return node
+  if (node.parentElement) return node.parentElement
+  if (!shadow || typeof ShadowRoot === "undefined") return null
+
+  if (node instanceof ShadowRoot && node.host instanceof Element) {
+    return node.host
+  }
+  if (node.parentNode instanceof ShadowRoot && node.parentNode.host instanceof Element) {
+    return node.parentNode.host
+  }
+  return null
 }
 
 function closestAcrossShadow(node: Node, selector: string, shadow: boolean): Element | null {
-  let current: Element | null = getElement(node)
+  if (!selector) return null
+  let current: Element | null = getElement(node, shadow)
   while (current) {
-    const matched = current.closest(selector)
+    const matched = safeClosest(current, selector)
     if (matched) return matched
     if (!shadow) return null
 
@@ -30,14 +68,15 @@ function collectMatchingElementsFromSubtree(
   shadow: boolean,
   elements: Set<Element>,
 ): void {
+  if (!selector) return
   const isIgnored = (el: Element) =>
     Boolean(ignoreSelector && closestAcrossShadow(el, ignoreSelector, shadow))
 
   if (isIgnored(rootElement)) return
-  if (rootElement.matches(selector)) {
+  if (safeMatches(rootElement, selector)) {
     elements.add(rootElement)
   }
-  for (const element of rootElement.querySelectorAll(selector)) {
+  for (const element of safeQuerySelectorAll(rootElement, selector)) {
     if (!isIgnored(element)) {
       elements.add(element)
     }
@@ -56,7 +95,7 @@ function collectMatchingElementsFromSubtree(
   if (rootElement.shadowRoot) {
     collectFromShadowRoot(rootElement.shadowRoot)
   }
-  for (const descendant of rootElement.querySelectorAll("*")) {
+  for (const descendant of safeQuerySelectorAll(rootElement, "*")) {
     if (descendant.shadowRoot) {
       collectFromShadowRoot(descendant.shadowRoot)
     }
@@ -69,6 +108,7 @@ export function isIgnoredMutation(
   selector: string,
   options?: { shadow?: boolean },
 ): boolean {
+  if (!selector) return false
   const shadow = options?.shadow ?? false
   const isIgnored = (node: Node) => Boolean(closestAcrossShadow(node, selector, shadow))
   if (isIgnored(mutation.target)) return true
@@ -87,6 +127,7 @@ export function collectChangedElements(
 ): Set<Element> {
   const shadow = options?.shadow ?? false
   const elements = new Set<Element>()
+  if (!selector) return elements
 
   for (const mutation of mutations) {
     if (ignoreSelector && isIgnoredMutation(mutation, ignoreSelector, { shadow })) continue

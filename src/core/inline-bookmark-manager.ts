@@ -25,7 +25,7 @@ interface InlineBookmarkCandidate {
 // 图标容器的 class 名
 const ICON_CLASS = "gh-inline-bookmark"
 const ICON_BOOKMARKED_CLASS = "gh-inline-bookmark--bookmarked"
-const OUTLINE_TARGET_SELECTOR = "h1, h2, h3, h4, h5, h6"
+const OUTLINE_TARGET_SELECTOR = 'h1, h2, h3, h4, h5, h6, [role="heading"][aria-level]'
 
 /**
  * 页内收藏打在站点标题/提问元素上的状态标记。
@@ -43,6 +43,8 @@ const IDLE_INJECT_DELAY_MS = 120
 // AI 流式生成期间等待标题稳定再刷新星标，避免逐字吐出标题时高频全量抽大纲
 const GENERATING_DEBOUNCE_DELAY_MS = 450
 const GENERATING_MAX_WAIT_MS = 1200
+// SPA 路由切换后错峰探测新对话容器与异步渲染内容，与 OutlineManager 保持一致节奏
+const ROUTE_REFRESH_DELAYS = [80, 250, 600, 1200]
 
 interface InlineBookmarkIconPayload {
   item: OutlineItem
@@ -57,7 +59,9 @@ export class InlineBookmarkManager {
   private unsubscribe: (() => void) | null = null
   private unsubscribeBookmarks: (() => void) | null = null
   private observer: MutationObserver | null = null
+  private observedTarget: Element | null = null
   private injectDebounceTimer: ReturnType<typeof setTimeout> | null = null
+  private routeRefreshTimers = new Set<ReturnType<typeof setTimeout>>()
   private injectScheduledDuringGeneration = false
   private lastInjectTimestamp = 0
   private injectedSignatures = new WeakMap<Element, string>()
@@ -71,6 +75,7 @@ export class InlineBookmarkManager {
   private cachedTargetSelector = ""
   private cachedContentChangeSelector = ""
   private boundHandleMonitorMessage = (event: MessageEvent) => this.handleMonitorMessage(event)
+  private boundHandleUrlChange = () => this.handleUrlChange()
 
   constructor(
     outlineManager: OutlineManager,
@@ -98,6 +103,8 @@ export class InlineBookmarkManager {
 
     // 监听流式生成结束信号，确保无稳定 ID 标题的后置兄弟内容在最后一批字符落定后完成签名收口
     window.addEventListener("message", this.boundHandleMonitorMessage)
+    // 监听 SPA 路由切换，面板折叠或非大纲 Tab 时也能及时重绑被框架替换的观察容器并刷新星标
+    window.addEventListener("gh-url-change", this.boundHandleUrlChange)
   }
 
   /**
@@ -304,6 +311,7 @@ export class InlineBookmarkManager {
     // 仅在包含完整适配器扫描时刷新兜底时间戳，避免大纲局部订阅触发持续重置 1200ms 生成期上限
     if (requestedAdapterScan) {
       this.lastInjectTimestamp = Date.now()
+      this.startDomObserver()
     }
     const isLanding = this.adapter.isNewConversationLanding()
     // 切到新对话落地页时升格为全量对账，确保多源动态场景下所有旧星标均被清理
@@ -461,10 +469,37 @@ export class InlineBookmarkManager {
     this.hasTrackedContextSiblings = hasTrackedSiblings
   }
 
+  private getDomObserverTarget(): Element | null {
+    // 动态文档源（Claude Artifacts / Gemini Canvas / NotebookLM）的侧栏或工作台可能位于对话容器之外；
+    // 当面板折叠或停留在非大纲 Tab 时 OutlineManager.sourceObserver 不会驱动刷新，
+    // 直接监听 document.body 即可由 hasRelevantMutation 精准捕获对话区与所有动态文档源的标题变更。
+    if (this.adapter.supportsDynamicOutlineSources()) {
+      return document.body
+    }
+    return this.adapter.getObserveTarget() ?? document.body
+  }
+
+  private clearRouteRefreshTimers() {
+    for (const timer of this.routeRefreshTimers) {
+      clearTimeout(timer)
+    }
+    this.routeRefreshTimers.clear()
+  }
+
   private startDomObserver() {
-    if (this.displayMode === "hidden" || this.observer) return
-    const target = this.adapter.getObserveTarget() ?? document.body
+    if (this.displayMode === "hidden") return
+    const target = this.getDomObserverTarget()
     if (!target) return
+
+    if (this.observer && this.observedTarget === target && this.observedTarget.isConnected) {
+      return
+    }
+
+    if (this.observer) {
+      this.observer.disconnect()
+      this.observer = null
+      this.observedTarget = null
+    }
 
     this.observer = new MutationObserver((mutations) => {
       // 非生成态且已有待执行定时器时直接短路，避免等待期内对每批 mutation 重复执行 DOM 选择器扫描
@@ -476,6 +511,7 @@ export class InlineBookmarkManager {
       }
     })
 
+    this.observedTarget = target
     this.observer.observe(target, {
       childList: true,
       subtree: true,
@@ -491,11 +527,42 @@ export class InlineBookmarkManager {
   private stopDomObserver() {
     this.observer?.disconnect()
     this.observer = null
+    this.observedTarget = null
+    this.clearRouteRefreshTimers()
     if (this.injectDebounceTimer !== null) {
       clearTimeout(this.injectDebounceTimer)
       this.injectDebounceTimer = null
     }
     this.injectScheduledDuringGeneration = false
+  }
+
+  private handleUrlChange() {
+    if (this.displayMode === "hidden") return
+
+    this.cachedSelectorPathname = ""
+    this.cachedTargetSelector = ""
+    this.cachedContentChangeSelector = ""
+    this.clearRouteRefreshTimers()
+    if (this.injectDebounceTimer !== null) {
+      clearTimeout(this.injectDebounceTimer)
+      this.injectDebounceTimer = null
+    }
+    this.injectScheduledDuringGeneration = false
+
+    // 同步先重绑一次（覆盖容器已同步切换）并清理旧会话失效星标
+    this.startDomObserver()
+    this.injectBookmarkIcons()
+
+    // 错峰探测异步换容器与延迟渲染的新会话内容，防止面板折叠/切 Tab 后容器断连
+    for (const delay of ROUTE_REFRESH_DELAYS) {
+      const timer = setTimeout(() => {
+        this.routeRefreshTimers.delete(timer)
+        if (this.displayMode === "hidden") return
+        this.startDomObserver()
+        this.injectBookmarkIcons()
+      }, delay)
+      this.routeRefreshTimers.add(timer)
+    }
   }
 
   private scheduleInjectBookmarkIcons() {
@@ -542,8 +609,9 @@ export class InlineBookmarkManager {
   }
 
   private handleMonitorMessage(event: MessageEvent) {
-    // 油猴沙箱下 window !== unsafeWindow，postMessage 的 event.source 可能是代理对象，
-    // 不可硬校验 event.source !== window；仅按事件类型触发幂等刷新无安全风险。
+    // 与 TabManager 对齐：移除 event.source === window 检查（油猴沙箱中 source 可能不一致），
+    // 统一校验 origin 防止跨域 iframe 干扰。
+    if (event.origin !== window.location.origin) return
     if (event.data?.type !== EVENT_MONITOR_COMPLETE) return
     if (this.displayMode === "hidden") return
 
@@ -913,6 +981,7 @@ export class InlineBookmarkManager {
    */
   cleanup() {
     window.removeEventListener("message", this.boundHandleMonitorMessage)
+    window.removeEventListener("gh-url-change", this.boundHandleUrlChange)
     if (this.unsubscribe) {
       this.unsubscribe()
       this.unsubscribe = null

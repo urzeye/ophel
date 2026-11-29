@@ -166,14 +166,13 @@ export function createOutlineScrollSyncObserver(
   const timerSlot: OutlineScrollSyncTimerSlot = sharedTimer ?? { timer: null }
 
   const observer = new MutationObserver((mutations) => {
-    if (timerSlot.timer !== null) return
-    if (mutations.every((mutation) => isIgnoredMutation(mutation, ignoredSelector))) {
-      return
-    }
-
-    // 面板折叠在边缘或页面不可见时仅标脏，待恢复可见或手动滚动时再统一重测
+    // 面板折叠在边缘或页面不可见时直接标脏并早退，跳过每批 mutation 的 isIgnoredMutation 遍历
     if (!isPanelVisible() || document.hidden) {
       markScrollPositionsStale()
+      return
+    }
+    if (timerSlot.timer !== null) return
+    if (mutations.every((mutation) => isIgnoredMutation(mutation, ignoredSelector))) {
       return
     }
 
@@ -202,6 +201,107 @@ export function createOutlineScrollSyncObserver(
 }
 
 type OutlineScrollBlock = "start" | "center" | "end" | "nearest"
+
+export interface OutlineVisibilityHighlightSyncParams {
+  followMode: string
+  isPanelVisible: boolean
+  isDocumentHidden: boolean
+  activeNode: OutlineNode | null
+  activeIndex: number | null
+  visibleHighlightIndex: number | null
+  isUserScrollingOutline: boolean
+  isCurrentVisibilityNode: (node: OutlineNode | null) => boolean
+  hasPositionlessOutlineNodes: () => boolean
+  getScrollContainer: () => HTMLElement | null
+  findMountedActiveNode: (container: HTMLElement) => OutlineNode | null
+  holdsVirtualHighlight: () => boolean
+  findRetainedOutlineNode: (previous: OutlineNode | null) => OutlineNode | null
+  getVisibleHeadingHighlightIndex: (node: OutlineNode | null) => number | null
+  getVisibleHighlightIndex: (idx: number | null) => number | null
+  updateActiveIndex: (idx: number | null, node?: OutlineNode | null) => void
+  updateVisibleHighlightIndex: (idx: number | null) => void
+  scrollOutlineNodeIntoView: (nodeIndex: number, block?: OutlineScrollBlock) => boolean
+}
+
+/**
+ * 大纲可见性/树重建后的高亮同步：
+ * - 仅对 followMode === "current" 的 DOM 坐标测量分支做可见性门控，避免折叠/后台期间触发 getClientRects 重排；
+ * - 纯内存 Map 映射（manual/latest 或当前有效节点）始终即时执行，不被可见性门控误拦；
+ * - 恢复可见时对虚拟滚动站点（holdsVirtualHighlight）按稳定 id 找回重建后节点完成自愈。
+ */
+export function syncOutlineVisibilityHighlight(params: OutlineVisibilityHighlightSyncParams): void {
+  const {
+    followMode,
+    isPanelVisible,
+    isDocumentHidden,
+    activeNode,
+    activeIndex,
+    visibleHighlightIndex,
+    isUserScrollingOutline,
+    isCurrentVisibilityNode,
+    hasPositionlessOutlineNodes,
+    getScrollContainer,
+    findMountedActiveNode,
+    holdsVirtualHighlight,
+    findRetainedOutlineNode,
+    getVisibleHeadingHighlightIndex,
+    getVisibleHighlightIndex,
+    updateActiveIndex,
+    updateVisibleHighlightIndex,
+    scrollOutlineNodeIntoView,
+  } = params
+
+  const nodeIsCurrent = activeNode !== null && isCurrentVisibilityNode(activeNode)
+  const hasPositionless = hasPositionlessOutlineNodes()
+
+  // 树重建后旧节点对象与 index 一并失效（AI 回复标题并入会让同一 index
+  // 指向完全不同的条目，而根节点数不变不会触发滚动同步重跑）：跟随模式下
+  // 按页面当前阅读位置重算高亮，不能沿用旧 index，否则高亮停在错位条目上。
+  // 虚拟滚动回填场景节点对象按 index 复用（回填条目换成同 index 的挂载条目），
+  // 对象仍“有效”但高亮停在旧位置；且跳转换挂载的瞬时窗口内滚动间谍可能
+  // 已把高亮清成 null——这两种情况都按页面位置重算自愈。
+  // 普通站点 hasPositionlessOutlineNodes 恒为 false，行为不变
+  if (
+    followMode === "current" &&
+    (activeIndex !== null || hasPositionless) &&
+    (!nodeIsCurrent || hasPositionless)
+  ) {
+    if (!isPanelVisible || isDocumentHidden) return
+    const container = getScrollContainer()
+    const freshActive = container ? findMountedActiveNode(container) : null
+    if (!freshActive && holdsVirtualHighlight()) {
+      const retained = findRetainedOutlineNode(activeNode)
+      if (retained) {
+        const retainedVisible = getVisibleHeadingHighlightIndex(retained)
+        const retainedChanged = retainedVisible !== visibleHighlightIndex
+        updateActiveIndex(retained.index, retained)
+        updateVisibleHighlightIndex(retainedVisible)
+        if (retainedChanged && retainedVisible !== null && !isUserScrollingOutline) {
+          scrollOutlineNodeIntoView(retainedVisible, "center")
+        }
+      } else {
+        updateActiveIndex(null, null)
+        updateVisibleHighlightIndex(null)
+      }
+      return
+    }
+    const freshVisible = getVisibleHeadingHighlightIndex(freshActive)
+    const visibleChanged = freshVisible !== visibleHighlightIndex
+    updateActiveIndex(freshActive?.index ?? null, freshActive)
+    updateVisibleHighlightIndex(freshVisible)
+    if (visibleChanged && freshVisible !== null && !isUserScrollingOutline) {
+      scrollOutlineNodeIntoView(freshVisible, "center")
+    }
+    return
+  }
+
+  if (nodeIsCurrent && activeNode) {
+    updateVisibleHighlightIndex(getVisibleHeadingHighlightIndex(activeNode))
+    return
+  }
+
+  updateVisibleHighlightIndex(getVisibleHighlightIndex(activeIndex))
+}
 
 type OutlineScrollSnapshot = {
   scrollTop: number
@@ -1328,60 +1428,28 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   virtualMetricsRef.current = virtualMetrics
 
   useEffect(() => {
-    // 面板隐藏或标签页切入后台时不做 DOM 坐标测量与重排，待恢复可见时由滚动同步自愈
-    if (!isPanelVisibleRef.current || document.hidden) return
-    const activeNode = activeNodeRef.current
-    const nodeIsCurrent = activeNode !== null && isCurrentVisibilityNode(activeNode)
-    const followMode = settings?.features?.outline?.followMode || "current"
-
-    // 树重建后旧节点对象与 index 一并失效（AI 回复标题并入会让同一 index
-    // 指向完全不同的条目，而根节点数不变不会触发滚动同步重跑）：跟随模式下
-    // 按页面当前阅读位置重算高亮，不能沿用旧 index，否则高亮停在错位条目上。
-    // 虚拟滚动回填场景节点对象按 index 复用（回填条目换成同 index 的挂载条目），
-    // 对象仍“有效”但高亮停在旧位置；且跳转换挂载的瞬时窗口内滚动间谍可能
-    // 已把高亮清成 null——这两种情况都按页面位置重算自愈。
-    // 普通站点 hasPositionlessOutlineNodes 恒为 false，行为不变
-    const hasPositionless = manager.hasPositionlessOutlineNodes()
-    if (
-      followMode === "current" &&
-      (activeIndexRef.current !== null || hasPositionless) &&
-      (!nodeIsCurrent || hasPositionless)
-    ) {
-      const container = manager.getScrollContainer()
-      const freshActive = container ? manager.findMountedActiveNode(container) : null
-      if (!freshActive && manager.holdsVirtualHighlight()) {
-        const retained = manager.findRetainedOutlineNode(activeNode)
-        if (retained) {
-          const retainedVisible = getVisibleHeadingHighlightIndex(retained)
-          const retainedChanged = retainedVisible !== visibleHighlightRef.current
-          updateActiveIndex(retained.index, retained)
-          updateVisibleHighlightIndex(retainedVisible)
-          if (retainedChanged && retainedVisible !== null && !userScrollingOutlineRef.current) {
-            scrollOutlineNodeIntoView(retainedVisible, "center")
-          }
-        } else {
-          updateActiveIndex(null, null)
-          updateVisibleHighlightIndex(null)
-        }
-        return
-      }
-      const freshVisible = getVisibleHeadingHighlightIndex(freshActive)
-      const visibleChanged = freshVisible !== visibleHighlightRef.current
-      updateActiveIndex(freshActive?.index ?? null, freshActive)
-      updateVisibleHighlightIndex(freshVisible)
-      if (visibleChanged && freshVisible !== null && !userScrollingOutlineRef.current) {
-        scrollOutlineNodeIntoView(freshVisible, "center")
-      }
-      return
-    }
-
-    if (nodeIsCurrent && activeNode) {
-      updateVisibleHighlightIndex(getVisibleHeadingHighlightIndex(activeNode))
-      return
-    }
-
-    updateVisibleHighlightIndex(getVisibleHighlightIndex(activeIndexRef.current))
+    syncOutlineVisibilityHighlight({
+      followMode: settings?.features?.outline?.followMode || "current",
+      isPanelVisible,
+      isDocumentHidden: document.hidden,
+      activeNode: activeNodeRef.current,
+      activeIndex: activeIndexRef.current,
+      visibleHighlightIndex: visibleHighlightRef.current,
+      isUserScrollingOutline: userScrollingOutlineRef.current,
+      isCurrentVisibilityNode,
+      hasPositionlessOutlineNodes: () => manager.hasPositionlessOutlineNodes(),
+      getScrollContainer: () => manager.getScrollContainer(),
+      findMountedActiveNode: (container) => manager.findMountedActiveNode(container),
+      holdsVirtualHighlight: () => manager.holdsVirtualHighlight(),
+      findRetainedOutlineNode: (previous) => manager.findRetainedOutlineNode(previous),
+      getVisibleHeadingHighlightIndex,
+      getVisibleHighlightIndex,
+      updateActiveIndex,
+      updateVisibleHighlightIndex,
+      scrollOutlineNodeIntoView,
+    })
   }, [
+    isPanelVisible,
     parentMap,
     visibleMap,
     tree.length,
@@ -1492,8 +1560,28 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       const idx = activeNode?.index ?? null
 
       if (idx === null) {
-        // 虚拟列表当前屏幕没有可测标题时保持上一次高亮，避免用离屏缓存跳到别的条目
-        if (manager.holdsVirtualHighlight()) return
+        // 虚拟列表当前屏幕没有可测标题时保持上一次高亮，避免用离屏缓存跳到别的条目；
+        // 但若 activeNode 已因后台期间树重建失效，按稳定 id 找回新树节点完成自愈。
+        if (manager.holdsVirtualHighlight()) {
+          const currentActiveNode = activeNodeRef.current
+          if (currentActiveNode && !isCurrentVisibilityNode(currentActiveNode)) {
+            const retained = manager.findRetainedOutlineNode(currentActiveNode)
+            if (retained) {
+              const retainedVisible = getVisibleHeadingHighlightIndex(retained)
+              const retainedChanged = retainedVisible !== visibleHighlightRef.current
+              updateActiveIndex(retained.index, retained)
+              updateVisibleHighlightIndex(retainedVisible)
+              if (retainedChanged && retainedVisible !== null && !userScrollingOutlineRef.current) {
+                scheduleOutlineAutoScroll(retainedVisible)
+              }
+            } else {
+              updateActiveIndex(null, null)
+              updateVisibleHighlightIndex(null)
+              cancelOutlineAutoScroll()
+            }
+          }
+          return
+        }
         if (activeIndexRef.current !== null) {
           updateActiveIndex(null)
         }
@@ -1605,6 +1693,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     tree.length,
     navigationScopeKey,
     settings?.features?.outline?.followMode,
+    isCurrentVisibilityNode,
     getVisibleHeadingHighlightIndex,
     scrollOutlineNodeIntoView,
     updateActiveIndex,
