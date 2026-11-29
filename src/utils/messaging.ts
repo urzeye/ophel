@@ -1,4 +1,5 @@
-import type { WebDAVAction, WebDAVConfig } from "~types/webdav"
+import type { BackupDocument } from "~core/backup-codec"
+import type { SyncResult, WebDAVAction, WebDAVConfig } from "~types/webdav"
 import type { NetworkMonitorRequestBodyRule } from "~adapters/base"
 import type { RemoteConfigCheckResult, RemoteConfigState } from "~core/remote-config-types"
 import type { SitePackOriginBinding } from "~core/site-pack-origin-bindings"
@@ -137,6 +138,30 @@ export interface WebDAVActionMessage {
   action: WebDAVAction
   config: WebDAVConfig
   fileName?: string
+}
+
+export const MSG_WEBDAV_FETCH_BACKUP = "WEBDAV_FETCH_BACKUP"
+export interface WebDAVFetchBackupMessage {
+  type: typeof MSG_WEBDAV_FETCH_BACKUP
+  config: WebDAVConfig
+  fileName?: string
+}
+
+export type WebDAVFetchBackupResponse =
+  | {
+      success: true
+      fileName: string
+      backupData: BackupDocument
+    }
+  | {
+      success: false
+      result: SyncResult
+    }
+
+export const MSG_WEBDAV_COMMIT_RESTORE = "WEBDAV_COMMIT_RESTORE"
+export interface WebDAVCommitRestoreMessage {
+  type: typeof MSG_WEBDAV_COMMIT_RESTORE
+  backupData: BackupDocument
 }
 
 // WebDAV 代理请求（绕过 CORS）
@@ -283,6 +308,17 @@ export interface ExtensionUpdateAvailableMessage extends ExtensionUpdateAvailabl
   type: typeof MSG_EXTENSION_UPDATE_AVAILABLE
 }
 
+// 准备存储重置（恢复写入前同步停用各页面上下文与持久化写入，不触发重载）
+export const MSG_PREPARE_STORAGE_RESET = "PREPARE_STORAGE_RESET"
+
+export interface PrepareStorageResetMessage {
+  type: typeof MSG_PREPARE_STORAGE_RESET
+}
+
+export interface PrepareStorageResetResponse extends BasicBackgroundResponse {
+  tabs?: number
+}
+
 // 清除全部数据（通知各上下文重置内存态）
 export const MSG_CLEAR_ALL_DATA = "CLEAR_ALL_DATA"
 
@@ -363,6 +399,8 @@ export type ExtensionMessage =
   | ReapplyRemoteConfigSiteMessage
   | WebDAVRequestMessage
   | WebDAVActionMessage
+  | WebDAVFetchBackupMessage
+  | WebDAVCommitRestoreMessage
   | CheckPermissionMessage
   | CheckPermissionsMessage
   | RequestPermissionsMessage
@@ -373,6 +411,7 @@ export type ExtensionMessage =
   | OpenOptionsPageMessage
   | OpenUrlMessage
   | ExtensionUpdateAvailableMessage
+  | PrepareStorageResetMessage
   | ClearAllDataMessage
   | RestoreDataMessage
   | SetClaudeSessionKeyMessage
@@ -428,8 +467,11 @@ interface BackgroundResponseMap {
   [MSG_ENSURE_SITE_PACK_ORIGINS]: EnsureSitePackOriginsResponse
   [MSG_ENSURE_SITE_PACK_BINDING_ORIGIN]: EnsureSitePackBindingOriginResponse
   [MSG_RECONCILE_SITE_PACK_REGISTRATIONS]: ReconcileSitePackRegistrationsResponse
+  [MSG_PREPARE_STORAGE_RESET]: PrepareStorageResetResponse
   [MSG_CLEAR_ALL_DATA]: ClearAllDataResponse
   [MSG_RESTORE_DATA]: RestoreDataResponse
+  [MSG_WEBDAV_FETCH_BACKUP]: WebDAVFetchBackupResponse
+  [MSG_WEBDAV_COMMIT_RESTORE]: SyncResult
   [MSG_CHECK_CLAUDE_GENERATING]: CheckClaudeGeneratingResponse
   [MSG_GET_AISTUDIO_MODELS]: AIStudioModelsResponse
 }

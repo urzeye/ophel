@@ -428,6 +428,7 @@ export const es = {
   deleteError: "Error al eliminar",
   loadFailed: "Error al cargar",
   restoreError: "Error al restaurar",
+  backupReloadRequiredHint: "Actualice la página para restaurar las funciones",
   backupRestoreConfirmMsg:
     '¿Restaurar la copia de seguridad "{name}"? Los datos actuales serán sobrescritos y las páginas de IA abiertas se actualizarán.',
   backupDeleteCloudConfirmMsg:

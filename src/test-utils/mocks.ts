@@ -606,11 +606,29 @@ export class MockText extends MockNode {
 export class MockElement extends MockNode {
   readonly tagName: string
   private attrs = new Map<string, string>()
+  private styleProps = new Map<string, string>()
   readonly classList: MockClassList
+  readonly dataset: Record<string, string> = {}
+  readonly style: {
+    colorScheme: string
+    setProperty: (name: string, value: string) => void
+    removeProperty: (name: string) => void
+    getPropertyValue: (name: string) => string
+  }
 
   constructor(tagName: string, ownerDocument: MockDocument | null = null) {
     super(MockNode.ELEMENT_NODE, ownerDocument)
     this.tagName = tagName.toUpperCase()
+    this.style = {
+      colorScheme: "",
+      setProperty: (name: string, value: string) => {
+        this.styleProps.set(name, value)
+      },
+      removeProperty: (name: string) => {
+        this.styleProps.delete(name)
+      },
+      getPropertyValue: (name: string) => this.styleProps.get(name) || "",
+    }
     this.classList = new MockClassList("", (cls) => {
       if (cls) {
         this.attrs.set("class", cls)
@@ -729,6 +747,12 @@ export class MockElement extends MockNode {
   querySelector<T extends MockElement = MockElement>(selector: string): T | null {
     return this.querySelectorAll<T>(selector)[0] || null
   }
+
+  append(...nodes: MockNode[]): void {
+    for (const node of nodes) {
+      this.appendChild(node)
+    }
+  }
 }
 
 export interface RecordedObserverEntry {
@@ -748,20 +772,46 @@ export interface MockDomEnv {
 
 export class MockDocument extends MockNode {
   documentElement: MockElement
+  head: MockElement
   body: MockElement | null
   defaultView: MockWindow | null = null
+  visibilityState: DocumentVisibilityState = "visible"
+  private eventListeners = new Map<string, Set<(event: unknown) => void>>()
 
   constructor(withBody = true) {
     super(MockNode.DOCUMENT_NODE, null)
     this.ownerDocument = this
     this.documentElement = new MockElement("html", this)
     this.appendChild(this.documentElement)
+    this.head = new MockElement("head", this)
+    this.documentElement.appendChild(this.head)
     if (withBody) {
       this.body = new MockElement("body", this)
       this.documentElement.appendChild(this.body)
     } else {
       this.body = null
     }
+  }
+
+  addEventListener(type: string, listener: (event: unknown) => void): void {
+    let set = this.eventListeners.get(type)
+    if (!set) {
+      set = new Set()
+      this.eventListeners.set(type, set)
+    }
+    set.add(listener)
+  }
+
+  removeEventListener(type: string, listener: (event: unknown) => void): void {
+    this.eventListeners.get(type)?.delete(listener)
+  }
+
+  dispatchEvent(event: { type: string; [key: string]: unknown }): void {
+    this.eventListeners.get(event.type)?.forEach((listener) => listener(event))
+  }
+
+  getElementById(id: string): MockElement | null {
+    return this.querySelector(`#${id}`)
   }
 
   createElement(tagName: string): MockElement {
@@ -828,6 +878,7 @@ export interface MockWindow {
   clearTimeout: typeof globalThis.clearTimeout
   setInterval: typeof globalThis.setInterval
   clearInterval: typeof globalThis.clearInterval
+  scrollY: number
   [key: string]: unknown
 }
 
@@ -894,10 +945,15 @@ export function createMockDomEnv(options: { withBody?: boolean; url?: string } =
     postMessage: (data: unknown) => {
       eventListeners.get("message")?.forEach((listener) => listener({ data }))
     },
-    setTimeout: globalThis.setTimeout.bind(globalThis),
-    clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    setInterval: globalThis.setInterval.bind(globalThis),
-    clearInterval: globalThis.clearInterval.bind(globalThis),
+    setTimeout: ((...args: Parameters<typeof globalThis.setTimeout>) =>
+      globalThis.setTimeout(...args)) as typeof globalThis.setTimeout,
+    clearTimeout: ((...args: Parameters<typeof globalThis.clearTimeout>) =>
+      globalThis.clearTimeout(...args)) as typeof globalThis.clearTimeout,
+    setInterval: ((...args: Parameters<typeof globalThis.setInterval>) =>
+      globalThis.setInterval(...args)) as typeof globalThis.setInterval,
+    clearInterval: ((...args: Parameters<typeof globalThis.clearInterval>) =>
+      globalThis.clearInterval(...args)) as typeof globalThis.clearInterval,
+    scrollY: 0,
   }
 
   document.defaultView = windowObj

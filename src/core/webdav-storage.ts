@@ -31,6 +31,14 @@ export async function readWebDAVStatus(storage: PlatformStorage): Promise<WebDAV
   }
 }
 
+export async function saveWebDAVStatus(
+  storage: PlatformStorage,
+  patch: WebDAVStatus,
+): Promise<void> {
+  const current = await readWebDAVStatus(storage)
+  await storage.set(WEBDAV_BACKUP_STATUS_STORAGE_KEY, { ...current, ...patch })
+}
+
 export function subscribeWebDAVStatus(
   storage: PlatformStorage,
   onChange: (status: WebDAVStatus) => void,

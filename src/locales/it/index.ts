@@ -437,6 +437,7 @@ export const it = {
   deleteError: "Eliminazione non riuscita",
   loadFailed: "Caricamento non riuscito",
   restoreError: "Ripristino non riuscito",
+  backupReloadRequiredHint: "Aggiorna la pagina per ripristinare le funzionalità",
   backupRestoreConfirmMsg:
     'Ripristinare il backup "{name}"? I dati correnti verranno sovrascritti e le pagine AI aperte verranno aggiornate.',
   backupDeleteCloudConfirmMsg:

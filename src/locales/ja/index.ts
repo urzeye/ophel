@@ -429,6 +429,7 @@ export const ja = {
   deleteError: "削除に失敗しました",
   loadFailed: "読み込みに失敗しました",
   restoreError: "復元に失敗しました",
+  backupReloadRequiredHint: "機能を回復するにはページを再読み込みしてください",
   backupRestoreConfirmMsg:
     'バックアップ "{name}" を復元しますか？現在のデータは上書きされ、開いているAIページが更新されます。',
   backupDeleteCloudConfirmMsg:

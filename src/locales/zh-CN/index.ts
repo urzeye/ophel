@@ -433,6 +433,7 @@ export const zhCN = {
   deleteError: "删除失败",
   loadFailed: "加载失败",
   restoreError: "恢复失败",
+  backupReloadRequiredHint: "请刷新页面以恢复功能",
   backupRestoreConfirmMsg:
     "确定要恢复备份「{name}」吗？当前数据将被覆盖，已打开的 AI 页面将被刷新。",
   backupDeleteCloudConfirmMsg: "确定要删除云端备份「{name}」吗？此操作无法恢复。",

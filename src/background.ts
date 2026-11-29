@@ -41,6 +41,7 @@ import {
   MSG_INSTALL_LOCAL_REMOTE_CONFIG_PATCH,
   MSG_OPEN_OPTIONS_PAGE,
   MSG_OPEN_URL,
+  MSG_PREPARE_STORAGE_RESET,
   MSG_PROXY_FETCH,
   MSG_RECONCILE_SITE_PACK_REGISTRATIONS,
   MSG_REMOVE_LOCAL_REMOTE_CONFIG_PATCH,
@@ -55,6 +56,8 @@ import {
   MSG_TEST_CLAUDE_TOKEN,
   MSG_WEBDAV_REQUEST,
   MSG_WEBDAV_ACTION,
+  MSG_WEBDAV_FETCH_BACKUP,
+  MSG_WEBDAV_COMMIT_RESTORE,
   type ExtensionMessage,
   type RequestPermissionsMessage,
 } from "~utils/messaging"
@@ -740,14 +743,49 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
       break
 
     case MSG_WEBDAV_ACTION:
+      if (message.action !== "upload") {
+        sendResponse({
+          success: false,
+          messageKey: "webdavDownloadFailed",
+        })
+        break
+      }
       void webdavBackupService
-        .runManual(message.action, message.config, message.fileName)
+        .runManual("upload", message.config, message.fileName)
         .then(sendResponse)
         .catch((error) =>
           sendResponse({
             success: false,
-            messageKey:
-              message.action === "download" ? "webdavDownloadFailed" : "webdavUploadFailed",
+            messageKey: "webdavUploadFailed",
+            messageArgs: { detail: String(error) },
+          }),
+        )
+      break
+
+    case MSG_WEBDAV_FETCH_BACKUP:
+      void webdavBackupService
+        .fetchBackupForRestore(message.config, message.fileName)
+        .then(sendResponse)
+        .catch((error) =>
+          sendResponse({
+            success: false,
+            result: {
+              success: false,
+              messageKey: "webdavDownloadFailed",
+              messageArgs: { detail: String(error) },
+            },
+          }),
+        )
+      break
+
+    case MSG_WEBDAV_COMMIT_RESTORE:
+      void webdavBackupService
+        .commitBackupForRestore(message.backupData)
+        .then(sendResponse)
+        .catch((error) =>
+          sendResponse({
+            success: false,
+            messageKey: "webdavDownloadFailed",
             messageArgs: { detail: String(error) },
           }),
         )
@@ -992,6 +1030,19 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
           sendResponse({ success: true })
         } catch (err) {
           console.error("Open URL failed:", err)
+          sendResponse({ success: false, error: (err as Error).message })
+        }
+      })()
+      break
+
+    case MSG_PREPARE_STORAGE_RESET:
+      ;(async () => {
+        try {
+          const tabs = await queryOphelTabs()
+          await broadcastToTabs(tabs, { type: MSG_PREPARE_STORAGE_RESET })
+          sendResponse({ success: true, tabs: tabs.length })
+        } catch (err) {
+          console.error("Prepare storage reset failed:", err)
           sendResponse({ success: false, error: (err as Error).message })
         }
       })()

@@ -431,6 +431,7 @@ export const fr = {
   deleteError: "Échec de la suppression",
   loadFailed: "Échec du chargement",
   restoreError: "Échec de la restauration",
+  backupReloadRequiredHint: "Veuillez actualiser la page pour restaurer les fonctionnalités",
   backupRestoreConfirmMsg:
     'Restaurer la sauvegarde "{name}" ? Les données actuelles seront écrasées et les pages IA ouvertes seront actualisées.',
   backupDeleteCloudConfirmMsg:

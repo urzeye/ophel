@@ -424,6 +424,7 @@ export const ru = {
   deleteError: "Не удалось удалить",
   loadFailed: "Не удалось загрузить",
   restoreError: "Не удалось восстановить",
+  backupReloadRequiredHint: "Пожалуйста, обновите страницу, чтобы восстановить работу функций",
   backupRestoreConfirmMsg:
     'Восстановить резервную копию "{name}"? Текущие данные будут перезаписаны, открытые страницы ИИ будут обновлены.',
   backupDeleteCloudConfirmMsg:

@@ -21,7 +21,7 @@ import type { PlatformStorage } from "~platform/types"
 import { APP_NAME } from "~utils/config"
 import { btoaUtf8 } from "~utils/encoding"
 
-import { readSavedWebDAVConfig } from "./webdav-storage"
+import { readSavedWebDAVConfig, readWebDAVStatus } from "./webdav-storage"
 
 function safeDecodeURIComponent(str: string) {
   try {
@@ -287,6 +287,21 @@ export interface WebDAVConfigStore {
   saveConfig: (config: WebDAVConfig) => void
 }
 
+export interface WebDAVDownloadOptions {
+  onBeforeRestore?: () => Promise<void> | void
+}
+
+export type WebDAVFetchBackupResult =
+  | {
+      success: true
+      fileName: string
+      backupData: BackupDocument
+    }
+  | {
+      success: false
+      result: SyncResult
+    }
+
 export class WebDAVSyncManager {
   private config: WebDAVConfig = DEFAULT_WEBDAV_CONFIG
   // 首次加载必须先于任何 setConfig 完成：它晚到时会把调用方刚设置的配置覆盖回已保存的值
@@ -537,17 +552,24 @@ export class WebDAVSyncManager {
   }
 
   /**
-   * 从 WebDAV 下载并恢复数据
-   * @param targetFileName 可选，指定下载的文件名。若不指定则下载最新。
+   * Step 1：只读拉取并校验远端备份文档（绝不写盘、绝不触发恢复前锁盘回调）
    */
-  async download(targetFileName?: string): Promise<SyncResult> {
+  async fetchBackupForRestore(targetFileName?: string): Promise<WebDAVFetchBackupResult> {
     await this.initialLoad
     if (!this.config.url || !this.config.username || !this.config.password) {
-      return { success: false, messageKey: "webdavConfigIncomplete" }
+      return {
+        success: false,
+        result: { success: false, messageKey: "webdavConfigIncomplete" },
+      }
     }
-    if (!this.runtime) return platform.webdav.runAction("download", this.config, targetFileName)
+    if (!this.runtime) {
+      throw new Error("Fetching WebDAV backup requires an execution runtime")
+    }
 
     try {
+      const previousStatus = await readWebDAVStatus(this.runtime.storage)
+      const restoredStatus =
+        previousStatus.lastSyncStatus === "syncing" ? "failed" : previousStatus.lastSyncStatus
       await this.saveStatus({ lastSyncStatus: "syncing" })
 
       let fileName = targetFileName
@@ -556,7 +578,10 @@ export class WebDAVSyncManager {
         const list = await this.getBackupList(1)
         if (list.length === 0) {
           await this.saveStatus({ lastSyncStatus: "failed" })
-          return { success: false, messageKey: "webdavFileNotFound" }
+          return {
+            success: false,
+            result: { success: false, messageKey: "webdavFileNotFound" },
+          }
         }
         fileName = list[0].name
       }
@@ -567,7 +592,10 @@ export class WebDAVSyncManager {
       if (!response.ok) {
         await this.saveStatus({ lastSyncStatus: "failed" })
         console.warn(`[WebDAV] download failed: HTTP ${response.status}`)
-        return { success: false, messageKey: "webdavDownloadFailed" }
+        return {
+          success: false,
+          result: { success: false, messageKey: "webdavDownloadFailed" },
+        }
       }
 
       const text = await response.text()
@@ -577,10 +605,12 @@ export class WebDAVSyncManager {
       } catch (error) {
         console.error("Backup validation failed:", error)
         await this.saveStatus({ lastSyncStatus: "failed" })
-        return { success: false, messageKey: "webdavInvalidFormat" }
+        return {
+          success: false,
+          result: { success: false, messageKey: "webdavInvalidFormat" },
+        }
       }
 
-      const now = Date.now()
       const restoredSettings = backupData.data.settings
       if (isObjectRecord(restoredSettings)) {
         backupData.data.settings = {
@@ -593,12 +623,62 @@ export class WebDAVSyncManager {
         }
       }
 
-      await restoreBackupDocument(this.runtime.storage, backupData)
+      // Step 1 返回前复位非 "syncing" 状态，防止在后台释放 running 锁后的跨进程交接窗口内被误判为崩溃
+      await this.saveStatus({ lastSyncStatus: restoredStatus })
+
+      return {
+        success: true,
+        fileName,
+        backupData,
+      }
+    } catch (err) {
+      console.error("[WebDAV] download failed:", err)
+      try {
+        await this.saveStatus({ lastSyncStatus: "failed" })
+      } catch (statusErr) {
+        console.warn("[WebDAV] Failed to persist failed sync status:", statusErr)
+      }
+      return {
+        success: false,
+        result: { success: false, messageKey: "webdavDownloadFailed" },
+      }
+    }
+  }
+
+  /**
+   * 从 WebDAV 下载并恢复数据
+   * @param targetFileName 可选，指定下载的文件名。若不指定则下载最新。
+   * @param options 可选，恢复写入前钩子（仅在拉取与校验全部通过后触发）
+   */
+  async download(targetFileName?: string, options?: WebDAVDownloadOptions): Promise<SyncResult> {
+    await this.initialLoad
+    if (!this.config.url || !this.config.username || !this.config.password) {
+      return { success: false, messageKey: "webdavConfigIncomplete" }
+    }
+    if (!this.runtime) {
+      return platform.webdav.runAction("download", this.config, targetFileName, options)
+    }
+
+    const fetched = await this.fetchBackupForRestore(targetFileName)
+    if (!fetched.success) {
+      return "result" in fetched
+        ? fetched.result
+        : { success: false, messageKey: "webdavDownloadFailed" }
+    }
+
+    try {
+      const now = Date.now()
+      await options?.onBeforeRestore?.()
+      await restoreBackupDocument(this.runtime.storage, fetched.backupData)
       await this.saveStatus({ lastSyncTime: now, lastSyncStatus: "success" })
       return { success: true, messageKey: "webdavDownloadSuccess", timestamp: now }
     } catch (err) {
       console.error("[WebDAV] download failed:", err)
-      await this.saveStatus({ lastSyncStatus: "failed" })
+      try {
+        await this.saveStatus({ lastSyncStatus: "failed" })
+      } catch (statusErr) {
+        console.warn("[WebDAV] Failed to persist failed sync status:", statusErr)
+      }
       return { success: false, messageKey: "webdavDownloadFailed" }
     }
   }

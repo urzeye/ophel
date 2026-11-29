@@ -17,6 +17,7 @@ import { ModelLocker } from "~core/model-locker"
 import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
 import { ReadingHistoryManager } from "~core/reading-history"
 import { ScrollLockManager } from "~core/scroll-lock-manager"
+import { isStorageResetInProgress } from "~core/storage-lifecycle"
 import { TabManager } from "~core/tab-manager"
 import { ThemeManager, ensureGlobalThemeManager } from "~core/theme-manager"
 import { UsageCounterManager } from "~core/usage-counter-manager"
@@ -425,7 +426,7 @@ export async function initReadingHistoryManager(ctx: ModulesContext): Promise<vo
     const startRecording = (currentSettings: Settings) => {
       // await consumeClearAllFlag() 期间适配器可能已切换并被 teardown 回收，
       // 过期上下文不得再创建实例，否则旧适配器的实例会被后续站点直接复用
-      if (ctx.isStale?.()) return
+      if (ctx.isStale?.() || isStorageResetInProgress()) return
       if (modules.readingHistoryManager) return
       modules.readingHistoryManager = new ReadingHistoryManager(
         adapter,
@@ -436,9 +437,11 @@ export async function initReadingHistoryManager(ctx: ModulesContext): Promise<vo
     }
 
     const skipAutoRestore = (await consumeClearAllFlag()) || consumeSkipReadingHistoryRestoreFlag()
+    if (isStorageResetInProgress() || ctx.isStale?.()) return
     if (skipAutoRestore) {
       readingHistoryAutoStartTimer = setTimeout(() => {
         readingHistoryAutoStartTimer = null
+        if (isStorageResetInProgress() || ctx.isStale?.()) return
         const currentSettings = getSettingsState()
         if (currentSettings.readingHistory?.persistence && !modules.readingHistoryManager) {
           startRecording(currentSettings)
@@ -455,10 +458,11 @@ export async function initReadingHistoryManager(ctx: ModulesContext): Promise<vo
       const { showToast } = await import("~utils/toast")
       // await 期间适配器可能已切换并被 destroyCoreModules 回收，
       // 注册表中已不再是该实例时不得再对旧适配器执行恢复
-      if (modules.readingHistoryManager !== manager) return
+      if (isStorageResetInProgress() || modules.readingHistoryManager !== manager) return
       manager
         .restoreProgress((msg) => showToast(msg, 3000))
         .then((restored) => {
+          if (isStorageResetInProgress() || modules.readingHistoryManager !== manager) return
           if (restored) {
             showToast(t("restoredPosition"), 2000)
           }
@@ -510,7 +514,7 @@ export function initUserQueryMarkdownRenderer(ctx: ModulesContext): void {
  */
 export async function initCoreModules(ctx: ModulesContext): Promise<ModuleInstances> {
   // 异步步骤之间适配器可能已被切换/清空（SPA 导航），过期初始化不得再创建新实例
-  const isAborted = () => ctx.isStale?.() === true
+  const isAborted = () => ctx.isStale?.() === true || isStorageResetInProgress()
 
   // 等待 hydration 期间 teardown 可能已执行，入口先拦截，避免步骤 1-7 无条件建实例
   if (isAborted()) return modules
@@ -597,7 +601,7 @@ export function subscribeModuleUpdates(ctx: ModulesContext): () => void {
 
   const handleSettingsUpdate = (newSettings: Settings) => {
     // 异步初始化期间适配器可能已被停用或切换，过期上下文不得再重建或更新模块
-    if (ctx.isStale?.()) return
+    if (ctx.isStale?.() || isStorageResetInProgress()) return
 
     if (newSettings.language && newSettings.language !== lastLanguage) {
       lastLanguage = newSettings.language
@@ -832,6 +836,7 @@ export function initUrlChangeObserver(ctx: ModulesContext): () => void {
   let readingHistoryRestoreRequestId = 0
 
   const handleUrlChange = async () => {
+    if (isStorageResetInProgress() || ctx.isStale?.()) return
     const currentPathname = window.location.pathname
     if (currentPathname === lastPathname) return
 
@@ -849,7 +854,7 @@ export function initUrlChangeObserver(ctx: ModulesContext): () => void {
         const shouldSkipRestore = consumeSkipReadingHistoryRestoreFlag()
         let restored = false
 
-        if (!shouldSkipRestore) {
+        if (!shouldSkipRestore && !isStorageResetInProgress()) {
           restored = await readingHistoryManager.restoreProgress(
             (msg) => {
               void toastModulePromise.then(({ showToast }) => showToast(msg, 3000))
@@ -859,6 +864,7 @@ export function initUrlChangeObserver(ctx: ModulesContext): () => void {
         }
 
         if (
+          isStorageResetInProgress() ||
           restoreRequestId !== readingHistoryRestoreRequestId ||
           modules.readingHistoryManager !== readingHistoryManager
         ) {
@@ -867,7 +873,9 @@ export function initUrlChangeObserver(ctx: ModulesContext): () => void {
 
         if (restored) {
           const { showToast } = await toastModulePromise
-          if (restoreRequestId !== readingHistoryRestoreRequestId) return
+          if (isStorageResetInProgress() || restoreRequestId !== readingHistoryRestoreRequestId) {
+            return
+          }
           showToast(t("restoredPosition"), 2000)
         }
 
@@ -930,7 +938,7 @@ export function destroyCoreModules(): void {
   if (document.documentElement?.dataset?.ophelAistudioWatermarkBlock === "1") {
     setAIStudioWatermarkBlockerEnabled(false)
   }
-  modules.readingHistoryManager?.stopRecording()
+  modules.readingHistoryManager?.destroy()
   modules.modelLocker?.stop()
   modules.scrollLockManager?.stop()
   modules.userQueryMarkdownRenderer?.destroy()
@@ -962,12 +970,20 @@ export function handleClearAllData(): void {
     readingHistoryAutoStartTimer = null
   }
   if (modules.readingHistoryManager) {
-    modules.readingHistoryManager.stopRecording()
+    modules.readingHistoryManager.destroy()
     modules.readingHistoryManager = null
   }
   if (modules.usageCounterManager) {
     modules.usageCounterManager.destroy()
     modules.usageCounterManager = null
+  }
+  // 必须先销毁 ThemeManager 再清缓存，阻断重载窗口内宿主页变更或设置重置向 localStorage 回写
+  if (modules.themeManager) {
+    modules.themeManager.destroy()
+    modules.themeManager = null
+  }
+  if (typeof window !== "undefined") {
+    window.__ophelThemeManager?.destroy()
   }
 
   try {

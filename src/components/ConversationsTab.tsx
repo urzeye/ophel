@@ -158,17 +158,19 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   const foldersStoreSnapshot = useFoldersStore((state) => state.folders)
   const tagsStoreSnapshot = useTagsStore((state) => state.tags)
 
-  // 仅用于同步、异步身份（cid）就绪或显式操作后刷新非 Store 派生数据
-  const [refreshTick, setRefreshTick] = useState(0)
+  // 仅用于异步身份（cid）就绪等非 Store 变更触发会话列表过滤重算
+  const [contextRefreshTick, setContextRefreshTick] = useState(0)
+  // 仅用于手动同步结束后刷新侧边栏 DOM 顺序（不触发 conversations 重建）
+  const [sidebarOrderTick, setSidebarOrderTick] = useState(0)
   const lastConversationsSnapshotRef = useRef(conversationsStoreSnapshot)
   lastConversationsSnapshotRef.current = conversationsStoreSnapshot
 
   useEffect(() => {
     return manager.onDataChange(() => {
       // Store 引用已变时 Zustand 订阅本身会触发重渲染，无需重复刷新；
-      // 仅在 Store 引用未变但异步账号/团队身份（cid）就绪或侧边栏顺序变更时触发视图重算。
+      // 仅在 Store 引用未变但异步账号/团队身份（cid）就绪时触发会话过滤重算。
       if (useConversationsStore.getState().conversations === lastConversationsSnapshotRef.current) {
-        setRefreshTick((prev) => prev + 1)
+        setContextRefreshTick((prev) => prev + 1)
       }
     })
   }, [manager])
@@ -178,9 +180,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
   const tags = tagsStoreSnapshot
   const conversations = useMemo(() => {
     void conversationsStoreSnapshot
-    void refreshTick
+    void contextRefreshTick
     return manager.getAllConversations()
-  }, [manager, conversationsStoreSnapshot, refreshTick])
+  }, [manager, conversationsStoreSnapshot, contextRefreshTick])
   const lastUsedFolderId = useMemo(() => {
     void foldersStoreSnapshot
     void lastUsedFolderIdStoreSnapshot
@@ -246,11 +248,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     const observer = new ResizeObserver(updateLayout)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [])
-
-  // 显式刷新（例如手动同步结束后刷新侧边栏顺序）
-  const loadData = useCallback(async () => {
-    setRefreshTick((prev) => prev + 1)
   }, [])
 
   // Tag 查表 Map（O(1) 查找替代 tags.find()）
@@ -404,7 +401,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
   // 缓存每个文件夹的对话列表（过滤并排序），避免重复计算
   const folderConversationsMap = useMemo(() => {
-    void refreshTick
+    void sidebarOrderTick
     const sidebarOrder = manager.getSidebarConversationOrder()
     // 预处理为 Map<id, index>，排序比较时 O(1) 取位置
     const orderMap = new Map<string, number>()
@@ -444,7 +441,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
       result.set(folderId, filtered)
     }
     return result
-  }, [conversations, searchResult, manager, refreshTick])
+  }, [conversations, searchResult, manager, sidebarOrderTick])
 
   // 保持最新引用，供 IntersectionObserver 回调读取文件夹总数
   const folderConversationsMapRef = useRef(folderConversationsMap)
@@ -526,7 +523,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     markSyncHintSeen()
     setSyncReadEmpty(false)
     const result = await manager.syncAllConversations({ targetFolderId: lastUsedFolderId })
-    loadData()
+    setSidebarOrderTick((prev) => prev + 1)
     setSyncReadEmpty(result.loadedCount === 0 && result.status !== "cancelled")
     if (result.status !== "complete") return
     const { newCount, updatedCount } = result
@@ -551,7 +548,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     } else if (!manager.getSyncReview()?.missingIds.length) {
       showToast(t("conversationsSyncNoChange", { folder: targetFolderName }))
     }
-  }, [manager, lastUsedFolderId, loadData, folders, markSyncHintSeen])
+  }, [manager, lastUsedFolderId, folders, markSyncHintSeen])
 
   // 定位当前对话
   const handleLocate = useCallback(() => {
@@ -1266,7 +1263,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                           .filter((f) => !f.isDefault)
                           .filter((f) => !reordered.some((r) => r.id === f.id))
                         manager.reorderFolders([...reordered, ...notDisplayed].map((f) => f.id))
-                        loadData()
                         setDraggedFolderId(null)
                         setDragOverFolderId(null)
                         dragOverFolderTargetRef.current = null
@@ -1275,7 +1271,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                         if (moveIds.length > 0) {
                           manager.moveConversations(moveIds, folder.id)
                           resetSelection()
-                          loadData()
                         }
                         setDraggedConvId(null)
                         setDragOverFolderForConvId(null)
@@ -1451,7 +1446,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                   className="conversations-batch-btn"
                   onClick={() => {
                     manager.setConversationsPinned(Array.from(selectedIds), !allSelectedPinned)
-                    loadData()
                   }}>
                   <PinIcon size={16} />
                 </button>
@@ -1506,7 +1500,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                             )
                           }
                           clearSelection()
-                          await loadData()
                         } finally {
                           setIsDeleting(false)
                         }
@@ -1549,7 +1542,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
               const folder = await manager.createFolder(name, icon)
               if (folder) newFolderId = folder.id
             }
-            loadData()
 
             // 如果是从"移动到..."跳转来的，则重新打开选择对话框
             if (dialog.returnToSelect) {
@@ -1572,7 +1564,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
           currentValue={dialog.conv.title}
           onConfirm={async (newTitle) => {
             await manager.renameConversation(dialog.conv.id, newTitle)
-            loadData()
             setDialog(null)
           }}
           onCancel={() => setDialog(null)}
@@ -1590,7 +1581,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
               manager.moveConversations(dialog.convIds, folderId)
               resetSelection()
             }
-            loadData()
             setDialog(null)
           }}
           onCancel={() => setDialog(null)}
@@ -1613,7 +1603,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
           onSetConversationTags={async (convId, tagIds) =>
             manager.setConversationTags(convId, tagIds)
           }
-          onRefresh={() => loadData()}
         />
       )}
       {dialog?.type === "batchTag" && (
@@ -1636,7 +1625,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             manager.setConversationsTags(updates)
             showToast(t("conversationsTagUpdated"))
             setDialog(null)
-            loadData()
           }}
         />
       )}
@@ -1672,7 +1660,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
               danger: true,
               onConfirm: async () => {
                 await manager.deleteFolder(menu.folder.id)
-                loadData()
                 setDialog(null)
               },
             })
@@ -1693,7 +1680,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
           onTogglePin={async () => {
             setMenu(null)
             await manager.togglePin(menu.conv.id)
-            loadData()
           }}
           onSetTags={() => {
             setMenu(null)
@@ -1732,7 +1718,6 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                   if (result.remoteAttempted && !result.remoteSuccess) {
                     showToast(t("deleteConvRemoteError"))
                   }
-                  await loadData()
                 } finally {
                   setIsDeleting(false)
                 }

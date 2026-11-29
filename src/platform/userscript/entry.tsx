@@ -5,10 +5,16 @@ import type { SiteAdapter } from "~adapters/base"
 import { SYNC_TARGET_HINT_STORAGE_KEY } from "~constants/storage-keys"
 import { BACKUP_EXCLUDED_STORAGE_KEYS, BACKUP_USER_DATA_STORAGE_KEYS } from "~core/backup-codec"
 import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
+import {
+  handleUserscriptRemoteStorageChange,
+  isStorageResetInProgress,
+  registerStorageResetListener,
+} from "~core/storage-lifecycle"
 import { applyOphelPlatformFontClass } from "~utils/font"
 import { GUIDANCE_IDS, guidanceStorageKey } from "~utils/guidance"
 import { matchesHiddenPath } from "~utils/hidden-paths"
-import { EVENT_CLEAR_ALL_DATA, EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
+import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
+import { CLEAR_ALL_FLAG_KEY, RESTORE_FLAG_KEY } from "~utils/storage"
 
 import { USERSCRIPT_RESOURCE_DEFINITIONS } from "./resource-manifest"
 import { ensureUserscriptHostStyles } from "./text-resources"
@@ -212,6 +218,11 @@ primeUserscriptLocales(getInitialUserscriptLanguage())
 declare function GM_getValue<T>(key: string, defaultValue?: T): T
 declare function GM_setValue(key: string, value: unknown): void
 declare function GM_deleteValue(key: string): void
+declare function GM_addValueChangeListener(
+  key: string,
+  callback: (name: string, oldValue: unknown, newValue: unknown, remote: boolean) => void,
+): string | number
+declare function GM_removeValueChangeListener(listenerId: string | number): void
 
 if (typeof chrome === "undefined" || !chrome.storage) {
   // 创建 chrome.storage.local polyfill
@@ -567,9 +578,13 @@ async function init() {
           let disposed = false
           let unsubscribe: (() => void) | null = null
           void import("~stores/settings-store").then(({ useSettingsStore }) => {
-            if (disposed) return
+            if (disposed || isStorageResetInProgress()) return
             settingsStoreRef.current = useSettingsStore
             const syncAdapter = () => {
+              if (isStorageResetInProgress()) {
+                setCurrentAdapter(null)
+                return
+              }
               const next = resolveCurrentAdapter()
               setCurrentAdapter((prev) => (prev === next ? prev : next))
               setIsPageHidden(resolvePageHidden(next))
@@ -693,6 +708,7 @@ async function init() {
   }
 
   const initializeUserscriptModules = async () => {
+    if (isStorageResetInProgress()) return
     const matchedAdapter = getAdapter()
 
     if (matchedAdapter) {
@@ -710,8 +726,8 @@ async function init() {
           waitForHydration(useReadingHistoryStore),
         ])
 
-        // 等待期间适配器可能已被更新的调用取代（SPA 导航）
-        if (pendingAdapter !== matchedAdapter) return
+        // 等待期间可能已触发 Clear-All/Restore 重置或适配器被更新的调用取代（SPA 导航）
+        if (isStorageResetInProgress() || pendingAdapter !== matchedAdapter) return
 
         const settings = getSettingsState()
 
@@ -748,14 +764,31 @@ async function init() {
         destroyCoreModulesFn = destroyCoreModules
         handleClearAllDataFn = handleClearAllData
 
+        if (isStorageResetInProgress() || pendingAdapter !== matchedAdapter) {
+          teardownActiveModules()
+          return
+        }
+
         const ctx = {
           adapter,
           settings: effectiveSettings,
           siteId,
-          isStale: () => generation !== initGeneration || activeAdapter !== adapter,
+          isStale: () =>
+            isStorageResetInProgress() ||
+            generation !== initGeneration ||
+            activeAdapter !== adapter,
         }
 
         await initCoreModules(ctx)
+
+        if (
+          isStorageResetInProgress() ||
+          generation !== initGeneration ||
+          activeAdapter !== adapter
+        ) {
+          teardownActiveModules()
+          return
+        }
 
         // 初始化 NetworkMonitor 消息监听器（必须显式调用以避免 tree-shaking）
         initNetworkMonitor()
@@ -772,7 +805,11 @@ async function init() {
         }
 
         // 异步窗口内适配器可能已切换或被清空；过期初始化结果立即销毁，避免泄漏
-        if (generation !== initGeneration || activeAdapter !== adapter) {
+        if (
+          isStorageResetInProgress() ||
+          generation !== initGeneration ||
+          activeAdapter !== adapter
+        ) {
           cleanup()
           return
         }
@@ -803,10 +840,25 @@ async function init() {
     }
   }
 
+  const unregisterResetListener = registerStorageResetListener(() => {
+    handleClearAllDataFn?.()
+    teardownActiveModules()
+    window.__ophelThemeManager?.destroy()
+  })
+
+  const gmResetListenerIds: Array<string | number> = []
+  if (typeof GM_addValueChangeListener === "function") {
+    gmResetListenerIds.push(
+      GM_addValueChangeListener(CLEAR_ALL_FLAG_KEY, handleUserscriptRemoteStorageChange),
+      GM_addValueChangeListener(RESTORE_FLAG_KEY, handleUserscriptRemoteStorageChange),
+    )
+  }
+
   await initializeUserscriptModules()
 
   // 内置站点停用状态即时生效：停用 → 回收全部核心模块；重新启用 → 重新初始化
   subscribeSettings((newSettings) => {
+    if (isStorageResetInProgress()) return
     if (!getAdapter()) return
     const effectiveAdapter = getEffectiveAdapter(newSettings.disabledSites)
     if (!effectiveAdapter) {
@@ -818,15 +870,19 @@ async function init() {
   })
 
   const stopBroadcaster = startPageUrlChangeBroadcaster()
-  window.addEventListener(EVENT_CLEAR_ALL_DATA, () => {
-    handleClearAllDataFn?.()
-  })
   window.addEventListener(EVENT_PAGE_URL_CHANGE, () => {
+    if (isStorageResetInProgress()) return
     void initializeUserscriptModules()
   })
   window.addEventListener("unload", () => {
     stopBroadcaster()
     activeModulesCleanup?.()
+    unregisterResetListener()
+    if (typeof GM_removeValueChangeListener === "function") {
+      for (const listenerId of gmResetListenerIds) {
+        GM_removeValueChangeListener(listenerId)
+      }
+    }
   })
 }
 

@@ -276,6 +276,7 @@ export class OutlineManager {
 
   // 根据条件启动/停止自动更新
   private updateAutoUpdateState() {
+    if (this.destroyed) return
     // 只有当：大纲功能开启 AND 自动更新开启 AND 存在活跃入口 AND 页面在前台 时才启用 Observer
     const shouldEnable = this.shouldEnableAutoUpdate()
 
@@ -308,6 +309,7 @@ export class OutlineManager {
   }
 
   updateSettings(newSettings: Settings["features"]["outline"]) {
+    if (this.destroyed) return
     const updateIntervalChanged = this.settings.updateInterval !== newSettings.updateInterval
     this.settings = { ...newSettings }
     if (updateIntervalChanged && this.periodicOutlineRefreshTimer) {

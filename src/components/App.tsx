@@ -25,6 +25,7 @@ import { OutlineManager, type OutlineNode } from "~core/outline-manager"
 import { AI_STUDIO_SHORTCUT_SYNC_EVENT, PromptManager } from "~core/prompt-manager"
 import { QueueDispatcher } from "~core/queue-dispatcher"
 import { QuickQuoteActions } from "~components/QuickQuoteActions"
+import { isStorageResetInProgress, registerStorageResetListener } from "~core/storage-lifecycle"
 import { ensureGlobalThemeManager, type ThemeTransitionOrigin } from "~core/theme-manager"
 import { SparkleIcon } from "~components/icons/SparkleIcon"
 import { useEdgePeekController } from "~hooks/useEdgePeekController"
@@ -49,12 +50,7 @@ import { useFoldersStore } from "~stores/folders-store"
 import { usePromptsStore } from "~stores/prompts-store"
 import { APP_DISPLAY_NAME, APP_VERSION } from "~utils/config"
 import { DEFAULT_SETTINGS, getSiteTheme, type Prompt } from "~utils/storage"
-import {
-  EVENT_CLEAR_ALL_DATA,
-  EVENT_EXTENSION_UPDATE_AVAILABLE,
-  EVENT_PAGE_URL_CHANGE,
-  MSG_CLEAR_ALL_DATA,
-} from "~utils/messaging"
+import { EVENT_EXTENSION_UPDATE_AVAILABLE, EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 import { showToast } from "~utils/toast"
 import { setLanguage, t } from "~utils/i18n"
 import { getHighlightStyles, renderMarkdown } from "~utils/markdown"
@@ -504,13 +500,21 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   // QueueDispatcher lifecycle
   useEffect(() => {
     if (!queueDispatcher) return
+    if (isStorageResetInProgress()) {
+      queueDispatcher.stop()
+      return
+    }
     const isQueueEnabled = settings?.features?.prompts?.promptQueue ?? false
     if (isQueueEnabled) {
       queueDispatcher.start()
     } else {
       queueDispatcher.stop()
     }
-    return () => queueDispatcher.stop()
+    const unregisterReset = registerStorageResetListener(() => queueDispatcher.stop())
+    return () => {
+      unregisterReset()
+      queueDispatcher.stop()
+    }
   }, [queueDispatcher, settings?.features?.prompts?.promptQueue])
 
   const conversationManager = useMemo(() => {
@@ -551,7 +555,12 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   // 面板卸载或适配器切换时销毁旧实例，释放 window 监听、store 订阅和计时器
   useEffect(() => {
-    return () => outlineManager?.destroy()
+    if (!outlineManager) return
+    const unregisterReset = registerStorageResetListener(() => outlineManager.destroy())
+    return () => {
+      unregisterReset()
+      outlineManager.destroy()
+    }
   }, [outlineManager])
 
   // 面板展开状态：true 表示面板没有收进快捷按钮组，和悬浮/吸附模式无关
@@ -2738,14 +2747,16 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   // 启动宿主页主题监听
   useEffect(() => {
-    if (!isSettingsHydrated) {
+    if (!isSettingsHydrated || isStorageResetInProgress()) {
       return
     }
 
     // 监听页面主题变化（如浏览器/站点自动切换）
     themeManager.startThemeMonitoring()
+    const unregisterReset = registerStorageResetListener(() => themeManager.destroy())
 
     return () => {
+      unregisterReset()
       // 清理监听器
       themeManager.stopThemeMonitoring()
     }
@@ -2753,12 +2764,18 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
 
   // 初始化
   useEffect(() => {
+    if (isStorageResetInProgress()) return
+
     if (promptManager) {
       promptManager.init()
     }
     if (conversationManager) {
       conversationManager.init()
     }
+    const unregisterConversationReset = conversationManager
+      ? registerStorageResetListener(() => conversationManager.destroy())
+      : undefined
+
     if (outlineManager) {
       outlineManager.refresh()
       // SPA 路由变化：立刻让大纲面板清掉上一个对话的内容、并安排几次错峰 refresh，
@@ -2769,47 +2786,18 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       window.addEventListener("gh-url-change", onUrlChange)
       window.addEventListener("ophel:refreshOutline", onRefreshOutline)
       return () => {
+        unregisterConversationReset?.()
         window.removeEventListener("gh-url-change", onUrlChange)
         window.removeEventListener("ophel:refreshOutline", onRefreshOutline)
         conversationManager?.destroy()
       }
     }
-  }, [promptManager, conversationManager, outlineManager])
 
-  useEffect(() => {
-    if (!conversationManager) return
-
-    const discardOnClearAll = () => {
-      // 清空存储前（扩展广播或油猴同页事件）必须丢弃未刷盘的 120ms 缓冲并停用观测，避免旧对话复活
-      conversationManager.destroy({ discardPending: true })
-    }
-
-    window.addEventListener(EVENT_CLEAR_ALL_DATA, discardOnClearAll)
-
-    const hasRuntimeMessage = typeof chrome !== "undefined" && Boolean(chrome.runtime?.onMessage)
-    const handler = (
-      message: { type?: string } | undefined,
-      _sender: chrome.runtime.MessageSender,
-      sendResponse: (response: { success: boolean }) => void,
-    ) => {
-      if (message?.type === MSG_CLEAR_ALL_DATA) {
-        discardOnClearAll()
-        sendResponse({ success: true })
-        return true
-      }
-      return false
-    }
-
-    if (hasRuntimeMessage) {
-      chrome.runtime.onMessage.addListener(handler)
-    }
     return () => {
-      window.removeEventListener(EVENT_CLEAR_ALL_DATA, discardOnClearAll)
-      if (hasRuntimeMessage) {
-        chrome.runtime.onMessage.removeListener(handler)
-      }
+      unregisterConversationReset?.()
+      conversationManager?.destroy()
     }
-  }, [conversationManager])
+  }, [promptManager, conversationManager, outlineManager])
 
   useEffect(() => {
     const handleExtensionUpdateAvailable = (event: Event) => {
@@ -2871,6 +2859,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   // 初始化页面内收藏图标
   useEffect(() => {
     if (!isSettingsHydrated || !outlineManager || !adapter || !hasSettings) return
+    if (isStorageResetInProgress()) return
 
     const mode = inlineBookmarkMode || "always"
     if (!outlineEnabled || mode === "hidden" || !adapter.supportsOutlineBookmarks()) {
@@ -2879,8 +2868,10 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
 
     const inlineBookmarkManager = new InlineBookmarkManager(outlineManager, adapter, mode)
+    const unregisterReset = registerStorageResetListener(() => inlineBookmarkManager.cleanup())
 
     return () => {
+      unregisterReset()
       inlineBookmarkManager.cleanup()
     }
   }, [outlineManager, adapter, outlineEnabled, inlineBookmarkMode, hasSettings, isSettingsHydrated])

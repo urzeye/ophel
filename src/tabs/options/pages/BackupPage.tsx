@@ -38,6 +38,12 @@ import {
   SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY,
 } from "~core/site-pack-storage-constants"
 import {
+  clearSelfInitiatedStorageReset,
+  isStorageResetInProgress,
+  markSelfInitiatedStorageReset,
+  prepareContextForStorageReset,
+} from "~core/storage-lifecycle"
+import {
   WEBDAV_PROVIDER_PRESETS,
   detectProviderFromUrl,
   isValidWebDAVProvider,
@@ -51,6 +57,7 @@ import { subscribeWebDAVStatus } from "~core/webdav-storage"
 import type { WebDAVStatus } from "~types/webdav"
 import { normalizeWebDAVInterval, WEBDAV_BACKUP_INTERVALS } from "~types/webdav"
 import { useBookmarkStore } from "~stores/bookmarks-store"
+import { flushPendingPersistWrites } from "~stores/chrome-adapter"
 import { useClaudeSessionKeysStore } from "~stores/claude-sessionkeys-store"
 import { useConversationsStore } from "~stores/conversations-store"
 import { useFoldersStore } from "~stores/folders-store"
@@ -62,9 +69,9 @@ import { useTagsStore } from "~stores/tags-store"
 import { formatDateTime } from "~utils/format"
 import { getCurrentLocale, t } from "~utils/i18n"
 import {
-  EVENT_CLEAR_ALL_DATA,
   MSG_CHECK_PERMISSION,
   MSG_CLEAR_ALL_DATA,
+  MSG_PREPARE_STORAGE_RESET,
   MSG_REQUEST_PERMISSIONS,
   MSG_RESTORE_DATA,
   sendToBackground,
@@ -162,9 +169,9 @@ const formatBackupTime = (timestamp: string): string =>
   timestamp ? formatDateTime(timestamp, getCurrentLocale()) : "-"
 
 const notifyRestoreContexts = async (): Promise<string[]> => {
+  await platform.storage.set(RESTORE_FLAG_KEY, Date.now())
   if (platform.type !== "extension" || typeof chrome === "undefined") return []
 
-  await platform.storage.set(RESTORE_FLAG_KEY, Date.now())
   const response = await sendToBackground({ type: MSG_RESTORE_DATA })
   if (!response.success) {
     throw new Error(response.error || "Failed to notify pages after backup restore")
@@ -250,8 +257,21 @@ const RemoteBackupModal: React.FC<{
         try {
           setLoading(true)
           const manager = getBackupWebDAVSyncManager()
-          const result = await manager.download(file.name)
+          const result = await manager.download(file.name, {
+            onBeforeRestore: async () => {
+              prepareContextForStorageReset()
+              markSelfInitiatedStorageReset()
+              if (platform.type === "extension" && typeof chrome !== "undefined") {
+                const prepResponse = await sendToBackground({ type: MSG_PREPARE_STORAGE_RESET })
+                if (!prepResponse?.success) {
+                  throw new Error(prepResponse?.error || "Failed to prepare pages for restore")
+                }
+              }
+            },
+          })
           if (result.success) {
+            prepareContextForStorageReset()
+            markSelfInitiatedStorageReset()
             const missingPermissionOrigins = await notifyRestoreContexts()
             showDomToast(getRestoreSuccessMessage(t("restoreSuccess"), missingPermissionOrigins))
             setTimeout(
@@ -261,11 +281,23 @@ const RemoteBackupModal: React.FC<{
               missingPermissionOrigins.length > 0 ? 2500 : 1500,
             )
           } else {
-            showDomToast(t("restoreError"))
+            clearSelfInitiatedStorageReset()
+            const needsReload = isStorageResetInProgress()
+            showDomToast(
+              needsReload
+                ? `${t("restoreError")} (${t("backupReloadRequiredHint")})`
+                : t("restoreError"),
+            )
             setLoading(false)
           }
         } catch (e) {
-          showDomToast(t("restoreError") + ": " + String(e))
+          clearSelfInitiatedStorageReset()
+          const needsReload = isStorageResetInProgress()
+          showDomToast(
+            needsReload
+              ? `${t("restoreError")}: ${String(e)} (${t("backupReloadRequiredHint")})`
+              : `${t("restoreError")}: ${String(e)}`,
+          )
           setLoading(false)
         }
       },
@@ -530,6 +562,7 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
   // -------------------- 导出功能 --------------------
   const handleExport = async (type: BackupType) => {
     try {
+      await flushPendingPersistWrites()
       const exportData = await createBackupDocument(platform.storage, type)
       const timestamp = exportData.timestamp
       let filename = `ophel-backup-${timestamp.slice(0, 10)}.json`
@@ -644,7 +677,17 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
       danger: true,
       onConfirm: async () => {
         setConfirmConfig((prev) => ({ ...prev, show: false }))
+        let resetPrepared = false
         try {
+          prepareContextForStorageReset()
+          resetPrepared = true
+          markSelfInitiatedStorageReset()
+          if (platform.type === "extension" && typeof chrome !== "undefined") {
+            const prepResponse = await sendToBackground({ type: MSG_PREPARE_STORAGE_RESET })
+            if (!prepResponse?.success) {
+              throw new Error(prepResponse?.error || "Failed to prepare pages for restore")
+            }
+          }
           await restoreBackupDocument(platform.storage, backupDocument)
           const missingPermissionOrigins = await notifyRestoreContexts()
 
@@ -654,8 +697,13 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
             missingPermissionOrigins.length > 0 ? 2500 : 1000,
           )
         } catch (err) {
+          clearSelfInitiatedStorageReset()
           console.error("[Backup] import storage write failed:", err)
-          showDomToast(`${t("importError")}${getErrorMessage(err)}`)
+          showDomToast(
+            resetPrepared || isStorageResetInProgress()
+              ? `${t("importError")}${getErrorMessage(err)} (${t("backupReloadRequiredHint")})`
+              : `${t("importError")}${getErrorMessage(err)}`,
+          )
         }
       },
     })
@@ -687,9 +735,12 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
       danger: true,
       onConfirm: async () => {
         setConfirmConfig((prev) => ({ ...prev, show: false }))
+        let resetPrepared = false
         try {
-          // 同步通知当前页（扩展弹窗与油猴通用）丢弃未刷盘缓冲并停用观测/录制，避免清空后旧数据复活
-          window.dispatchEvent(new CustomEvent(EVENT_CLEAR_ALL_DATA))
+          // 同步锁死 persist 写盘并停用当前页活跃模块，标记自发起以防收到广播后抢先 reload
+          prepareContextForStorageReset()
+          resetPrepared = true
+          markSelfInitiatedStorageReset()
 
           if (platform.type === "extension" && typeof chrome !== "undefined") {
             const response = await sendToBackground({ type: MSG_CLEAR_ALL_DATA })
@@ -715,7 +766,12 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
           showDomToast(t("clearSuccess"))
           setTimeout(() => window.location.reload(), 1500)
         } catch (err) {
-          showDomToast(t("error") + ": " + String(err))
+          clearSelfInitiatedStorageReset()
+          showDomToast(
+            resetPrepared || isStorageResetInProgress()
+              ? `${t("error")}: ${String(err)} (${t("backupReloadRequiredHint")})`
+              : `${t("error")}: ${String(err)}`,
+          )
         }
       },
     })
@@ -847,6 +903,7 @@ const BackupPage: React.FC<BackupPageProps> = ({ initialTab, onNavigate: _onNavi
 
   const handleUpload = () =>
     runWebDAVAction("upload", async () => {
+      await flushPendingPersistWrites()
       const manager = getBackupWebDAVSyncManager()
       await manager.setConfig(webdavForm, false)
 

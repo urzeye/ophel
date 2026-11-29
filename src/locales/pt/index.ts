@@ -429,6 +429,7 @@ export const pt = {
   deleteError: "Falha ao excluir",
   loadFailed: "Falha ao carregar",
   restoreError: "Falha ao restaurar",
+  backupReloadRequiredHint: "Atualize a página para restaurar as funcionalidades",
   backupRestoreConfirmMsg:
     'Restaurar o backup "{name}"? Os dados atuais serão sobrescritos e as páginas de IA abertas serão atualizadas.',
   backupDeleteCloudConfirmMsg: 'Excluir o backup na nuvem "{name}"? Esta ação é irreversível.',

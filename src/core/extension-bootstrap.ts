@@ -13,7 +13,7 @@ import {
   resetBuiltinSiteConfig,
 } from "~adapters"
 import type { SiteAdapter } from "~adapters/base"
-import { DEFAULT_FOLDERS, SITE_IDS, getDefaultPromptChains, getDefaultPrompts } from "~constants"
+import { SITE_IDS } from "~constants"
 import {
   initCoreModules,
   initUrlChangeObserver,
@@ -23,6 +23,11 @@ import {
   type ModulesContext,
 } from "~core/modules-init"
 import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
+import {
+  handleExtensionStorageMessage,
+  isStorageResetInProgress,
+  registerStorageResetListener,
+} from "~core/storage-lifecycle"
 // KaTeX 渲染器与样式经自注册注入 platform.math；本入口承担复制/导出/
 // 用户消息公式渲染，必须静态打包（Parcel 动态 import 在 content script
 // 中不可靠），在此显式引入完成注册
@@ -32,47 +37,21 @@ import { APP_DISPLAY_NAME } from "~utils/config"
 import { INTER_LOCAL_FONT_FACE, getPlatformFontFamily } from "~utils/font"
 import { initI18n } from "~utils/i18n"
 import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
-import { useBookmarkStore } from "~stores/bookmarks-store"
-import { useClaudeSessionKeysStore } from "~stores/claude-sessionkeys-store"
-import { useConversationsStore } from "~stores/conversations-store"
-import { useFoldersStore } from "~stores/folders-store"
-import { usePromptChainsStore } from "~stores/prompt-chains-store"
-import { usePromptsStore } from "~stores/prompts-store"
-import { useReadingHistoryStore } from "~stores/reading-history-store"
 import {
   claimLegacySiteSettings,
   getSettingsState,
   subscribeSettings,
   useSettingsStore,
 } from "~stores/settings-store"
-import { useTagsStore } from "~stores/tags-store"
 import {
   EVENT_EXTENSION_UPDATE_AVAILABLE,
-  MSG_CLEAR_ALL_DATA,
   MSG_EXTENSION_UPDATE_AVAILABLE,
   MSG_OPEN_URL,
-  MSG_RESTORE_DATA,
   MSG_RESET_REMOTE_CONFIG_SITE,
   MSG_REAPPLY_REMOTE_CONFIG_SITE,
   MSG_START_NEW_CONVERSATION,
 } from "~utils/messaging"
 import { showSitePackBindingIssueNotice } from "~utils/binding-issue-notice"
-
-const resetAllStores = () => {
-  useSettingsStore.getState().resetSettings()
-  usePromptsStore.getState().setPrompts(getDefaultPrompts())
-  usePromptChainsStore.getState().setChains(getDefaultPromptChains())
-  useFoldersStore.setState({ folders: DEFAULT_FOLDERS })
-  useTagsStore.setState({ tags: [] })
-  useConversationsStore.setState({
-    conversations: {},
-    lastUsedFolderId: "inbox",
-    initialSyncStates: {},
-  })
-  useReadingHistoryStore.setState({ history: {}, lastCleanupRun: 0 })
-  useBookmarkStore.getState().clearAllBookmarks()
-  useClaudeSessionKeysStore.setState({ keys: [], currentKeyId: "" })
-}
 
 const OPHEL_EXTENSION_UPDATE_FALLBACK_ID = "ophel-extension-update-fallback"
 const PLASMO_RUNTIME_RELOAD_PROMPT_ID = "__plasmo-loading__"
@@ -501,17 +480,14 @@ function registerBackgroundMessageListener() {
   if (messageListenerRegistered) return
   messageListenerRegistered = true
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message.type === MSG_CLEAR_ALL_DATA) {
-      handleClearAllData()
-      resetAllStores()
-      sendResponse({ success: true })
-      return true
-    }
+  registerStorageResetListener(() => {
+    handleClearAllData()
+    teardownActiveModules()
+    window.__ophelThemeManager?.destroy()
+  })
 
-    if (message.type === MSG_RESTORE_DATA) {
-      window.location.reload()
-      sendResponse({ success: true })
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (handleExtensionStorageMessage(message, sendResponse)) {
       return true
     }
 
@@ -600,6 +576,7 @@ const waitForSettingsHydration = (): Promise<void> =>
   })
 
 function initializeOphel() {
+  if (isStorageResetInProgress()) return
   const matchedAdapter = getAdapter()
 
   if (matchedAdapter) {
@@ -614,8 +591,8 @@ function initializeOphel() {
         // 等待 Zustand hydration 完成后再判断站点停用状态
         await waitForSettingsHydration()
 
-        // 等待期间适配器可能已被更新的调用取代（SPA 导航）
-        if (pendingAdapterInstance !== matchedAdapter) return
+        // 等待期间可能已触发 Clear-All/Restore 重置或适配器被更新的调用取代（SPA 导航）
+        if (isStorageResetInProgress() || pendingAdapterInstance !== matchedAdapter) return
 
         // 内置适配器被停用时跳过，允许已安装的 SitePack 接管同站点；
         // 无接管适配器则完全停用
@@ -648,11 +625,23 @@ function initializeOphel() {
           adapter,
           settings,
           siteId,
-          isStale: () => generation !== initGeneration || activeAdapterInstance !== adapter,
+          isStale: () =>
+            isStorageResetInProgress() ||
+            generation !== initGeneration ||
+            activeAdapterInstance !== adapter,
         }
 
         // 初始化所有核心模块
         await initCoreModules(ctx)
+
+        if (
+          isStorageResetInProgress() ||
+          generation !== initGeneration ||
+          activeAdapterInstance !== adapter
+        ) {
+          teardownActiveModules()
+          return
+        }
 
         // 订阅设置变化
         const unsubscribeModuleUpdates = subscribeModuleUpdates(ctx)
@@ -666,7 +655,11 @@ function initializeOphel() {
         }
 
         // 异步窗口内适配器可能已切换或被清空；过期初始化结果立即销毁，避免泄漏
-        if (generation !== initGeneration || activeAdapterInstance !== adapter) {
+        if (
+          isStorageResetInProgress() ||
+          generation !== initGeneration ||
+          activeAdapterInstance !== adapter
+        ) {
           cleanup()
           return
         }
@@ -710,6 +703,7 @@ async function bootstrapOphel() {
 
   // 内置站点停用状态即时生效：停用 → 回收全部核心模块；重新启用 → 重新初始化
   subscribeSettings((newSettings) => {
+    if (isStorageResetInProgress()) return
     if (!getAdapter()) return
     const effectiveAdapter = getEffectiveAdapter(newSettings.disabledSites)
     if (!effectiveAdapter) {
@@ -725,6 +719,7 @@ async function bootstrapOphel() {
   // 启动页面级 URL 广播，监听 SPA 路由变化
   const stopBroadcaster = startPageUrlChangeBroadcaster()
   window.addEventListener(EVENT_PAGE_URL_CHANGE, () => {
+    if (isStorageResetInProgress()) return
     initializeOphel()
   })
   // 页面卸载时释放广播器引用计数，避免引用计数单例泄漏

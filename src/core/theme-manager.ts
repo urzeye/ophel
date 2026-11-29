@@ -102,8 +102,9 @@ export class ThemeManager {
   private savedBodyViewTransitionName: string | null = null // ChatGPT 临时覆盖 body view-transition-name 前的原始值
   private listeners: Set<Listener> = new Set() // 订阅者集合
   private systemMediaQuery: MediaQueryList | null = null
+  private destroyed = false
   private handleSystemChange = (event: MediaQueryListEvent) => {
-    if (this.preference !== "system") return
+    if (this.destroyed || this.preference !== "system") return
     const nextMode: ThemeMode = event.matches ? "dark" : "light"
     if (this.mode === nextMode) return
     this.mode = nextMode
@@ -179,6 +180,7 @@ export class ThemeManager {
    * 这一步可能调用站点 adapter 的原生切换逻辑，也可能退回到通用 DOM fallback。
    */
   private syncHostTheme(targetMode: ThemeMode, preference: ThemePreference = targetMode) {
+    if (this.destroyed) return
     if (!this.isHostThemeSyncActive()) {
       this.applyTheme(targetMode)
       return
@@ -212,7 +214,7 @@ export class ThemeManager {
    * 返回 true 表示该站点已由此分支完整处理。
    */
   private applySystemPreferenceToHost(targetMode: ThemeMode): boolean {
-    if (!this.adapter) return false
+    if (this.destroyed || !this.adapter) return false
     const siteId = this.adapter.getSiteId()
     try {
       switch (siteId) {
@@ -509,6 +511,7 @@ export class ThemeManager {
    * 设置当前站点适配器，并同步站点声明的主题覆盖 CSS。
    */
   setAdapter(adapter: SiteAdapter | null) {
+    if (this.destroyed) return
     this.adapter = adapter
     this.syncNativeThemeOverrideCssState()
 
@@ -531,6 +534,7 @@ export class ThemeManager {
    * 不影响宿主页亮/暗模式联动；联动能力由 adapter.supportsHostThemeSync() 决定。
    */
   setNativeThemeOverrideEnabled(enabled: boolean) {
+    if (this.destroyed) return
     const nextEnabled = enabled !== false
 
     this.nativeThemeOverrideEnabled = nextEnabled
@@ -542,6 +546,7 @@ export class ThemeManager {
    * 主要用于 hydration 或外部状态回放，不带显式用户交互语义。
    */
   applyModePreference(mode: ThemePreference | string) {
+    if (this.destroyed) return
     const normalizedPreference: ThemePreference =
       mode === "system" ? "system" : mode === "dark" ? "dark" : "light"
     this.preference = normalizedPreference
@@ -750,6 +755,7 @@ export class ThemeManager {
    * 这一步会先按需处理宿主页 fallback，再同步 Ophel 面板 / Shadow DOM 的主题变量。
    */
   applyTheme(targetMode?: ThemeMode) {
+    if (this.destroyed) return
     const mode = targetMode || this.mode
 
     if (this.isHostThemeSyncActive() && (!this.adapter || !this.adapter.hasCustomToggleTheme())) {
@@ -780,6 +786,7 @@ export class ThemeManager {
   }
 
   private handleShadowHostMounted = () => {
+    if (this.destroyed) return
     if (!this.areShadowHostsAligned(this.mode)) {
       this.syncPluginUiTheme(this.mode)
     }
@@ -789,6 +796,7 @@ export class ThemeManager {
    * 更新主题预置 ID
    */
   setPresets(lightPresetId: string, darkPresetId: string) {
+    if (this.destroyed) return
     if (
       this.lightPresetId === lightPresetId &&
       this.darkPresetId === darkPresetId &&
@@ -805,6 +813,7 @@ export class ThemeManager {
    * 设置自定义样式列表
    */
   setCustomStyles(styles: CustomStyle[]) {
+    if (this.destroyed) return
     this.customStyles = styles || []
     // 如果当前正在使用自定义样式，需要立即刷新
     const currentId = this.mode === "dark" ? this.darkPresetId : this.lightPresetId
@@ -820,6 +829,7 @@ export class ThemeManager {
    * 会临时断开宿主页 observer，避免自身 DOM 写入被误判为页面主题变化。
    */
   private syncPluginUiTheme(mode?: ThemeMode) {
+    if (this.destroyed) return
     const currentMode = mode || this.mode
     const root = document.documentElement
 
@@ -960,6 +970,7 @@ ${cssVars}
    * 当站点自身主题变化时，会把变化同步回 Ophel 的内部主题状态。
    */
   startThemeMonitoring() {
+    if (this.destroyed) return
     if (!this.isHostThemeSyncActive()) {
       this.stopThemeMonitoring()
       this.syncPluginUiTheme(this.mode)
@@ -968,6 +979,7 @@ ${cssVars}
 
     let hasInitialReconciled = false
     const reconcileObservedTheme = () => {
+      if (this.destroyed) return
       // 如果是 toggle() 主动触发后的首次恢复，跳过检测以避免覆盖用户意图
       if (this.skipNextDetection) {
         this.skipNextDetection = false
@@ -1239,9 +1251,13 @@ ${cssVars}
         let transition: ViewTransition | null = null
         try {
           transition = document.startViewTransition(() => {
+            if (this.destroyed || currentTransitionId !== this.transitionId) return
             action()
           })
         } catch {
+          if (this.destroyed || currentTransitionId !== this.transitionId) {
+            return { animated: false, superseded: true }
+          }
           action()
         }
 
@@ -1249,7 +1265,7 @@ ${cssVars}
           animated = true
           transition.ready
             .then(() => {
-              if (currentTransitionId !== this.transitionId) return
+              if (this.destroyed || currentTransitionId !== this.transitionId) return
 
               const originX = (x / 100) * window.innerWidth
               const originY = (y / 100) * window.innerHeight
@@ -1286,7 +1302,7 @@ ${cssVars}
         }
       }
 
-      const superseded = currentTransitionId !== this.transitionId
+      const superseded = this.destroyed || currentTransitionId !== this.transitionId
       if (!superseded) {
         // 恢复监听会读取当前模式，必须先提交目标模式。
         this.mode = targetMode
@@ -1295,8 +1311,10 @@ ${cssVars}
     } finally {
       if (currentTransitionId === this.transitionId) {
         this.cleanupTransitionSnapshotTarget()
-        this.skipNextDetection = true
-        this.startThemeMonitoring()
+        if (!this.destroyed) {
+          this.skipNextDetection = true
+          this.startThemeMonitoring()
+        }
       }
     }
   }
@@ -1331,6 +1349,7 @@ ${cssVars}
    * @param event 可选的鼠标事件，用于确定动画中心
    */
   async toggle(event?: ThemeTransitionOrigin): Promise<ThemeMode> {
+    if (this.destroyed) return this.mode
     // 检测当前宿主页状态：适配器读回优先，其次通用 DOM 检测
     const currentMode =
       this.preference === "system" || !this.isHostThemeSyncActive()
@@ -1354,6 +1373,9 @@ ${cssVars}
     targetMode: ThemePreference,
     event?: ThemeTransitionOrigin,
   ): Promise<{ mode: ThemeMode; animated: boolean }> {
+    if (this.destroyed) {
+      return { mode: this.mode, animated: false }
+    }
     const normalizedPreference: ThemePreference =
       targetMode === "system" ? "system" : targetMode === "dark" ? "dark" : "light"
 
@@ -1378,6 +1400,9 @@ ${cssVars}
         }
       } else {
         this.syncHostTheme(resolved, "system")
+      }
+      if (this.destroyed) {
+        return { mode: this.mode, animated }
       }
       if (modeChanged) {
         this.mode = resolved
@@ -1448,10 +1473,17 @@ ${cssVars}
     }
   }
 
+  isDestroyed(): boolean {
+    return this.destroyed
+  }
+
   /**
    * 销毁，清理资源
    */
   destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    this.onModeChange = undefined
     this.transitionId++
     this.cleanupTransitionSnapshotTarget()
     this.stopThemeMonitoring()
@@ -1487,8 +1519,13 @@ export function ensureGlobalThemeManager(options: GlobalThemeManagerOptions): Th
     apply = false,
   } = options
 
+  const existingManager = window.__ophelThemeManager
+  if (existingManager?.isDestroyed()) {
+    return existingManager
+  }
+
   const themeManager =
-    window.__ophelThemeManager ||
+    existingManager ||
     new ThemeManager(mode, onModeChange, adapter, lightPresetId, darkPresetId, syncNativePageTheme)
 
   if (!window.__ophelThemeManager) {

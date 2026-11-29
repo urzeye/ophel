@@ -421,6 +421,7 @@ export const ko = {
   deleteError: "삭제에 실패했습니다",
   loadFailed: "로드에 실패했습니다",
   restoreError: "복원에 실패했습니다",
+  backupReloadRequiredHint: "기능을 복구하려면 페이지를 새로고침해 주세요",
   backupRestoreConfirmMsg:
     '백업 "{name}"(을)를 복원하시겠습니까? 현재 데이터가 덮어쓰여지고 열린 AI 페이지가 새로고침됩니다.',
   backupDeleteCloudConfirmMsg:

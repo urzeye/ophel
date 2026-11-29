@@ -280,6 +280,7 @@ export const zhTW = {
   deleteError: "刪除失敗",
   loadFailed: "載入失敗",
   restoreError: "還原失敗",
+  backupReloadRequiredHint: "請重新整理頁面以恢復功能",
   backupRestoreConfirmMsg:
     "確定要還原備份「{name}」嗎？當前數據將被覆蓋，已打開的 AI 頁面將被刷新。",
   backupDeleteCloudConfirmMsg: "確定要刪除雲端備份「{name}」嗎？此操作無法復原。",

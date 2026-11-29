@@ -139,9 +139,10 @@ export const userscriptWebDAV = {
     action: WebDAVAction,
     config: WebDAVConfig,
     fileName?: string,
+    options?: { onBeforeRestore?: () => Promise<void> | void },
   ): Promise<SyncResult> {
     return (
-      (await withBackupLock(() => service.runManual(action, config, fileName))) ?? {
+      (await withBackupLock(() => service.runManual(action, config, fileName, options))) ?? {
         success: false,
         messageKey: "webdavBusy",
       }

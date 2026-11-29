@@ -5,12 +5,12 @@
  */
 
 import { create } from "zustand"
-import { createJSONStorage, persist } from "zustand/middleware"
+import { persist } from "zustand/middleware"
 
 import type { Conversation } from "~core/conversation/types"
 import { createSiteScopedStorageKey, resolvePersistedSiteInstanceKey } from "~utils/site-identity"
 
-import { chromeStorageAdapter } from "./chrome-adapter"
+import { createCoalescedPersistStorage } from "./chrome-adapter"
 
 // ==================== Store 类型定义 ====================
 
@@ -390,7 +390,7 @@ export const useConversationsStore = create<ConversationsState>()(
     ),
     {
       name: "conversations", // chrome.storage key
-      storage: createJSONStorage(() => chromeStorageAdapter),
+      storage: createCoalescedPersistStorage({ debounceMs: 80 }),
       version: CONVERSATIONS_STORAGE_SCHEMA_VERSION,
       migrate: (persistedState, version) => {
         if (version > CONVERSATIONS_STORAGE_SCHEMA_VERSION) {

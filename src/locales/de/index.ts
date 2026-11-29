@@ -428,6 +428,7 @@ export const de = {
   deleteError: "Löschen fehlgeschlagen",
   loadFailed: "Laden fehlgeschlagen",
   restoreError: "Wiederherstellen fehlgeschlagen",
+  backupReloadRequiredHint: "Bitte laden Sie die Seite neu, um die Funktionen wiederherzustellen",
   backupRestoreConfirmMsg:
     'Backup "{name}" wiederherstellen? Aktuelle Daten werden überschrieben, offene KI-Seiten werden aktualisiert.',
   backupDeleteCloudConfirmMsg:

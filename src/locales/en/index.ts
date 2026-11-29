@@ -429,6 +429,7 @@ export const en = {
   deleteError: "Delete failed",
   loadFailed: "Load failed",
   restoreError: "Restore failed",
+  backupReloadRequiredHint: "Please refresh the page to restore functionality",
   backupRestoreConfirmMsg:
     'Restore backup "{name}"? Current data will be overwritten, and open AI pages will refresh.',
   backupDeleteCloudConfirmMsg: 'Delete cloud backup "{name}"? This action is irreversible.',

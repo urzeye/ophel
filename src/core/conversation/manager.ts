@@ -235,9 +235,6 @@ export class ConversationManager {
   private syncReview: ConversationSyncReview | null = null
   private syncReviewListeners = new Set<() => void>()
   private syncReviewCheckTimer: ReturnType<typeof setInterval> | null = null
-  private pendingObservedUpserts = new Map<string, Conversation>()
-  private pendingObservedUpdates = new Map<string, Partial<Conversation>>()
-  private pendingObservedFlushTimer: ReturnType<typeof setTimeout> | null = null
   private cleanupUndo: Conversation[] = []
   private cleanupUndoSequence = 0
   private pendingInitialSync: {
@@ -511,9 +508,8 @@ export class ConversationManager {
 
   // Gemini 老数据迁移：数字 cid(0/1/2...) -> 当前邮箱 cid
   private tryMigrateGeminiLegacyCidToEmail(): GeminiCidMigrationResult {
+    if (this.destroyed) return "noop"
     if (this.siteAdapter.getSiteId() !== SITE_IDS.GEMINI) return "noop"
-    // 先把 120ms 观测微批刷进 store，避免迁移完成后旧 cid:"0" 缓冲条目反向覆写已迁移记录
-    this.flushObservedConversationChanges()
     const all = this.storedConversations
     const geminiEntries = Object.entries(all).filter(([_, conv]) => this.isGeminiConversation(conv))
     if (geminiEntries.length === 0) return "noop"
@@ -570,6 +566,10 @@ export class ConversationManager {
     this.geminiMigrationRetryCount = 0
 
     this.geminiMigrationTimer = setInterval(() => {
+      if (this.destroyed) {
+        this.stopGeminiMigrationRetry()
+        return
+      }
       const result = this.tryMigrateGeminiLegacyCidToEmail()
       this.geminiMigrationRetryCount += 1
 
@@ -718,7 +718,6 @@ export class ConversationManager {
     this.pruneSyncReview(new Set(this.siteAdapter.getConversationList().map((item) => item.id)))
     const review = this.getSyncReview()
     if (!review || review.context !== context || this.syncTask || this.destroyed) return 0
-    this.flushObservedConversationChanges()
     const candidates = new Set(review.missingIds)
     const conversations = this.getAllConversations()
     const targets = Array.from(new Set(ids))
@@ -754,7 +753,6 @@ export class ConversationManager {
   undoMissingConversationCleanup = (): number => {
     const review = this.getSyncReview()
     if (!review || this.syncTask || this.destroyed || this.cleanupUndo.length === 0) return 0
-    this.flushObservedConversationChanges()
     const conversations = this.getAllConversations()
     const folderIds = new Set(this.folders.map((folder) => folder.id))
     const tagIds = new Set(this.tags.map((tag) => tag.id))
@@ -783,8 +781,10 @@ export class ConversationManager {
   syncAllConversations(
     options: { initial?: boolean; targetFolderId?: string } = {},
   ): Promise<ConversationFullSyncResult> {
+    if (this.destroyed) {
+      return Promise.resolve({ status: "cancelled", loadedCount: 0, newCount: 0, updatedCount: 0 })
+    }
     if (this.syncTask) return this.syncTask
-    this.flushObservedConversationChanges()
 
     if (options.initial) {
       const accountKey = this.getInitialSyncKey()
@@ -1039,6 +1039,10 @@ export class ConversationManager {
         },
       })
       collect(this.siteAdapter.getConversationList())
+      if (this.destroyed) {
+        controller.abort()
+        controller.signal.throwIfAborted()
+      }
       // 空账号收尾：容器已就绪但列表为空时按完成处理。
       // 晚到的对话由观察者/接口订阅增量补入，避免空账号每次打开都重试全量同步
       const syncComplete = complete || (initial && this.isConversationListDefinitelyEmpty())
@@ -1127,13 +1131,8 @@ export class ConversationManager {
     return this.siteAdapter.getSidebarScrollContainer() !== null
   }
 
-  destroy(options?: { discardPending?: boolean }) {
-    if (!options?.discardPending) {
-      // 普通卸载/切站前先刷出 120ms 缓冲队列；清空全部数据时明确丢弃，避免旧对话复活
-      this.flushObservedConversationChanges()
-    }
+  destroy() {
     this.destroyed = true
-    this.clearPendingObservedChanges()
     this.cancelSync()
     this.stopGeminiMigrationRetry()
     this.stopSidebarObserver()
@@ -1145,10 +1144,6 @@ export class ConversationManager {
       clearInterval(this.syncReviewCheckTimer)
       this.syncReviewCheckTimer = null
     }
-  }
-
-  private readonly handlePageHide = () => {
-    this.flushObservedConversationChanges()
   }
 
   updateSettings(settings: { syncUnpin: boolean; syncDelete?: boolean }) {
@@ -1169,7 +1164,6 @@ export class ConversationManager {
     }
 
     this.observerConfig = config
-    window.addEventListener("pagehide", this.handlePageHide)
 
     const startObserverRetry = (retryCount = 0) => {
       if (this.destroyed) return
@@ -1203,8 +1197,6 @@ export class ConversationManager {
   }
 
   stopSidebarObserver() {
-    window.removeEventListener("pagehide", this.handlePageHide)
-    this.flushObservedConversationChanges()
     if (this.sidebarObserverStop) {
       this.sidebarObserverStop()
       this.sidebarObserverStop = null
@@ -1219,90 +1211,21 @@ export class ConversationManager {
     this.stopPolling()
   }
 
-  private clearPendingObservedChanges() {
-    if (this.pendingObservedFlushTimer !== null) {
-      clearTimeout(this.pendingObservedFlushTimer)
-      this.pendingObservedFlushTimer = null
+  private buildObservedConversation(info: ConversationInfo): Conversation {
+    const now = Date.now()
+    return {
+      id: info.id,
+      siteId: this.siteAdapter.getSiteId(),
+      siteInstanceKey: this.siteInstanceKey,
+      cid: info.cid,
+      cidVersion: info.cid !== undefined ? CONVERSATION_CID_VERSION : undefined,
+      title: info.title,
+      url: info.url,
+      folderId: this.lastUsedFolderId,
+      pinned: info.isPinned || false,
+      createdAt: now,
+      updatedAt: now,
     }
-    this.pendingObservedUpserts.clear()
-    this.pendingObservedUpdates.clear()
-  }
-
-  private scheduleObservedFlush() {
-    if (this.pendingObservedFlushTimer !== null) return
-    this.pendingObservedFlushTimer = setTimeout(() => {
-      this.pendingObservedFlushTimer = null
-      this.flushObservedConversationChanges()
-    }, 120)
-  }
-
-  private flushObservedConversationChanges() {
-    if (this.pendingObservedFlushTimer !== null) {
-      clearTimeout(this.pendingObservedFlushTimer)
-      this.pendingObservedFlushTimer = null
-    }
-
-    if (this.pendingObservedUpserts.size === 0 && this.pendingObservedUpdates.size === 0) {
-      return
-    }
-
-    if (this.destroyed) {
-      this.pendingObservedUpserts.clear()
-      this.pendingObservedUpdates.clear()
-      return
-    }
-
-    const upserts = Array.from(this.pendingObservedUpserts.values())
-    const updates = Array.from(this.pendingObservedUpdates.entries()).map(([id, convUpdates]) => ({
-      id,
-      updates: convUpdates,
-    }))
-    this.pendingObservedUpserts.clear()
-    this.pendingObservedUpdates.clear()
-
-    // 合并同批次侧边栏观测到的多条对话变更，压成单次 Zustand setState 与单次存储序列化
-    getConversationsStore().applyConversationChanges({ upserts, updates })
-    this.notifyDataChange()
-  }
-
-  private queueObservedUpsert(conversation: Conversation) {
-    this.pendingObservedUpserts.set(conversation.id, conversation)
-    this.pendingObservedUpdates.delete(this.getConversationStorageKey(conversation.id))
-    this.scheduleObservedFlush()
-  }
-
-  private queueObservedUpdate(conversationId: string, updates: Partial<Conversation>) {
-    const pendingNew = this.pendingObservedUpserts.get(conversationId)
-    if (pendingNew) {
-      this.pendingObservedUpserts.set(conversationId, {
-        ...pendingNew,
-        ...updates,
-        updatedAt: Date.now(),
-      })
-      this.scheduleObservedFlush()
-      return
-    }
-
-    const storageKey = this.getConversationStorageKey(conversationId)
-    const prevUpdates = this.pendingObservedUpdates.get(storageKey)
-    this.pendingObservedUpdates.set(
-      storageKey,
-      prevUpdates ? { ...prevUpdates, ...updates } : updates,
-    )
-    this.scheduleObservedFlush()
-  }
-
-  private getEffectiveObservedConversation(conversationId: string): Conversation | undefined {
-    const pendingNew = this.pendingObservedUpserts.get(conversationId)
-    if (pendingNew) return pendingNew
-
-    const existing = this.conversations[conversationId]
-    if (!existing) return undefined
-
-    const pendingUpdate = this.pendingObservedUpdates.get(
-      this.getConversationStorageKey(conversationId),
-    )
-    return pendingUpdate ? { ...existing, ...pendingUpdate } : existing
   }
 
   private handleObservedElement(el: Element, isNew: boolean, config: ConversationObserverConfig) {
@@ -1324,23 +1247,11 @@ export class ConversationManager {
   private updateConversationFromObservation(info: ConversationInfo, isNew: boolean) {
     if (this.destroyed || this.syncTask || this.siteAdapter.getCurrentCid() === undefined) return
     this.pruneSyncReview(new Set([info.id]))
-    const existing = this.getEffectiveObservedConversation(info.id)
+    const existing = this.conversations[info.id]
 
     if (isNew && !existing) {
-      // 新对话：进入 120ms 微批缓冲，避免侧边栏一次性挂载数十条对话时逐条全库序列化
-      this.queueObservedUpsert({
-        id: info.id,
-        siteId: this.siteAdapter.getSiteId(),
-        siteInstanceKey: this.siteInstanceKey,
-        cid: info.cid,
-        cidVersion: info.cid !== undefined ? CONVERSATION_CID_VERSION : undefined,
-        title: info.title,
-        url: info.url,
-        folderId: this.lastUsedFolderId,
-        pinned: info.isPinned || false,
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      })
+      getConversationsStore().addConversation(this.buildObservedConversation(info))
+      this.notifyDataChange()
     } else if (existing) {
       // 更新现有对话
       let needsUpdate = false
@@ -1381,7 +1292,8 @@ export class ConversationManager {
       }
 
       if (needsUpdate) {
-        this.queueObservedUpdate(info.id, updates)
+        getConversationsStore().updateConversation(this.getConversationStorageKey(info.id), updates)
+        this.notifyDataChange()
       }
     }
   }
@@ -1405,23 +1317,38 @@ export class ConversationManager {
       }) as Element[]
 
       if (Array.isArray(elements)) {
+        const upserts: Conversation[] = []
+        const updates: Array<{ id: string; updates: Partial<Conversation> }> = []
+        const seenIds = new Set<string>()
+        const newIds = new Set<string>()
+        const snapshot = this.conversations
+
         elements.forEach((el) => {
           const info = config.extractInfo(el)
-          if (!info?.id) return
+          if (!info?.id || seenIds.has(info.id)) return
+          seenIds.add(info.id)
 
-          const existing = this.getEffectiveObservedConversation(info.id)
+          const existing = snapshot[info.id]
           if (!existing) {
-            // 新对话
-            this.updateConversationFromObservation(info, true)
+            newIds.add(info.id)
+            upserts.push(this.buildObservedConversation(info))
             this.monitorConversationTitle(el as HTMLElement, info.id)
-          } else {
-            // 检测标题变更
-            if (info.title && info.title !== existing.title) {
-              this.queueObservedUpdate(info.id, { title: info.title })
-            }
+          } else if (info.title && info.title !== existing.title) {
+            updates.push({
+              id: this.getConversationStorageKey(info.id),
+              updates: { title: info.title },
+            })
           }
         })
-        this.flushObservedConversationChanges()
+
+        if (newIds.size > 0) {
+          this.pruneSyncReview(newIds)
+        }
+
+        if (upserts.length > 0 || updates.length > 0) {
+          getConversationsStore().applyConversationChanges({ upserts, updates })
+          this.notifyDataChange()
+        }
       }
     }, 3000)
   }
@@ -1456,7 +1383,7 @@ export class ConversationManager {
 
       if (!currentId || currentId !== id) return
 
-      const existing = this.getEffectiveObservedConversation(id)
+      const existing = this.conversations[id]
       if (!existing) return
 
       let needsUpdate = false
@@ -1478,7 +1405,8 @@ export class ConversationManager {
       }
 
       if (needsUpdate) {
-        this.queueObservedUpdate(id, updates)
+        getConversationsStore().updateConversation(this.getConversationStorageKey(id), updates)
+        this.notifyDataChange()
       }
     })
   }
@@ -1513,7 +1441,6 @@ export class ConversationManager {
 
   deleteFolder(id: string) {
     if (id === "inbox") return // 禁止删除 inbox
-    this.flushObservedConversationChanges()
     const wasSyncTarget = getConversationsStore().lastUsedFolderId === id
 
     // 将对话移动到 inbox
@@ -1554,7 +1481,7 @@ export class ConversationManager {
 
   async deleteConversations(ids: string[]): Promise<ConversationBatchDeleteResult> {
     const uniqueIds = Array.from(new Set(ids.filter(Boolean)))
-    if (uniqueIds.length === 0) {
+    if (uniqueIds.length === 0 || this.destroyed) {
       return {
         total: 0,
         localDeletedCount: 0,
@@ -1565,8 +1492,6 @@ export class ConversationManager {
         results: [],
       }
     }
-
-    this.flushObservedConversationChanges()
 
     const targets = uniqueIds
       .map((id): ConversationDeleteTarget | null => {
@@ -1607,17 +1532,23 @@ export class ConversationManager {
       }
     }
 
+    if (this.destroyed) {
+      return {
+        total: uniqueIds.length,
+        localDeletedCount: 0,
+        remoteAttemptedCount: 0,
+        remoteSuccessCount: 0,
+        remoteFailedCount: 0,
+        failedIds: uniqueIds,
+        results: [],
+      }
+    }
+
     let localDeletedCount = 0
     let remoteAttemptedCount = 0
     let remoteSuccessCount = 0
     let remoteFailedCount = 0
     const results: ConversationDeleteResult[] = []
-
-    // 远程删除 await 期间侧边栏 Observer 可能再次缓冲待删记录，删前剔除避免微批刷新复活已删对话
-    uniqueIds.forEach((id) => {
-      this.pendingObservedUpserts.delete(id)
-      this.pendingObservedUpdates.delete(this.getConversationStorageKey(id))
-    })
 
     uniqueIds.forEach((id) => {
       const exists = Boolean(this.conversations[id])
@@ -1668,12 +1599,10 @@ export class ConversationManager {
   }
 
   moveConversation(id: string, targetFolderId: string) {
-    this.flushObservedConversationChanges()
     getConversationsStore().moveToFolder(this.getConversationStorageKey(id), targetFolderId)
   }
 
   moveConversations(ids: string[], targetFolderId: string) {
-    this.flushObservedConversationChanges()
     getConversationsStore().moveConversations(
       ids.map((id) => this.getConversationStorageKey(id)),
       targetFolderId,
@@ -1699,19 +1628,16 @@ export class ConversationManager {
   }
 
   deleteTag(tagId: string) {
-    this.flushObservedConversationChanges()
     getTagsStore().deleteTag(tagId)
     // 从所有对话中移除该标签引用
     getConversationsStore().removeTagFromAll(tagId)
   }
 
   setConversationTags(convId: string, tagIds: string[]) {
-    this.flushObservedConversationChanges()
     getConversationsStore().setConversationTags(this.getConversationStorageKey(convId), tagIds)
   }
 
   setConversationsTags(updates: Record<string, string[]>) {
-    this.flushObservedConversationChanges()
     const mapped: Record<string, string[]> = {}
     for (const [convId, tagIds] of Object.entries(updates)) {
       mapped[this.getConversationStorageKey(convId)] = tagIds
@@ -1722,12 +1648,10 @@ export class ConversationManager {
   // ================= Conversation Operations Extended =================
 
   togglePin(convId: string): boolean {
-    this.flushObservedConversationChanges()
     return getConversationsStore().togglePin(this.getConversationStorageKey(convId))
   }
 
   setConversationsPinned(ids: string[], pinned: boolean) {
-    this.flushObservedConversationChanges()
     getConversationsStore().setPinnedFor(
       ids.map((id) => this.getConversationStorageKey(id)),
       pinned,
@@ -1736,7 +1660,6 @@ export class ConversationManager {
 
   renameConversation(convId: string, newTitle: string) {
     if (newTitle) {
-      this.flushObservedConversationChanges()
       getConversationsStore().updateConversation(this.getConversationStorageKey(convId), {
         title: newTitle,
       })
@@ -1744,12 +1667,11 @@ export class ConversationManager {
   }
 
   updateConversation(convId: string, updates: Partial<Conversation>) {
-    this.flushObservedConversationChanges()
     getConversationsStore().updateConversation(this.getConversationStorageKey(convId), updates)
   }
 
   getConversation(convId: string): Conversation | undefined {
-    return this.getEffectiveObservedConversation(convId)
+    return this.conversations[convId]
   }
 
   getLastUsedFolderId(): string {
@@ -1757,7 +1679,7 @@ export class ConversationManager {
   }
 
   /**
-   * 获取当前站点/团队的所有对话（无副作用合并 120ms 微批观测队列，避免读写分裂与 render 期 setState）
+   * 获取当前站点/团队的所有对话
    */
   getAllConversations(): Record<string, Conversation> {
     const currentCid = this.siteAdapter.getCurrentCid?.() || null
@@ -1765,19 +1687,7 @@ export class ConversationManager {
 
     for (const [id, conv] of Object.entries(this.conversations)) {
       if (this.matchesCid(conv, currentCid)) {
-        const pendingUpdate =
-          this.pendingObservedUpdates.size > 0
-            ? this.pendingObservedUpdates.get(this.getConversationStorageKey(id))
-            : undefined
-        result[id] = pendingUpdate ? { ...conv, ...pendingUpdate } : conv
-      }
-    }
-
-    if (this.pendingObservedUpserts.size > 0) {
-      for (const [id, conv] of this.pendingObservedUpserts) {
-        if (this.matchesCid(conv, currentCid)) {
-          result[id] = conv
-        }
+        result[id] = conv
       }
     }
 
@@ -1793,7 +1703,6 @@ export class ConversationManager {
     options: ConversationSyncOptions = {},
   ): ConversationSyncResult {
     if (this.siteAdapter.getCurrentCid() === undefined) return { newCount: 0, updatedCount: 0 }
-    this.flushObservedConversationChanges()
     const sidebarItems = options.items ?? this.siteAdapter.getConversationList()
 
     this.pruneSyncReview(new Set(sidebarItems?.map((item) => item.id)))
@@ -2216,7 +2125,6 @@ export class ConversationManager {
   }
 
   private resolveConversationForExport(convId: string): Conversation | null {
-    this.flushObservedConversationChanges()
     const existing = this.conversations[convId]
     const currentInfo = this.siteAdapter.getCurrentConversationInfo()
 

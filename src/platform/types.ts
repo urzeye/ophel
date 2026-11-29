@@ -171,7 +171,12 @@ export interface Platform {
    */
   readonly webdav: {
     request: WebDAVTransport
-    runAction(action: WebDAVAction, config: WebDAVConfig, fileName?: string): Promise<SyncResult>
+    runAction(
+      action: WebDAVAction,
+      config: WebDAVConfig,
+      fileName?: string,
+      options?: { onBeforeRestore?: () => Promise<void> | void },
+    ): Promise<SyncResult>
   }
 
   /**
