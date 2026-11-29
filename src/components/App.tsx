@@ -113,6 +113,10 @@ import type {
 } from "./global-search/types"
 import { useGlobalSearchData } from "./global-search/useGlobalSearchData"
 import {
+  prepareOutlineForGlobalSearch,
+  useStableOutlineSettings,
+} from "./global-search/outline-sync"
+import {
   MODEL_LOCK_SETTINGS_SEARCH_ITEMS,
   MODEL_LOCK_SITE_LABEL_DEFINITIONS,
   SETTING_SEARCH_PAGE_LABEL_DEFINITIONS,
@@ -222,8 +226,11 @@ export interface AppProps {
 
 export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   const appRootRef = useRef<HTMLDivElement>(null)
-  // 读取设置 - 使用 Zustand Store
-  const { settings, setSettings, updateDeepSetting, updateNestedSetting } = useSettingsStore()
+  // 读取设置 - 使用精确切片选择器，避免无关 store 状态变更触发 App 全量重渲染
+  const settings = useSettingsStore((s) => s.settings)
+  const setSettings = useSettingsStore((s) => s.setSettings)
+  const updateDeepSetting = useSettingsStore((s) => s.updateDeepSetting)
+  const updateNestedSetting = useSettingsStore((s) => s.updateNestedSetting)
   const isSettingsHydrated = useSettingsHydrated()
   const promptSubmitShortcut = settings?.features?.prompts?.submitShortcut ?? "enter"
 
@@ -755,6 +762,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   const globalSearchSyntaxHelpPopoverRef = useRef<HTMLDivElement | null>(null)
   const settingsSearchResultsRef = useRef<HTMLDivElement | null>(null)
   const promptPreviewContainerRef = useRef<HTMLDivElement | null>(null)
+  const preparedGlobalSearchOutlineManagerRef = useRef<OutlineManager | null>(null)
   const globalSearchController = useGlobalSearchController({
     shortcutNudgeText: globalSearchShortcutNudgeText,
     settingsSearchResultsRef,
@@ -1532,15 +1540,24 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       return
     }
 
-    outlineManager.setGlobalSearchActive(true)
-    outlineManager.refresh()
-    setOutlineSearchVersion((previousVersion) => previousVersion + 1)
+    const isAlreadyPrepared = preparedGlobalSearchOutlineManagerRef.current === outlineManager
+    preparedGlobalSearchOutlineManagerRef.current = null
+
+    if (!isAlreadyPrepared) {
+      // 非 openGlobalSettingsSearch 路径或实例替换时兜底激活并同步刷新一次
+      const previousTree = outlineManager.getTree()
+      prepareOutlineForGlobalSearch(outlineManager)
+      if (outlineManager.getTree() !== previousTree) {
+        setOutlineSearchVersion((previousVersion) => previousVersion + 1)
+      }
+    }
 
     const unsubscribe = outlineManager.subscribe(() => {
       setOutlineSearchVersion((previousVersion) => previousVersion + 1)
     })
 
     return () => {
+      preparedGlobalSearchOutlineManagerRef.current = null
       unsubscribe()
       outlineManager.setGlobalSearchActive(false)
     }
@@ -1924,12 +1941,18 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       setSettingsSearchNavigationMode("pointer")
       setExpandedGlobalSearchCategories({})
       settingsSearchWheelFreezeUntilRef.current = 0
+      // 前置唤醒并同步刷新大纲，确保全局搜索首帧即拿到最新大纲树且避免冗余二次重建
+      if (outlineManager) {
+        prepareOutlineForGlobalSearch(outlineManager)
+        preparedGlobalSearchOutlineManagerRef.current = outlineManager
+      }
       setIsGlobalSettingsSearchOpen(true)
     },
     [
       clearSettingsSearchInputDebounceTimer,
       closeSettingsModal,
       edgeSnapState,
+      outlineManager,
       releaseMainPanelHoverWidth,
       setActiveGlobalSearchCategory,
       setActiveSearchSyntaxSuggestionIndex,
@@ -2559,21 +2582,25 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     }
   }, [adapter, clearPromptEditor, selectedPrompt])
 
-  // 单独用 useEffect 同步 settings 变化到 manager
+  const hasSettings = Boolean(settings)
+  const outlineSettings = useStableOutlineSettings(settings?.features?.outline)
+  const syncUnpin = settings?.features?.conversations?.syncUnpin
+
+  // 单独用 useEffect 同步相关设置切片变化到 manager，避免无关设置触发重刷
   useEffect(() => {
-    if (outlineManager && settings) {
-      outlineManager.updateSettings(settings.features?.outline)
+    if (outlineManager && outlineSettings) {
+      outlineManager.updateSettings(outlineSettings)
     }
-  }, [outlineManager, settings])
+  }, [outlineManager, outlineSettings])
 
   // 同步 ConversationManager 设置
   useEffect(() => {
-    if (conversationManager && settings) {
+    if (conversationManager && hasSettings) {
       conversationManager.updateSettings({
-        syncUnpin: settings.features?.conversations?.syncUnpin ?? false,
+        syncUnpin: syncUnpin ?? false,
       })
     }
-  }, [conversationManager, settings])
+  }, [conversationManager, hasSettings, syncUnpin])
 
   // 从 window 获取扩展启动流程创建的全局 ThemeManager 实例
   // userscript 场景下 App 可能先于核心模块渲染，这里统一复用全局单例
@@ -2653,11 +2680,9 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   }, [themeManager, setSettings, isSettingsHydrated, adapter]) // 通过 ref 访问最新 settings 避免重新挂载回调
 
   const themeSites = settings?.theme?.sites
-  const syncUnpin = settings?.features?.conversations?.syncUnpin
   const syncDelete = settings?.features?.conversations?.syncDelete
   const outlineEnabled = settings?.features?.outline?.enabled ?? true
   const inlineBookmarkMode = settings?.features?.outline?.inlineBookmarkMode
-  const hasSettings = Boolean(settings)
   const quickButtonsSettings = settings?.quickButtons || DEFAULT_SETTINGS.quickButtons
   const collapsedButtons = quickButtonsSettings.collapsed
   const floatingToolbarEnabled =

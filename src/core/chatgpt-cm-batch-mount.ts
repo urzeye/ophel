@@ -239,9 +239,15 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     leakWatchTimer = pageWindow.setTimeout(stopLeakWatch, LEAK_WATCH_TIMEOUT_MS)
   }
 
-  if (pageDocument.body) {
-    startLeakWatch()
-  } else {
+  const ensureLeakWatch = () => {
+    if (!enabled || stats.stale || stats.intercepted > 0) return
+
+    if (pageDocument.body) {
+      startLeakWatch()
+      return
+    }
+
+    if (bootObserver || !pageDocument.documentElement) return
     bootObserver = new pageWindow.MutationObserver(() => {
       if (pageDocument.body) {
         if (bootObserver) {
@@ -251,8 +257,10 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
         startLeakWatch()
       }
     })
-    bootObserver.observe(pageDocument.documentElement, { childList: true, subtree: true })
+    bootObserver.observe(pageDocument.documentElement, { childList: true, subtree: false })
   }
+
+  ensureLeakWatch()
 
   pageWindow.addEventListener("message", (event) => {
     const data = event.data
@@ -264,6 +272,8 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     if (!enabled) {
       flushQueue()
       stopLeakWatch()
+    } else {
+      ensureLeakWatch()
     }
   })
 }
