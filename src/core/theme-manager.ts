@@ -96,12 +96,17 @@ export class ThemeManager {
   private nativeThemeOverrideEnabled: boolean
   private customStyles: CustomStyle[] = [] // 存储自定义样式列表
   private rootVariableKeys: string[] = [] // 上一次写到 :root 的预置变量名，换预置时据此清掉新预置没有的
+  private lastSyncedUiSignature = "" // 上一次同步到插件 UI（:root + Shadow DOM）的签名，用于无变化早退
+  private lastCachedThemeCss = "" // 上一次写入 localStorage 预注入缓存的 CSS，避免重复写盘
   private skipNextDetection = false // 标志：跳过下一次主题检测，避免 toggle 后被 observer 立即反写
   private transitionId = 0 // 递增过渡序号，防止快速连点时旧过渡的收尾清理干扰新过渡
   private activeTransitionAnimation: Animation | null = null // 当前或刚结束的伪元素动画引用，必须在结束后显式 cancel
   private savedBodyViewTransitionName: string | null = null // ChatGPT 临时覆盖 body view-transition-name 前的原始值
   private listeners: Set<Listener> = new Set() // 订阅者集合
   private systemMediaQuery: MediaQueryList | null = null
+  private handleShadowHostMounted = () => {
+    this.syncPluginUiTheme()
+  }
   private handleSystemChange = (event: MediaQueryListEvent) => {
     if (this.preference !== "system") return
     const nextMode: ThemeMode = event.matches ? "dark" : "light"
@@ -135,6 +140,9 @@ export class ThemeManager {
     // 注入全局动画样式 (View Transitions 需要在主文档生效)
     this.injectGlobalStyles()
     this.ensureSystemListener()
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener("ophel:shadowHostMounted", this.handleShadowHostMounted)
+    }
   }
 
   private ensureSystemListener() {
@@ -556,6 +564,7 @@ export class ThemeManager {
    * 仅用于未提供站点自定义 toggleTheme() 的场景，直接改 body class / color-scheme。
    */
   private applyGenericHostThemeFallback(mode: ThemeMode) {
+    if (!document.body) return
     const isGeminiStandard = this.adapter?.getSiteId() === SITE_IDS.GEMINI
 
     if (mode === "dark") {
@@ -595,7 +604,8 @@ export class ThemeManager {
     }
 
     // 2. body 元素的 class（Gemini 标准版使用 body.dark-theme）
-    const bodyClass = document.body.className
+    const body = document.body
+    const bodyClass = body?.className || ""
     if (/\bdark-theme\b/i.test(bodyClass)) {
       return "dark"
     } else if (/\blight-theme\b/i.test(bodyClass)) {
@@ -603,7 +613,7 @@ export class ThemeManager {
     }
 
     // 3. Data 属性
-    const dataTheme = document.body.dataset.theme || document.documentElement.dataset.theme
+    const dataTheme = body?.dataset?.theme || document.documentElement.dataset.theme
     if (dataTheme === "dark") {
       return "dark"
     } else if (dataTheme === "light") {
@@ -611,7 +621,7 @@ export class ThemeManager {
     }
 
     // 4. Style colorScheme (Gemini Enterprise 使用这种方式)
-    if (document.body.style.colorScheme === "dark") {
+    if (body?.style?.colorScheme === "dark") {
       return "dark"
     }
 
@@ -770,13 +780,42 @@ export class ThemeManager {
    * 设置自定义样式列表
    */
   setCustomStyles(styles: CustomStyle[]) {
-    this.customStyles = styles || []
-    // 如果当前正在使用自定义样式，需要立即刷新
     const currentId = this.mode === "dark" ? this.darkPresetId : this.lightPresetId
+    const wasUsingCustom = this.customStyles.some((s) => s.id === currentId)
+    this.customStyles = styles || []
+    // 编辑或删除当前正在使用的自定义样式时都必须立即刷新（删除时自动回退至内置默认预置）
     const isUsingCustom = this.customStyles.some((s) => s.id === currentId)
-    if (isUsingCustom) {
+    if (wasUsingCustom || isUsingCustom) {
       this.syncPluginUiTheme()
     }
+  }
+
+  private areBodyAndShadowHostsAligned(
+    currentMode: ThemeMode,
+    uiSignature: string,
+    shadowHosts: NodeListOf<Element>,
+  ): boolean {
+    const body = document.body
+    if (!body) return false
+
+    const bodyAligned =
+      currentMode === "dark" ? body.dataset.ghMode === "dark" : body.dataset.ghMode === undefined
+    if (!bodyAligned) return false
+
+    for (const host of Array.from(shadowHosts)) {
+      const shadowRoot = host.shadowRoot
+      if (!shadowRoot) continue
+      if ((host as HTMLElement).dataset.theme !== currentMode) return false
+      const styleEl = shadowRoot.querySelector("#gh-theme-vars") as HTMLStyleElement | null
+      if (
+        !styleEl ||
+        styleEl.dataset.ghThemeSig !== uiSignature ||
+        shadowRoot.lastElementChild !== styleEl
+      ) {
+        return false
+      }
+    }
+    return true
   }
 
   /**
@@ -793,6 +832,16 @@ export class ThemeManager {
 
     // 尝试在自定义样式中查找
     const customStyle = this.customStyles.find((s) => s.id === presetId)
+
+    // 轻量无变化早退守卫：模式/预置/自定义样式内容与 DOM/ShadowHost 均已对齐时直接跳过重绘
+    const uiSignature = `${currentMode}|${presetId}|${customStyle ? `custom:${customStyle.css}` : "preset"}`
+    const shadowHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
+    if (
+      this.lastSyncedUiSignature === uiSignature &&
+      this.areBodyAndShadowHostsAligned(currentMode, uiSignature, shadowHosts)
+    ) {
+      return
+    }
 
     // 预置变量（如果不是自定义样式）
     let vars: ThemeVariables | null = null
@@ -826,10 +875,12 @@ export class ThemeManager {
     }
 
     // 设置 body 属性，供插件自身样式选择器使用
-    if (currentMode === "dark") {
-      document.body.dataset.ghMode = "dark"
-    } else {
-      delete document.body.dataset.ghMode
+    if (document.body) {
+      if (currentMode === "dark") {
+        document.body.dataset.ghMode = "dark"
+      } else {
+        delete document.body.dataset.ghMode
+      }
     }
 
     // 在 :root 上设置变量（仅对预置主题有效）
@@ -864,9 +915,7 @@ ${cssVars}
 `
     }
 
-    // 查找 Shadow Host：支持 Plasmo 扩展 (plasmo-csui) 和油猴脚本 (#ophel-userscript-root)
-    const shadowHosts = document.querySelectorAll("plasmo-csui, #ophel-userscript-root")
-
+    // 注入到所有 Shadow Host：支持 Plasmo 扩展 (plasmo-csui) 和油猴脚本 (#ophel-userscript-root)
     shadowHosts.forEach((host) => {
       const shadowRoot = host.shadowRoot
       if (shadowRoot) {
@@ -877,38 +926,47 @@ ${cssVars}
           styleEl.id = "gh-theme-vars"
         }
 
-        if (themeCSS) {
+        if (themeCSS && styleEl.textContent !== themeCSS) {
           styleEl.textContent = themeCSS
         }
+        styleEl.dataset.ghThemeSig = uiSignature
 
         // 设置 host 元素的 data-theme 属性
         ;(host as HTMLElement).dataset.theme = currentMode
 
-        // 始终将样式标签移动/追加到 Shadow Root 末尾
-        // 这样可以覆盖 Plasmo 静态注入的默认浅色主题变量
-        shadowRoot.append(styleEl)
+        // 始终确保样式标签位于 Shadow Root 末尾，覆盖 Plasmo 静态注入的默认浅色主题变量
+        if (shadowRoot.lastElementChild !== styleEl) {
+          shadowRoot.append(styleEl)
+        }
       }
     })
 
+    if (document.body) {
+      this.lastSyncedUiSignature = uiSignature
+    }
+
     // 将主题 CSS 缓存到 localStorage，供 getStyle() 预注入，消除下次页面刷新时的主题闪烁
     // 浏览器扩展与油猴脚本使用不同的 key，避免同时启用时互相覆盖
-    if (themeCSS) {
+    if (themeCSS && themeCSS !== this.lastCachedThemeCss) {
       try {
         const cacheKey =
           typeof chrome !== "undefined" && chrome.runtime?.id
             ? "ophel_ext_theme_cache"
             : "ophel_us_theme_cache"
         localStorage.setItem(cacheKey, themeCSS)
+        this.lastCachedThemeCss = themeCSS
       } catch {}
     }
 
     // 恢复 MutationObserver
     if (wasObserving && this.hostThemeObserver) {
       // 重新观察 body 和 html 元素
-      this.hostThemeObserver.observe(document.body, {
-        attributes: true,
-        attributeFilter: ["class", "data-theme", "style"],
-      })
+      if (document.body) {
+        this.hostThemeObserver.observe(document.body, {
+          attributes: true,
+          attributeFilter: ["class", "data-theme", "style"],
+        })
+      }
       // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
       // yb-theme-mode 是元宝新版使用的自定义主题属性
       this.hostThemeObserver.observe(document.documentElement, {
@@ -977,10 +1035,12 @@ ${cssVars}
       })
 
       // 监听 body 的 class、data-theme、style 属性变化
-      this.hostThemeObserver.observe(document.body, {
-        attributes: true,
-        attributeFilter: ["class", "data-theme", "style"],
-      })
+      if (document.body) {
+        this.hostThemeObserver.observe(document.body, {
+          attributes: true,
+          attributeFilter: ["class", "data-theme", "style"],
+        })
+      }
 
       // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
       // yb-theme-mode 是元宝新版使用的自定义主题属性
@@ -1395,6 +1455,9 @@ ${cssVars}
     this.transitionId++
     this.cleanupTransitionSnapshotTarget()
     this.stopThemeMonitoring()
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("ophel:shadowHostMounted", this.handleShadowHostMounted)
+    }
     this.listeners.clear()
     // 注销系统主题偏好监听，避免实例销毁后回调仍持有引用
     if (this.systemMediaQuery) {

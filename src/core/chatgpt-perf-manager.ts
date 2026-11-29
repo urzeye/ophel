@@ -130,10 +130,13 @@ export class ChatGptPerfManager implements CoreModule<ChatGPTSettings> {
   private startStreamingWatch() {
     if (this.observer || !document.body) return
     this.observer = new MutationObserver(() => this.scheduleGeneratingCheck())
+    // ChatGPT 的 isGenerating 仅检测停止按钮存在性及 aria-label/data-testid 切换，
+    // 去掉 characterData: true 避免流式逐字输出频繁唤醒回调。
     this.observer.observe(document.body, {
       childList: true,
       subtree: true,
-      characterData: true,
+      attributes: true,
+      attributeFilter: ["aria-label", "data-testid"],
     })
     this.checkGenerating()
   }

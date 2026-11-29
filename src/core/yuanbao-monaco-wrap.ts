@@ -1,6 +1,8 @@
 const YUANBAO_HOSTNAME = "yuanbao.tencent.com"
 const YUANBAO_CANVAS_SELECTOR = "#yuanbao-canvas-container, #yb-canvas-container"
-const YUANBAO_MONACO_EDITOR_SELECTOR = `${YUANBAO_CANVAS_SELECTOR} .monaco-editor`
+// 显式展开两个容器的后代选择器，避免 CSS 逗号优先级低于后代组合符导致漏匹配 #yuanbao-canvas-container .monaco-editor
+const YUANBAO_MONACO_EDITOR_SELECTOR =
+  "#yuanbao-canvas-container .monaco-editor, #yb-canvas-container .monaco-editor"
 
 interface MonacoEditorWrapOptions {
   wordWrap: "on"
@@ -127,6 +129,44 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
     }, 80)
   }
 
+  const MONACO_WATCH_MAX_ATTEMPTS = 30
+  let monacoPollAttempts = 0
+
+  const stopMonacoPoll = (): void => {
+    if (monacoPollId !== null) {
+      pageWindow.clearInterval(monacoPollId)
+      monacoPollId = null
+    }
+    monacoPollAttempts = 0
+  }
+
+  const ensureMonacoPoll = (): void => {
+    if (monacoPatched || monacoPollId !== null) return
+    monacoPollAttempts = 0
+    monacoPollId = pageWindow.setInterval(() => {
+      monacoPollAttempts += 1
+      patchMonacoCreate()
+      if (monacoPatched) {
+        refresh()
+        return
+      }
+      if (monacoPollAttempts >= MONACO_WATCH_MAX_ATTEMPTS) {
+        stopMonacoPoll()
+      }
+    }, 500)
+  }
+
+  const hasCanvasOrMonacoNode = (node: Node): boolean => {
+    if (!isHTMLElement(node)) return false
+    if (node.matches(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`)) {
+      return true
+    }
+    return (
+      node.childElementCount > 0 &&
+      node.querySelector(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) !== null
+    )
+  }
+
   function patchMonacoCreate(): void {
     const editorNamespace = pageWindow.monaco?.editor
     const currentCreate = editorNamespace?.create as PatchedMonacoCreate | undefined
@@ -144,23 +184,50 @@ export function installYuanbaoMonacoWrap(pageWindow: YuanbaoMonacoWrapWindow): v
     patchedCreate.__ophelYuanbaoMonacoWrapPatched = true
     editorNamespace.create = patchedCreate
     monacoPatched = true
-
-    if (monacoPollId !== null) {
-      pageWindow.clearInterval(monacoPollId)
-      monacoPollId = null
-    }
+    stopMonacoPoll()
   }
 
-  const observer = new pageWindow.MutationObserver(scheduleRefresh)
+  const observer = new pageWindow.MutationObserver((mutations) => {
+    // 仅在涉及 Canvas / Monaco 容器的新增或原地显隐切换时触发刷新与短暂轮询，
+    // 既避免普通聊天流式吐字空转，又兼容 15s 后原地切换 class/style/hidden 激活编辑器。
+    for (const mutation of mutations) {
+      if (mutation.type === "attributes") {
+        const target = mutation.target
+        if (
+          isHTMLElement(target) &&
+          (target.matches(`${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`) ||
+            target.closest(YUANBAO_CANVAS_SELECTOR) !== null)
+        ) {
+          ensureMonacoPoll()
+          scheduleRefresh()
+          return
+        }
+        continue
+      }
+
+      for (const node of mutation.addedNodes) {
+        if (hasCanvasOrMonacoNode(node)) {
+          ensureMonacoPoll()
+          scheduleRefresh()
+          return
+        }
+      }
+    }
+  })
   observer.observe(pageWindow.document.documentElement, {
     childList: true,
     subtree: true,
+    attributes: true,
+    attributeFilter: ["class", "style", "hidden"],
   })
 
-  monacoPollId = pageWindow.setInterval(() => {
-    patchMonacoCreate()
-    if (monacoPatched) refresh()
-  }, 500)
-
-  refresh()
+  if (
+    pageWindow.monaco?.editor ||
+    pageWindow.document.querySelector(
+      `${YUANBAO_CANVAS_SELECTOR}, ${YUANBAO_MONACO_EDITOR_SELECTOR}`,
+    )
+  ) {
+    ensureMonacoPoll()
+    refresh()
+  }
 }

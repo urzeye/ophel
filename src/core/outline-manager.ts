@@ -127,7 +127,10 @@ export class OutlineManager {
   // 生成状态追踪（用于检测生成完成后刷新）
   private wasGenerating: boolean = false
   private postGenerationScheduled: boolean = false // 防止重复触发
-  private pendingPostGenerationRefresh: boolean = false // 切 Tab 时暂存待刷新标记
+  private pendingPostGenerationRefresh: boolean = false // 切 Tab / 面板折叠 / 页面后台时暂存待重建标记
+  private pendingForegroundRefresh: boolean = false // 非活跃态常规刷新暂存标记
+  private pendingExpandLevelOverride: number | null = null // 非活跃态跨标签同步 expandLevel 暂存值
+  private postGenerationTimer: ReturnType<typeof setTimeout> | null = null
 
   // 兜底方案：基于内容变化检测
   private lastTreeChangeTime: number = 0
@@ -136,6 +139,7 @@ export class OutlineManager {
 
   // 使用方激活状态（只有至少一个入口需要实时大纲时才监听）
   private isActive: boolean = false
+  private isPageVisible: boolean = typeof document === "undefined" ? true : !document.hidden
   private activeConsumers = new Set<OutlineActiveConsumer>()
 
   // 防止 refresh 期间书签更新触发循环调用
@@ -147,6 +151,10 @@ export class OutlineManager {
   // 程序化跳转后的错峰刷新节奏（与 handleUrlChange 同理）：虚拟滚动站点的
   // DOM 换挂载是异步的，单次过早 refresh 会抽到旧 DOM 且因文本未变静默跳过
   private readonly JUMP_REFRESH_DELAYS = [80, 250, 600, 1200]
+  private readonly ROUTE_REFRESH_DELAYS = [80, 250, 600, 1200]
+  private jumpRefreshTimers = new Set<ReturnType<typeof setTimeout>>()
+  private routeRefreshTimers = new Set<ReturnType<typeof setTimeout>>()
+  private lastRouteChangeAt = 0
 
   // 设置变更回调
   private onExpandLevelChange?: (level: number) => void
@@ -154,6 +162,7 @@ export class OutlineManager {
 
   // 需要手动释放的资源
   private boundHandleMessage = (event: MessageEvent) => this.handleMessage(event)
+  private boundHandleVisibilityChange = () => this.handleVisibilityChange()
   private unsubscribeBookmarks: (() => void) | null = null
   private destroyed = false
 
@@ -165,7 +174,8 @@ export class OutlineManager {
   ) {
     this.siteAdapter = adapter
     this.previousSessionId = adapter.getSessionId()
-    this.settings = settings
+    // 浅拷贝避免 setShowUserQueries 原地修改 settings-store 嵌套对象破坏 WeakMap 序列化缓存
+    this.settings = { ...settings }
     this.onExpandLevelChange = onExpandLevelChange
     this.onShowUserQueriesChange = onShowUserQueriesChange
     this.sources = this.normalizeSources(this.siteAdapter.getOutlineSources())
@@ -173,18 +183,128 @@ export class OutlineManager {
     // 从设置中读取保存的层级
     this.expandLevel = settings.expandLevel ?? 6
 
-    // Listen to monitor messages
+    // Listen to monitor messages & tab visibility
     window.addEventListener("message", this.boundHandleMessage)
+    document.addEventListener("visibilitychange", this.boundHandleVisibilityChange)
 
     // 订阅 bookmarks-store，当书签变化时刷新大纲
     this.unsubscribeBookmarks = useBookmarkStore.subscribe(() => {
-      // 只有在激活状态下才刷新，避免不必要的计算
-      if (this.isActive) {
-        this.refresh()
-      }
+      // 只有在激活且页面可见时才实时刷新；切回前台/展开面板时会同步补刷
+      this.scheduleRefreshOrDefer()
     })
 
     // 不在构造函数中启动 auto-update，由 setActive 控制
+  }
+
+  /** 当前是否处于实时保鲜状态（至少有一个活跃消费方且标签页在前台） */
+  getIsActive(): boolean {
+    return this.isActive && this.isPageVisible
+  }
+
+  /**
+   * 统一门控调度入口：活跃且可见时触发刷新，否则暂存待重建/前台补刷标记，避免后台或折叠态无效 DOM 提取
+   */
+  private scheduleRefreshOrDefer(options?: {
+    immediate?: boolean
+    forceRebuild?: boolean
+    overrideLevel?: number
+  }): void {
+    if (this.destroyed || !this.settings.enabled) return
+    if (!this.getIsActive()) {
+      if (options?.forceRebuild) {
+        this.pendingPostGenerationRefresh = true
+      } else {
+        this.pendingForegroundRefresh = true
+      }
+      if (options?.overrideLevel !== undefined) {
+        this.pendingExpandLevelOverride = options.overrideLevel
+      }
+      return
+    }
+    const overrideLevel = options?.overrideLevel ?? this.consumePendingExpandLevelOverride()
+    this.refresh(overrideLevel, options?.immediate ?? false)
+  }
+
+  private consumePendingRefreshFlags(): void {
+    if (this.pendingPostGenerationRefresh) {
+      this.pendingPostGenerationRefresh = false
+      this.pendingForegroundRefresh = false
+      this.treeKey = ""
+      return
+    }
+    this.pendingForegroundRefresh = false
+  }
+
+  private consumePendingExpandLevelOverride(): number | undefined {
+    if (this.pendingExpandLevelOverride === null) return undefined
+    const level = this.pendingExpandLevelOverride
+    this.pendingExpandLevelOverride = null
+    return level
+  }
+
+  /**
+   * 供外部消费方（快捷键跳转、非对话大纲导出等）在非活跃态按需同步刷新，
+   * 并一并消费暂存的生成后重建标记。
+   */
+  ensureFresh() {
+    if (this.destroyed || !this.settings.enabled || this.getIsActive()) return
+    this.consumePendingRefreshFlags()
+    const overrideLevel = this.consumePendingExpandLevelOverride()
+    this.refresh(overrideLevel, true)
+    // 若切会话后的短窗口内同步探测仍为空树，保留待重建标记避免后续展开漏刷
+    if (
+      this.tree.length === 0 &&
+      this.lastRouteChangeAt > 0 &&
+      Date.now() - this.lastRouteChangeAt <
+        this.ROUTE_REFRESH_DELAYS[this.ROUTE_REFRESH_DELAYS.length - 1]
+    ) {
+      this.pendingPostGenerationRefresh = true
+    }
+  }
+
+  private scheduleRouteRefreshProbes(routeVersion: number, elapsedMs: number = 0): void {
+    for (const timer of this.routeRefreshTimers) {
+      clearTimeout(timer)
+    }
+    this.routeRefreshTimers.clear()
+
+    const remainingDelays = this.ROUTE_REFRESH_DELAYS.filter((delay) => delay > elapsedMs)
+    if (remainingDelays.length === 0) return
+
+    remainingDelays.forEach((delay, index) => {
+      const waitMs = Math.max(0, delay - elapsedMs)
+      const timer = setTimeout(() => {
+        this.routeRefreshTimers.delete(timer)
+        if (this.destroyed || routeVersion !== this.routeChangeVersion) return
+
+        if (!this.getIsActive()) {
+          this.pendingPostGenerationRefresh = true
+          return
+        }
+
+        this.refresh(undefined, true)
+
+        if (index === remainingDelays.length - 1) {
+          this.updateAutoUpdateState()
+        }
+      }, waitMs)
+      this.routeRefreshTimers.add(timer)
+    })
+  }
+
+  /**
+   * 切会话后短窗口（<1200ms）内从折叠/后台恢复活跃时，补齐尚未到期的错峰延迟探测，
+   * 避免新对话 DOM 尚未就绪瞬间单次同步刷新卡死为空树。
+   */
+  private resumePendingRouteProbesIfNeeded(): void {
+    if (this.destroyed || !this.getIsActive() || this.lastRouteChangeAt <= 0) return
+    if (this.routeRefreshTimers.size > 0) return
+
+    const maxDelay = this.ROUTE_REFRESH_DELAYS[this.ROUTE_REFRESH_DELAYS.length - 1]
+    const elapsed = Date.now() - this.lastRouteChangeAt
+    if (elapsed >= 0 && elapsed < maxDelay) {
+      this.scheduleRouteRefreshProbes(this.routeChangeVersion, elapsed)
+    }
   }
 
   // 设置 Tab 激活状态（由 OutlineTab 调用）
@@ -197,6 +317,7 @@ export class OutlineManager {
   }
 
   private setActiveConsumer(consumer: OutlineActiveConsumer, active: boolean) {
+    if (this.destroyed) return
     const wasActive = this.isActive
     const wasConsumerActive = this.activeConsumers.has(consumer)
 
@@ -212,20 +333,48 @@ export class OutlineManager {
     const shouldRefreshOnActivation =
       !wasActive || (consumer === "outlineTab" && active && !wasConsumerActive)
 
-    if (!this.isActive || !shouldRefreshOnActivation) return
+    if (!this.isActive || !this.isPageVisible || !shouldRefreshOnActivation) return
 
-    // 切回时如果有待处理的生成完成刷新，立即执行
-    if (this.pendingPostGenerationRefresh) {
-      this.pendingPostGenerationRefresh = false
-      this.treeKey = ""
+    // 切回时如果有待处理的生成完成刷新，立即重建
+    this.consumePendingRefreshFlags()
+    const overrideLevel = this.consumePendingExpandLevelOverride()
+
+    // 同步立即刷新，避免面板从折叠态滑出时短暂闪现旧大纲
+    this.refresh(overrideLevel, true)
+    this.resumePendingRouteProbesIfNeeded()
+  }
+
+  private handleVisibilityChange() {
+    if (this.destroyed) return
+
+    const nextVisible = !document.hidden
+    if (nextVisible === this.isPageVisible) return
+
+    this.isPageVisible = nextVisible
+    this.updateAutoUpdateState()
+
+    if (!nextVisible) {
+      // 切入后台时取消待执行的防抖刷新，避免后台空扫
+      if (this.refreshDebounceTimer) {
+        clearTimeout(this.refreshDebounceTimer)
+        this.refreshDebounceTimer = null
+      }
+      return
     }
 
-    this.refresh()
+    // 切回前台时：仅当有活跃消费方时立即同步补刷；否则保留 pending 标记留待面板展开时消费
+    if (!this.isActive) return
+
+    this.consumePendingRefreshFlags()
+    const overrideLevel = this.consumePendingExpandLevelOverride()
+    this.refresh(overrideLevel, true)
+    this.resumePendingRouteProbesIfNeeded()
   }
 
   // 根据条件启动/停止自动更新
   private updateAutoUpdateState() {
-    // 只有当：大纲功能开启 AND 自动更新开启 AND Tab 处于激活状态 时才启用 Observer
+    if (this.destroyed) return
+    // 只有当：大纲功能开启 AND 自动更新开启 AND 存在活跃入口 AND 页面在前台 时才启用 Observer
     const shouldEnable = this.shouldEnableAutoUpdate()
 
     // 避免不必要的 start/stop：只有状态需要变化时才操作
@@ -244,6 +393,7 @@ export class OutlineManager {
 
     const shouldObserveSources =
       this.settings.enabled &&
+      this.isPageVisible &&
       (this.isActive || this.getNavigationContext() !== null) &&
       this.siteAdapter.supportsDynamicOutlineSources()
 
@@ -256,8 +406,20 @@ export class OutlineManager {
   }
 
   updateSettings(newSettings: Settings["features"]["outline"]) {
-    const updateIntervalChanged = this.settings.updateInterval !== newSettings.updateInterval
-    this.settings = newSettings
+    if (this.destroyed || !newSettings) return
+
+    const prevSettings = this.settings
+    const updateIntervalChanged = prevSettings.updateInterval !== newSettings.updateInterval
+    const enabledChanged = prevSettings.enabled !== newSettings.enabled
+    const structureChanged =
+      enabledChanged ||
+      prevSettings.maxLevel !== newSettings.maxLevel ||
+      prevSettings.showUserQueries !== newSettings.showUserQueries ||
+      prevSettings.showWordCount !== newSettings.showWordCount
+    const expandLevelChanged =
+      newSettings.expandLevel !== undefined && newSettings.expandLevel !== this.expandLevel
+
+    this.settings = { ...newSettings }
     if (updateIntervalChanged && this.periodicOutlineRefreshTimer) {
       this.stopPeriodicOutlineRefreshFallback()
     }
@@ -265,7 +427,31 @@ export class OutlineManager {
     if (newSettings.expandLevel !== undefined) {
       this.expandLevel = newSettings.expandLevel
     }
-    this.refresh()
+
+    if (!newSettings.enabled) {
+      if (this.refreshDebounceTimer) {
+        clearTimeout(this.refreshDebounceTimer)
+        this.refreshDebounceTimer = null
+      }
+      if (this.postGenerationTimer) {
+        clearTimeout(this.postGenerationTimer)
+        this.postGenerationTimer = null
+        this.postGenerationScheduled = false
+      }
+      this.pendingPostGenerationRefresh = false
+      this.pendingForegroundRefresh = false
+      this.pendingExpandLevelOverride = null
+      this.updateAutoUpdateState()
+      return
+    }
+
+    if (structureChanged || expandLevelChanged) {
+      this.scheduleRefreshOrDefer({
+        forceRebuild: true,
+        overrideLevel: expandLevelChanged ? newSettings.expandLevel : undefined,
+      })
+    }
+
     // 根据新设置更新 auto-update 状态
     this.updateAutoUpdateState()
   }
@@ -280,15 +466,14 @@ export class OutlineManager {
   private routeChangeVersion = 0
 
   private handleMessage(event: MessageEvent) {
+    if (this.destroyed) return
     const { type } = event.data || {}
 
     // 油猴沙箱中 event.source 可能是代理对象而非 window 本身（与 network-monitor
     // 的放宽校验一致）；这两类事件仅触发一次刷新，无安全风险，按类型放行
     if (type === EVENT_OUTLINE_DATA_UPDATED) {
       // 适配器从站外数据源（如 DeepSeek 历史消息接口）补齐了大纲数据
-      if (this.isActive) {
-        this.refresh()
-      }
+      this.scheduleRefreshOrDefer({ forceRebuild: true })
       return
     }
 
@@ -296,12 +481,18 @@ export class OutlineManager {
       // 程序化跳转完成后错峰刷新：仅当树里存在未挂载且无缓存位置的条目
       // （虚拟滚动 + 外部数据回填）才有意义，普通站点不受影响。
       // 必须用 immediate 绕过全局防抖，否则多次探测会被合并成一次过早的扫描
-      if (this.isActive && this.hasPositionlessOutlineNodes()) {
+      if (this.isActive && this.isPageVisible && this.hasPositionlessOutlineNodes()) {
+        for (const timer of this.jumpRefreshTimers) {
+          clearTimeout(timer)
+        }
+        this.jumpRefreshTimers.clear()
         for (const delay of this.JUMP_REFRESH_DELAYS) {
-          setTimeout(() => {
-            if (this.destroyed || !this.isActive) return
+          const timer = setTimeout(() => {
+            this.jumpRefreshTimers.delete(timer)
+            if (this.destroyed || !this.isActive || !this.isPageVisible) return
             this.refresh(undefined, true)
           }, delay)
+          this.jumpRefreshTimers.add(timer)
         }
       }
       return
@@ -315,13 +506,13 @@ export class OutlineManager {
       }
     } else if (type === EVENT_MONITOR_COMPLETE) {
       this.stopAutoUpdate()
-      // Final refresh
-      this.refresh()
+      // Final refresh：后台或面板折叠时延后到恢复可见时重建
+      this.scheduleRefreshOrDefer({ forceRebuild: true })
     }
   }
 
   private shouldEnableAutoUpdate(): boolean {
-    return this.settings.enabled && this.settings.autoUpdate && this.isActive
+    return this.settings.enabled && this.settings.autoUpdate && this.isActive && this.isPageVisible
   }
 
   private shouldEnablePeriodicOutlineRefreshFallback(): boolean {
@@ -396,10 +587,18 @@ export class OutlineManager {
       if (this.sourceRefreshTimer) return
       this.sourceRefreshTimer = setTimeout(() => {
         this.sourceRefreshTimer = null
+        if (this.destroyed) return
         const nextSignature = this.siteAdapter.getOutlineSourcesSignature()
         if (nextSignature !== this.outlineSourcesSignature) {
           this.outlineSourcesSignature = nextSignature
-          this.refresh()
+          if (this.getIsActive()) {
+            this.refresh()
+          } else {
+            if (this.updateSources()) {
+              this.notify()
+            }
+            this.pendingForegroundRefresh = true
+          }
         }
       }, 500)
     })
@@ -444,11 +643,16 @@ export class OutlineManager {
     // 如果之前在生成，现在不生成了 = 生成刚完成（防止重复触发）
     if (this.wasGenerating && !isGenerating && !this.postGenerationScheduled) {
       this.postGenerationScheduled = true
+      if (this.postGenerationTimer) {
+        clearTimeout(this.postGenerationTimer)
+      }
       // 生成完成后延迟 500ms 再刷新，确保 DOM 稳定
-      setTimeout(() => {
+      this.postGenerationTimer = setTimeout(() => {
+        this.postGenerationTimer = null
         this.postGenerationScheduled = false
-        if (!this.isActive) {
-          // Tab 已切走，标记为待刷新，切回时再执行
+        if (this.destroyed) return
+        if (!this.isActive || !this.isPageVisible) {
+          // Tab 已切走、面板折叠或页面切入后台，标记为待刷新，恢复可见时再执行
           this.pendingPostGenerationRefresh = true
           return
         }
@@ -476,6 +680,11 @@ export class OutlineManager {
       // 设置兜底计时器：如果 3 秒内没有新变化，触发强制刷新
       this.fallbackRefreshTimer = setTimeout(() => {
         this.fallbackRefreshTimer = null
+        if (this.destroyed) return
+        if (!this.isActive || !this.isPageVisible) {
+          this.pendingPostGenerationRefresh = true
+          return
+        }
         // 确保确实 3 秒没有变化
         if (Date.now() - this.lastTreeChangeTime >= OutlineManager.FALLBACK_DELAY - 100) {
           // 只有 treeKey 没有自然更新时才强制重建，避免打断正常状态恢复
@@ -499,8 +708,11 @@ export class OutlineManager {
   destroy() {
     if (this.destroyed) return
     this.destroyed = true
+    // 递增路由版本号，确保 handleUrlChange 尚未触发的延迟探测回调自动失效
+    this.routeChangeVersion++
 
     window.removeEventListener("message", this.boundHandleMessage)
+    document.removeEventListener("visibilitychange", this.boundHandleVisibilityChange)
     this.unsubscribeBookmarks?.()
     this.unsubscribeBookmarks = null
 
@@ -512,11 +724,28 @@ export class OutlineManager {
       clearTimeout(this.refreshDebounceTimer)
       this.refreshDebounceTimer = null
     }
+    if (this.postGenerationTimer) {
+      clearTimeout(this.postGenerationTimer)
+      this.postGenerationTimer = null
+    }
+    this.postGenerationScheduled = false
     if (this.fallbackRefreshTimer) {
       clearTimeout(this.fallbackRefreshTimer)
       this.fallbackRefreshTimer = null
     }
+    for (const timer of this.jumpRefreshTimers) {
+      clearTimeout(timer)
+    }
+    this.jumpRefreshTimers.clear()
+    for (const timer of this.routeRefreshTimers) {
+      clearTimeout(timer)
+    }
+    this.routeRefreshTimers.clear()
+    this.lastRouteChangeAt = 0
 
+    this.pendingPostGenerationRefresh = false
+    this.pendingForegroundRefresh = false
+    this.pendingExpandLevelOverride = null
     this.listeners = []
     this.activeConsumers.clear()
     this.isActive = false
@@ -633,6 +862,10 @@ export class OutlineManager {
 
   markScrollPositionsStale() {
     this.scrollPositionsStale = true
+  }
+
+  isSiteGenerating(): boolean {
+    return this.siteAdapter.isGenerating()
   }
 
   // 收藏模式
@@ -930,8 +1163,8 @@ export class OutlineManager {
 
     this.refreshDebounceTimer = setTimeout(() => {
       this.refreshDebounceTimer = null
-      // 再次检查 enabled 状态（可能在等待期间被禁用）
-      if (!this.settings.enabled || this.isRefreshing) return
+      // 再次检查 destroyed / enabled 状态（可能在等待期间被销毁或禁用）
+      if (this.destroyed || !this.settings.enabled || this.isRefreshing) return
       this.isRefreshing = true
       try {
         this._doRefresh(overrideLevel)
@@ -948,6 +1181,8 @@ export class OutlineManager {
    * 立即 refresh 抓到的还是旧 DOM，所以排几个延迟点）。
    */
   handleUrlChange(): void {
+    if (this.destroyed) return
+
     const sessionId = this.siteAdapter.getSessionId()
     if (
       sessionId !== this.previousSessionId &&
@@ -958,12 +1193,17 @@ export class OutlineManager {
     }
     this.previousSessionId = sessionId
     const routeVersion = ++this.routeChangeVersion
+    this.lastRouteChangeAt = Date.now()
 
-    // 取消所有待执行的 refresh（包括防抖的），避免旧路由的 refresh 在新路由渲染后触发
+    // 取消所有待执行的 refresh（包括防抖与旧路由探测），避免旧路由的 refresh 在新路由渲染后触发
     if (this.refreshDebounceTimer) {
       clearTimeout(this.refreshDebounceTimer)
       this.refreshDebounceTimer = null
     }
+    for (const timer of this.routeRefreshTimers) {
+      clearTimeout(timer)
+    }
+    this.routeRefreshTimers.clear()
 
     if (this.isAutoUpdating) {
       this.stopAutoUpdate()
@@ -979,22 +1219,19 @@ export class OutlineManager {
     this.scrollPositionsStale = true
     this.treeKey = ""
     this.levelCounts = {}
+    this.isAllExpanded = false
     this.notify()
+
+    // 折叠或后台态下仅记录待重建标记，切回活跃/可见时再按需补齐剩余延迟探测，避免后台空扫 4 轮
+    if (!this.getIsActive()) {
+      this.pendingPostGenerationRefresh = true
+      return
+    }
+
     // 几次延迟 refresh：覆盖站点从慢到快的 DOM 渲染节奏
     // 所有 refresh 都延迟执行，避免扫描到旧 DOM
     // 使用 immediate=true 避免被防抖合并，确保每个探测都能执行
-    const delays = [80, 250, 600, 1200]
-    delays.forEach((delay, index) => {
-      setTimeout(() => {
-        if (routeVersion !== this.routeChangeVersion) return
-
-        this.refresh(undefined, true)
-
-        if (index === delays.length - 1) {
-          this.updateAutoUpdateState()
-        }
-      }, delay)
-    })
+    this.scheduleRouteRefreshProbes(routeVersion, 0)
   }
 
   private _doRefresh(overrideLevel?: number) {
@@ -1152,7 +1389,12 @@ export class OutlineManager {
     }
 
     if (outlineData.length === 0) {
-      if (this.tree.length > 0) {
+      const hadNonEmptyState =
+        this.tree.length > 0 ||
+        this.treeKey !== "" ||
+        Object.keys(this.levelCounts).length > 0 ||
+        this.isAllExpanded
+      if (hadNonEmptyState) {
         this.tree = []
         this.flatItems = []
         this.flatNodes = []
@@ -1160,6 +1402,9 @@ export class OutlineManager {
         this.scrollPositions = []
         this.scrollHeights = []
         this.scrollPositionsStale = true
+        this.treeKey = ""
+        this.levelCounts = {}
+        this.isAllExpanded = false
         this.notify()
       } else if (sourcesChanged) {
         this.notify()
@@ -1611,11 +1856,17 @@ export class OutlineManager {
   }
 
   // 设置是否显示用户提问（持久化）
-  setShowUserQueries(show: boolean) {
+  setShowUserQueries(show: boolean, options?: { immediate?: boolean }) {
     this.settings.showUserQueries = show
 
     // 需要重新构建树
-    this.refresh()
+    if (options?.immediate) {
+      if (!this.destroyed && this.settings.enabled && !this.isRefreshing) {
+        this.refresh(undefined, true)
+      }
+    } else {
+      this.scheduleRefreshOrDefer({ forceRebuild: true })
+    }
 
     // 强制通知界面更新（修复 Bug：如果 tree 内容没变，refresh 会提前返回不通知，导致 UI 按钮状态不更新）
     this.notify()
@@ -1627,8 +1878,8 @@ export class OutlineManager {
   }
 
   // 切换显示用户提问模式（UI按钮调用）
-  toggleGroupMode() {
-    this.setShowUserQueries(!this.settings.showUserQueries)
+  toggleGroupMode(options?: { immediate?: boolean }) {
+    this.setShowUserQueries(!this.settings.showUserQueries, options)
   }
 
   // 展开并设置整条路径（包括目标和所有祖先）为 forceVisible

@@ -48,6 +48,8 @@ interface OutlineTabProps {
   onJumpBefore?: () => void
   // 点击大纲条目并已滚动到目标后调用；触屏抽屉据此收起，让用户看到跳转结果
   onJumped?: () => void
+  // 面板当前是否处于可见展开/呼出状态（边缘吸附折叠态下跳过后台 getClientRects 重排）
+  isPanelVisible?: boolean
   showUserQueryToggle?: boolean
   allowConversationExport?: boolean
   allowBookmarks?: boolean
@@ -127,6 +129,77 @@ const OUTLINE_HEIGHT_DRIFT_TOLERANCE = 1
 const OUTLINE_LOCATE_HIGHLIGHT_MS = 3000
 const OUTLINE_LOCATE_RETRY_DELAY_MS = 50
 const OUTLINE_LOCATE_MAX_RETRIES = 20
+export const OUTLINE_SCROLL_SYNC_GENERATING_DELAY_MS = 300
+export const OUTLINE_SCROLL_SYNC_IDLE_DELAY_MS = 120
+
+export interface OutlineScrollSyncTimerSlot {
+  timer: ReturnType<typeof setTimeout> | null
+}
+
+export interface OutlineScrollSyncObserverOptions {
+  isPanelVisible: () => boolean
+  isSiteGenerating: () => boolean
+  markScrollPositionsStale: () => void
+  onSync: () => void
+  ignoredSelector?: string
+  sharedTimer?: OutlineScrollSyncTimerSlot
+}
+
+/**
+ * 构建大纲滚动同步 MutationObserver：
+ * 监听 childList / subtree / characterData 以感知纯文本流式撑高带来的坐标漂移，
+ * 在后台或面板折叠时仅标脏并早退，前台恢复为 300ms（生成中）/ 120ms（空闲）节流同步。
+ */
+export function createOutlineScrollSyncObserver(
+  root: Node,
+  options: OutlineScrollSyncObserverOptions,
+): { disconnect: () => void } {
+  const {
+    isPanelVisible,
+    isSiteGenerating,
+    markScrollPositionsStale,
+    onSync,
+    ignoredSelector = ".gh-inline-bookmark",
+    sharedTimer,
+  } = options
+
+  const timerSlot: OutlineScrollSyncTimerSlot = sharedTimer ?? { timer: null }
+
+  const observer = new MutationObserver((mutations) => {
+    if (timerSlot.timer !== null) return
+    if (mutations.every((mutation) => isIgnoredMutation(mutation, ignoredSelector))) {
+      return
+    }
+
+    // 面板折叠在边缘或页面不可见时仅标脏，待恢复可见或手动滚动时再统一重测
+    if (!isPanelVisible() || document.hidden) {
+      markScrollPositionsStale()
+      return
+    }
+
+    const syncDelay = isSiteGenerating()
+      ? OUTLINE_SCROLL_SYNC_GENERATING_DELAY_MS
+      : OUTLINE_SCROLL_SYNC_IDLE_DELAY_MS
+    timerSlot.timer = setTimeout(() => {
+      timerSlot.timer = null
+      markScrollPositionsStale()
+      if (!isPanelVisible() || document.hidden) return
+      onSync()
+    }, syncDelay)
+  })
+
+  observer.observe(root, { childList: true, subtree: true, characterData: true })
+
+  return {
+    disconnect: () => {
+      observer.disconnect()
+      if (timerSlot.timer !== null) {
+        clearTimeout(timerSlot.timer)
+        timerSlot.timer = null
+      }
+    },
+  }
+}
 
 type OutlineScrollBlock = "start" | "center" | "end" | "nearest"
 
@@ -674,10 +747,16 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   conversationManager,
   onJumpBefore,
   onJumped,
+  isPanelVisible = true,
   showUserQueryToggle = true,
   allowConversationExport = true,
   allowBookmarks = true,
 }) => {
+  const isPanelVisibleRef = useRef(isPanelVisible)
+  isPanelVisibleRef.current = isPanelVisible
+  const hasMountedVisibilityRef = useRef(false)
+  const triggerScrollSyncRef = useRef<(() => void) | null>(null)
+  const triggerLocateCurrentRef = useRef<(() => void) | null>(null)
   // 获取设置 - 使用 Zustand Store
   const { settings } = useSettingsStore()
   const currentSettings = settings
@@ -781,13 +860,31 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     hasData: false,
   })
 
-  // Tab 激活状态管理：挂载时激活，卸载时取消
+  // Tab 激活状态管理：跟随面板可见性启停；从折叠态滑出恢复可见时先同步刷新大纲再同步滚动高亮，
+  // 若折叠态或未挂载期间按下了 Alt+L（待定位标记仍保留），在此统一消费并执行定位。
   useEffect(() => {
-    manager.setActive(true)
+    const isInitialMount = !hasMountedVisibilityRef.current
+    hasMountedVisibilityRef.current = true
+    manager.setActive(isPanelVisible)
+    let locateTimer: ReturnType<typeof setTimeout> | null = null
+    if (isPanelVisible) {
+      triggerScrollSyncRef.current?.()
+      if (window.__ophelPendingLocateOutline) {
+        window.__ophelPendingLocateOutline = false
+        // 首次挂载等待 100ms 确保虚拟列表完成测高，从边缘折叠恢复可见则立即在下一拍定位
+        locateTimer = setTimeout(
+          () => {
+            triggerLocateCurrentRef.current?.()
+          },
+          isInitialMount ? 100 : 0,
+        )
+      }
+    }
     return () => {
+      if (locateTimer) clearTimeout(locateTimer)
       manager.setActive(false)
     }
-  }, [manager])
+  }, [manager, isPanelVisible])
 
   // 监听并执行搜索聚焦
   useEffect(() => {
@@ -1231,6 +1328,8 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   virtualMetricsRef.current = virtualMetrics
 
   useEffect(() => {
+    // 面板隐藏或标签页切入后台时不做 DOM 坐标测量与重排，待恢复可见时由滚动同步自愈
+    if (!isPanelVisibleRef.current || document.hidden) return
     const activeNode = activeNodeRef.current
     const nodeIsCurrent = activeNode !== null && isCurrentVisibilityNode(activeNode)
     const followMode = settings?.features?.outline?.followMode || "current"
@@ -1314,32 +1413,26 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     let resizeObserver: ResizeObserver | null = null
     let scrollSyncFrame: number | null = null
     let outlineAutoScrollFrame: number | null = null
-    let contentSyncTimer: ReturnType<typeof setTimeout> | null = null
-    const mutationObservers = new Map<Node, MutationObserver>()
+    const contentSyncTimerSlot: OutlineScrollSyncTimerSlot = { timer: null }
+    const mutationObservers = new Map<Node, { disconnect: () => void }>()
 
     const handleResize = () => {
       manager.markScrollPositionsStale()
+      if (!isPanelVisibleRef.current || document.hidden) return
       handleScroll()
     }
 
     const observeRoot = (root: Node) => {
       if (mutationObservers.has(root)) return
 
-      const observer = new MutationObserver((mutations) => {
-        if (mutations.every((mutation) => isIgnoredMutation(mutation, ".gh-inline-bookmark")))
-          return
-        if (contentSyncTimer !== null) return
-
-        // 内容更新合批重测，真实滚动仍逐帧同步；不能每个 token 都重测整份大纲。
-        contentSyncTimer = setTimeout(() => {
-          contentSyncTimer = null
-          manager.markScrollPositionsStale()
-          handleScroll()
-        }, 100)
+      const observerHandle = createOutlineScrollSyncObserver(root, {
+        isPanelVisible: () => isPanelVisibleRef.current,
+        isSiteGenerating: () => manager.isSiteGenerating(),
+        markScrollPositionsStale: () => manager.markScrollPositionsStale(),
+        onSync: () => handleScroll(),
+        sharedTimer: contentSyncTimerSlot,
       })
-
-      observer.observe(root, { childList: true, subtree: true, characterData: true })
-      mutationObservers.set(root, observer)
+      mutationObservers.set(root, observerHandle)
     }
 
     const attachMutationObservers = (container: HTMLElement) => {
@@ -1382,8 +1475,18 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       })
     }
 
+    let lastScrollHeight = -1
+
     const runScrollSync = () => {
-      if (!scrollContainer) return
+      if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
+
+      // 与 MutationObserver（含前台节流的 characterData 监听）配合：
+      // 若纯文本扩展/思考块撑高/编辑重生成导致容器总高度变化，补充标记位置缓存失效，避免坐标漂移。
+      const nextScrollHeight = scrollContainer.scrollHeight
+      if (lastScrollHeight !== -1 && nextScrollHeight !== lastScrollHeight) {
+        manager.markScrollPositionsStale()
+      }
+      lastScrollHeight = nextScrollHeight
 
       const activeNode = manager.findMountedActiveNode(scrollContainer)
       const idx = activeNode?.index ?? null
@@ -1422,6 +1525,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     }
 
     const handleScroll = () => {
+      if (!isPanelVisibleRef.current || document.hidden) return
       if (scrollSyncFrame !== null) return
 
       scrollSyncFrame = requestAnimationFrame(() => {
@@ -1430,16 +1534,26 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       })
     }
 
+    triggerScrollSyncRef.current = handleScroll
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden && isPanelVisibleRef.current) {
+        handleScroll()
+      }
+    }
+
     const initListener = () => {
       const container = manager.getScrollContainer()
       if (container) {
         scrollContainer = container
         scrollContainer.addEventListener("scroll", handleScroll, { passive: true })
         window.addEventListener("resize", handleResize, { passive: true })
+        document.addEventListener("visibilitychange", handleVisibilityChange)
         attachMutationObservers(container)
         if (typeof ResizeObserver !== "undefined") {
           resizeObserver = new ResizeObserver(() => {
             manager.markScrollPositionsStale()
+            if (!isPanelVisibleRef.current || document.hidden) return
             handleScroll()
           })
           resizeObserver.observe(scrollContainer)
@@ -1459,10 +1573,12 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     initListener()
 
     return () => {
+      triggerScrollSyncRef.current = null
       if (scrollContainer) {
         scrollContainer.removeEventListener("scroll", handleScroll)
       }
       window.removeEventListener("resize", handleResize)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
       if (scrollSyncFrame !== null) {
         cancelAnimationFrame(scrollSyncFrame)
         scrollSyncFrame = null
@@ -1472,9 +1588,9 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       }
       mutationObservers.forEach((observer) => observer.disconnect())
       mutationObservers.clear()
-      if (contentSyncTimer !== null) {
-        clearTimeout(contentSyncTimer)
-        contentSyncTimer = null
+      if (contentSyncTimerSlot.timer !== null) {
+        clearTimeout(contentSyncTimerSlot.timer)
+        contentSyncTimerSlot.timer = null
       }
       if (resizeObserver) {
         resizeObserver.disconnect()
@@ -1657,8 +1773,18 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     setIsCopyingFullOutline(true)
     try {
       let result: ReturnType<typeof createOutlineTextFromExportMessages>
+      const isInactive = !manager.getIsActive()
+      if (isInactive) {
+        manager.ensureFresh()
+      }
+      const freshState = isInactive ? manager.getState() : null
+      const effectiveSourceId = freshState ? freshState.activeSourceId : activeSourceId
+      const effectiveIncludeUserQueries = freshState
+        ? freshState.includeUserQueries
+        : showUserQueries
+      const effectiveExpandLevel = freshState ? freshState.expandLevel : expandLevel
 
-      if (activeSourceId === "conversation" && allowConversationExport) {
+      if (effectiveSourceId === "conversation" && allowConversationExport) {
         const messages = await conversationManager.collectCurrentConversationExportMessages()
         if (!messages || messages.length === 0) {
           showToast(t("outlineEmpty"))
@@ -1666,13 +1792,28 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
         }
 
         result = createOutlineTextFromExportMessages(messages, {
-          includeUserQueries: showUserQueries,
-          maxHeadingLevel: getConversationCopyHeadingLevel(expandLevel, showUserQueries),
+          includeUserQueries: effectiveIncludeUserQueries,
+          maxHeadingLevel: getConversationCopyHeadingLevel(
+            effectiveExpandLevel,
+            effectiveIncludeUserQueries,
+          ),
         })
       } else {
-        result = createOutlineTextFromOutlineTree(tree, {
-          includeUserQueries: showUserQueries,
-          isIncluded: (node) => visibleMap[node.index ?? -1] ?? true,
+        // 面板折叠态暂停了后台刷新，导出非对话大纲源前基于最新 manager 状态重算可见映射
+        const currentTree = freshState ? freshState.tree : tree
+        const currentVisibleMap = freshState
+          ? buildVisibilityMaps(
+              currentTree,
+              freshState.displayLevel,
+              freshState.minRelativeLevel,
+              manager.getSearchQuery(),
+              freshState.searchLevelManual,
+              freshState.bookmarkMode,
+            ).visibleMap
+          : visibleMap
+        result = createOutlineTextFromOutlineTree(currentTree, {
+          includeUserQueries: effectiveIncludeUserQueries,
+          isIncluded: (node) => currentVisibleMap[node.index ?? -1] ?? true,
         })
       }
 
@@ -1695,6 +1836,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     conversationManager,
     expandLevel,
     isCopyingFullOutline,
+    manager,
     showUserQueries,
     tree,
     visibleMap,
@@ -1763,6 +1905,10 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
   // 定位当前阅读位置
   const handleLocateCurrent = useCallback(() => {
+    // 面板处于边缘折叠或刚唤起尚未激活时先同步保底刷新，避免读到过期大纲树
+    if (!manager.getIsActive()) {
+      manager.ensureFresh()
+    }
     const scrollContainer = manager.getScrollContainer()
     if (!scrollContainer) return
 
@@ -1774,15 +1920,16 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     }
 
     // 0. 如果在搜索模式，先清除搜索
-    if (searchQuery) {
+    if (searchQuery || manager.getSearchQuery()) {
       manager.setSearchQuery("")
       // 同步 UI 状态
       setSearchQuery("")
     }
 
-    // 1. 收集所有大纲项（展平树结构）
-    const flattenTree = (items: typeof tree): typeof tree => {
-      const result: typeof tree = []
+    // 1. 收集所有大纲项（直接读取最新 manager 树结构，避免闭包内 React tree 未提交）
+    const latestTree = manager.getState().tree
+    const flattenTree = (items: OutlineNode[]): OutlineNode[] => {
+      const result: OutlineNode[] = []
       items.forEach((item) => {
         result.push(item)
         if (item.children && item.children.length > 0) {
@@ -1791,14 +1938,14 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       })
       return result
     }
-    const allItems = flattenTree(tree)
+    const allItems = flattenTree(latestTree)
 
     // 2. 找到当前可视区域中的第一个大纲元素
     const containerRect = scrollContainer.getBoundingClientRect()
     const viewportTop = containerRect.top
     const viewportBottom = containerRect.bottom
 
-    const findCurrentItem = (items: typeof tree): (typeof tree)[number] | null => {
+    const findCurrentItem = (items: OutlineNode[]): OutlineNode | null => {
       const mountedActiveIndex = manager.findMountedActiveItemIndex(scrollContainer)
       let found =
         mountedActiveIndex !== null
@@ -1909,7 +2056,6 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       OUTLINE_LOCATE_RETRY_DELAY_MS,
     )
   }, [
-    tree,
     searchQuery,
     manager,
     abortPendingLocate,
@@ -2006,20 +2152,19 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     [isSliderDisabled, expandLevel, handleLevelClick],
   )
 
-  // 监听快捷键触发的定位事件
+  triggerLocateCurrentRef.current = handleLocateCurrent
+
+  // 监听快捷键触发的定位事件（挂载与折叠恢复的待定位标记已由上方可见性 effect 统一消费）
   useEffect(() => {
     const handleLocateEvent = () => {
+      // 边缘吸附折叠态下按 Alt+L 时，onShowSnappedPanel 刚触发尚未完成可见态切换：
+      // 保留 __ophelPendingLocateOutline，留待 isPanelVisible 变 true 并同步刷新后执行定位
+      if (!isPanelVisibleRef.current) {
+        return
+      }
       // 清除全局标记
       window.__ophelPendingLocateOutline = false
       handleLocateCurrent()
-    }
-
-    // 检查挂载时是否有待处理的定位请求
-    if (window.__ophelPendingLocateOutline) {
-      // 延迟执行，确保组件完全渲染
-      setTimeout(() => {
-        handleLocateEvent()
-      }, 100)
     }
 
     window.addEventListener("ophel:locateOutline", handleLocateEvent)

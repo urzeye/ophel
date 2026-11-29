@@ -144,10 +144,25 @@ export const migrateConversationsStorageState = (
   }
 }
 
+// 按 store conversations 引用缓存站点过滤视图，避免 getter 每次访问都遍历全站会话重建对象
+const siteConversationsViewCache = new WeakMap<
+  Record<string, Conversation>,
+  Map<string, Record<string, Conversation>>
+>()
+
 export const getConversationsForSiteInstance = (
   conversations: Record<string, Conversation>,
   siteInstanceKey: string,
 ): Record<string, Conversation> => {
+  let siteMap = siteConversationsViewCache.get(conversations)
+  if (!siteMap) {
+    siteMap = new Map()
+    siteConversationsViewCache.set(conversations, siteMap)
+  }
+
+  const cached = siteMap.get(siteInstanceKey)
+  if (cached) return cached
+
   const result: Record<string, Conversation> = {}
 
   Object.values(conversations).forEach((conversation) => {
@@ -159,6 +174,7 @@ export const getConversationsForSiteInstance = (
     }
   })
 
+  siteMap.set(siteInstanceKey, result)
   return result
 }
 

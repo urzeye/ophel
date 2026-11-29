@@ -67,6 +67,200 @@ const QUICK_QUOTE_PRIMARY_CHAIN_LIMIT = 3
 const QUICK_QUOTE_CHIP_ROW_SELECTOR = ".gh-quick-quote-chip-row"
 const QUICK_QUOTE_CHIP_SELECTOR = "button.gh-quick-quote-chip"
 
+const shouldSkipQuickQuoteShadowHost = (
+  host: Element,
+  assistantResponseSelector?: string,
+): boolean => {
+  const id = host.id || ""
+  if (id === "ophel-userscript-root" || id === "plasmo-shadow-container") return true
+  const tag = host.tagName?.toLowerCase()
+  if (tag === "plasmo-csui") return true
+  if (host.classList?.contains("gh-root") || host.classList?.contains("gh-main-panel")) return true
+  if (host.hasAttribute("data-ophel-export-renderer")) return true
+  if (
+    assistantResponseSelector &&
+    isElementInsideSelectorAcrossShadow(host, assistantResponseSelector)
+  ) {
+    return true
+  }
+  return false
+}
+
+const isElementInsideSelectorAcrossShadow = (element: Element, selector: string): boolean => {
+  let current: Element | null = element
+  while (current) {
+    try {
+      if (current.closest(selector)) return true
+    } catch {
+      return false
+    }
+    const root = current.getRootNode?.()
+    if (
+      typeof ShadowRoot !== "undefined" &&
+      root instanceof ShadowRoot &&
+      root.host instanceof Element
+    ) {
+      current = root.host
+    } else {
+      return false
+    }
+  }
+  return false
+}
+
+/**
+ * 收集受 mutation 影响的用户消息并使其快照缓存失效（含等待期内纯文本与非 <a> 子节点变化）。
+ */
+export function invalidateQuickQuoteSnapshotsForMutations(
+  mutations: MutationRecord[],
+  userQuerySelector: string,
+  plainMessageSnapshots: WeakMap<HTMLElement, string>,
+  options?: { shadow?: boolean; ignoreSelector?: string },
+): Set<Element> {
+  const invalidatedElements = collectChangedElements(
+    mutations,
+    userQuerySelector,
+    options?.ignoreSelector || QUICK_QUOTE_CHIP_ROW_SELECTOR,
+    { shadow: options?.shadow },
+  )
+  invalidatedElements.forEach((el) => {
+    if (el instanceof HTMLElement) {
+      plainMessageSnapshots.delete(el)
+    }
+  })
+  return invalidatedElements
+}
+
+export interface ObserveQuickQuoteTargetRootsOptions {
+  userQuerySelector: string
+  assistantResponseSelector?: string
+  shouldSkipMutationWork?: () => boolean
+}
+
+export interface QuickQuoteTargetObserverHandle {
+  disconnect: () => void
+  syncShadowRoots: () => void
+}
+
+/**
+ * 为 QuickQuote 挂载目标根观察器：
+ * - 非 Shadow DOM 站点：单观察器监听 target；
+ * - Shadow DOM 站点：跳过 AI 回复子树，外层容器仅监听 childList（禁止对全页 AI 回复挂 characterData），
+ *   仅对用户提问容器内部的 ShadowRoot 启用 characterData/属性监听，防抖等待期内直接早退避免双遍全子树扫描。
+ */
+export function observeQuickQuoteTargetRoots(
+  target: Node,
+  usesShadowDOM: boolean,
+  observerOptions: MutationObserverInit,
+  onMutations: (mutations: MutationRecord[]) => void,
+  extraOptions?: ObserveQuickQuoteTargetRootsOptions,
+): QuickQuoteTargetObserverHandle {
+  if (!usesShadowDOM) {
+    const observer = new MutationObserver(onMutations)
+    observer.observe(target, observerOptions)
+    return {
+      disconnect: () => {
+        observer.disconnect()
+      },
+      syncShadowRoots: () => {},
+    }
+  }
+
+  const userQuerySelector = extraOptions?.userQuerySelector || ""
+  const assistantResponseSelector = extraOptions?.assistantResponseSelector
+  const shouldSkipMutationWork = extraOptions?.shouldSkipMutationWork
+  const structuralOnlyOptions: MutationObserverInit = { childList: true, subtree: true }
+  const observersByRoot = new Map<Node, MutationObserver>()
+
+  const getOptionsForRoot = (root: Node): MutationObserverInit => {
+    if (
+      userQuerySelector &&
+      typeof ShadowRoot !== "undefined" &&
+      root instanceof ShadowRoot &&
+      root.host instanceof Element &&
+      isElementInsideSelectorAcrossShadow(root.host, userQuerySelector)
+    ) {
+      return observerOptions
+    }
+    return structuralOnlyOptions
+  }
+
+  const observeSubtreeShadowRoots = (root: Node) => {
+    if (
+      root instanceof Element &&
+      shouldSkipQuickQuoteShadowHost(root, assistantResponseSelector)
+    ) {
+      return
+    }
+    DOMToolkit.walkShadowRoots(
+      (shadowRoot, host) => {
+        if (!shouldSkipQuickQuoteShadowHost(host, assistantResponseSelector)) {
+          observeRoot(shadowRoot)
+        }
+      },
+      { root },
+    )
+  }
+
+  const pruneDisconnectedShadowObservers = () => {
+    for (const [root, observer] of observersByRoot.entries()) {
+      if (root === target) continue
+      if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
+        if (!root.host || !root.host.isConnected) {
+          observer.disconnect()
+          observersByRoot.delete(root)
+        }
+      }
+    }
+  }
+
+  const observeRoot = (root: Node) => {
+    if (observersByRoot.has(root)) return
+    const observer = new MutationObserver((mutations) => {
+      // 防抖等待期内直接早退，待 renderReferenceChips 完成后由 syncShadowRoots 统一补绑与清理
+      if (shouldSkipMutationWork?.()) return
+
+      let hasRemovedNodes = false
+      for (const mutation of mutations) {
+        if (mutation.type !== "childList") continue
+        if (mutation.removedNodes.length > 0) {
+          hasRemovedNodes = true
+        }
+        for (const addedNode of mutation.addedNodes) {
+          if (
+            addedNode instanceof Element &&
+            !shouldSkipQuickQuoteShadowHost(addedNode, assistantResponseSelector)
+          ) {
+            observeSubtreeShadowRoots(addedNode)
+          }
+        }
+      }
+      if (hasRemovedNodes) {
+        pruneDisconnectedShadowObservers()
+      }
+      onMutations(mutations)
+    })
+    observer.observe(root, getOptionsForRoot(root))
+    observersByRoot.set(root, observer)
+  }
+
+  const syncShadowRoots = () => {
+    pruneDisconnectedShadowObservers()
+    observeSubtreeShadowRoots(target)
+  }
+
+  observeRoot(target)
+  observeSubtreeShadowRoots(target)
+
+  return {
+    disconnect: () => {
+      observersByRoot.forEach((observer) => observer.disconnect())
+      observersByRoot.clear()
+    },
+    syncShadowRoots,
+  }
+}
+
 const canUseOphelQuickQuote = (
   enabledSetting: boolean,
   adapterMode: QuickQuoteSupportMode,
@@ -418,10 +612,12 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
   enabled,
 }) => {
   const renderTimeoutRef = useRef<number | null>(null)
+  const syncShadowRootsRef = useRef<(() => void) | null>(null)
   const isRenderingRef = useRef(false)
   const quoteReferenceRegistryRef = useRef(new Map<string, PromptQuoteReference>())
   const knownUserMessageElementsRef = useRef(new WeakSet<HTMLElement>())
   const knownUserMessageKeysRef = useRef(new Set<string>())
+  const plainMessageSnapshotsRef = useRef(new WeakMap<HTMLElement, string>())
   const hasRenderedOnceRef = useRef(false)
   const renderedSessionIdRef = useRef<string | null>(null)
 
@@ -445,6 +641,9 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     removeRenderedChips()
     knownUserMessageElementsRef.current = new WeakSet<HTMLElement>()
     knownUserMessageKeysRef.current = new Set<string>()
+    plainMessageSnapshotsRef.current = new WeakMap<HTMLElement, string>()
+    quoteReferenceRegistryRef.current.clear()
+    renderedSessionIdRef.current = null
     hasRenderedOnceRef.current = false
   }, [removeRenderedChips])
 
@@ -464,6 +663,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         renderedSessionIdRef.current = sessionId
         knownUserMessageElementsRef.current = new WeakSet<HTMLElement>()
         knownUserMessageKeysRef.current = new Set<string>()
+        plainMessageSnapshotsRef.current = new WeakMap<HTMLElement, string>()
         quoteReferenceRegistryRef.current.clear()
         hasRenderedOnceRef.current = false
       }
@@ -477,6 +677,8 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
         }) as Element[]) || []
       const knownElements = knownUserMessageElementsRef.current
       const knownKeys = knownUserMessageKeysRef.current
+      const plainMessageSnapshots = plainMessageSnapshotsRef.current
+      const usesShadowDOM = adapter.usesShadowDOM()
       const messageSnapshots: Array<{
         message: HTMLElement
         visibleText: string
@@ -487,11 +689,21 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       userMessages.forEach((message, index) => {
         if (!(message instanceof HTMLElement)) return
 
+        const rawText = message.textContent || ""
+        // 历史已验证不含引用标记的普通提问且文本未变更时直接跳过，避免长对话每轮对旧消息重复 cloneNode 提取文本；
+        // Shadow DOM 站点（如 Gemini Enterprise）真实文本在 ShadowRoot 内，外层 textContent 恒空，不走该快路径。
+        if (
+          !usesShadowDOM &&
+          hasRenderedOnceRef.current &&
+          knownElements.has(message) &&
+          !message.dataset.ghQuickQuoteRefs &&
+          plainMessageSnapshots.get(message) === rawText
+        ) {
+          return
+        }
+
         const visibleText = adapter.extractUserQueryText(message)
-        const scopeKey = createQuickQuoteMessageScopeKey(
-          index,
-          visibleText || message.textContent || "",
-        )
+        const scopeKey = createQuickQuoteMessageScopeKey(index, visibleText || rawText)
         messageSnapshots.push({
           message,
           visibleText,
@@ -499,6 +711,11 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
           isKnown: knownElements.has(message) || knownKeys.has(scopeKey),
         })
       })
+
+      if (messageSnapshots.length === 0) {
+        hasRenderedOnceRef.current = true
+        return
+      }
 
       const markerEntriesByMessage = new Map<
         HTMLElement,
@@ -593,8 +810,16 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       messageSnapshots.forEach(({ message, scopeKey }) => {
         knownElements.add(message)
         knownKeys.add(scopeKey)
+        const entries = markerEntriesByMessage.get(message) || []
+        if (!usesShadowDOM && entries.length === 0 && !message.dataset.ghQuickQuoteRefs) {
+          // 读取 removeQuickQuoteMarkerNodes 清理后的最新文本，避免残留标记被删后下轮多扫一次
+          plainMessageSnapshots.set(message, message.textContent || "")
+        } else {
+          plainMessageSnapshots.delete(message)
+        }
       })
       hasRenderedOnceRef.current = true
+      syncShadowRootsRef.current?.()
     } finally {
       isRenderingRef.current = false
     }
@@ -618,34 +843,70 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     // 初始渲染
     renderReferenceChips()
 
+    const usesShadowDOM = adapter.usesShadowDOM()
     const responseSelector = adapter.getResponseContainerSelector()
     const target =
       adapter.getObserveTarget() ||
-      (responseSelector ? document.querySelector(responseSelector) : null) ||
+      (responseSelector
+        ? (DOMToolkit.query(responseSelector, { shadow: usesShadowDOM }) as Element | null)
+        : null) ||
       document.body
 
     const userQuerySelector = adapter.getUserQuerySelector()
     if (!userQuerySelector) return
 
-    const observer = new MutationObserver((mutations) => {
-      // 引用标记只存在于用户消息，AI 逐字输出和我们自己的 chip 不需要重扫历史。
-      if (
-        collectChangedElements(mutations, userQuerySelector, QUICK_QUOTE_CHIP_ROW_SELECTOR).size > 0
-      ) {
-        debouncedRender()
-      }
-    })
+    const assistantResponseSelector = adapter.getExportConfig()?.assistantResponseSelector || ""
+    const ignoreSelector = assistantResponseSelector
+      ? `${QUICK_QUOTE_CHIP_ROW_SELECTOR}, ${assistantResponseSelector}`
+      : QUICK_QUOTE_CHIP_ROW_SELECTOR
 
-    observer.observe(target, {
-      attributes: true,
-      attributeFilter: ["class", "style", "href", "title"],
-      characterData: true,
-      childList: true,
-      subtree: true,
-    })
+    const observerHandle = observeQuickQuoteTargetRoots(
+      target,
+      usesShadowDOM,
+      // 引用标记只出现在文本、子节点或 a[href][title]，不监听高频的 class/style 属性变更
+      {
+        attributes: true,
+        attributeFilter: ["href", "title"],
+        characterData: true,
+        childList: true,
+        subtree: true,
+      },
+      (mutations) => {
+        // 等待期内：Shadow DOM 站点不使用 plainMessageSnapshots 快路径，直接早退避免重复全子树扫描；
+        // 非 Shadow DOM 站点仅做轻量级快照失效（不穿透 Shadow、无 querySelectorAll("*")）。
+        if (renderTimeoutRef.current !== null) {
+          if (!usesShadowDOM) {
+            invalidateQuickQuoteSnapshotsForMutations(
+              mutations,
+              userQuerySelector,
+              plainMessageSnapshotsRef.current,
+              { shadow: false, ignoreSelector },
+            )
+          }
+          return
+        }
+        // 引用标记只存在于用户消息，AI 逐字输出和我们自己的 chip 不需要重扫历史。
+        const changedElements = invalidateQuickQuoteSnapshotsForMutations(
+          mutations,
+          userQuerySelector,
+          plainMessageSnapshotsRef.current,
+          { shadow: usesShadowDOM, ignoreSelector },
+        )
+        if (changedElements.size > 0) {
+          debouncedRender()
+        }
+      },
+      {
+        userQuerySelector,
+        assistantResponseSelector: assistantResponseSelector || undefined,
+        shouldSkipMutationWork: () => renderTimeoutRef.current !== null,
+      },
+    )
+    syncShadowRootsRef.current = observerHandle.syncShadowRoots
 
     return () => {
-      observer.disconnect()
+      syncShadowRootsRef.current = null
+      observerHandle.disconnect()
       if (renderTimeoutRef.current !== null) {
         window.clearTimeout(renderTimeoutRef.current)
         renderTimeoutRef.current = null

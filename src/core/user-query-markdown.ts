@@ -42,6 +42,7 @@ const INLINE_MATH_PATTERNS = [
 const RESCAN_INTERVAL = 2000 // Shadow DOM 站点重扫描间隔
 const INITIAL_DELAY = 1000 // 首次扫描延迟
 const STYLE_ID = "gh-user-query-markdown-style"
+const MATH_STYLE_ID = "gh-user-query-markdown-math-style"
 
 function isUserscriptPlatform(): boolean {
   return typeof __PLATFORM__ !== "undefined" && __PLATFORM__ === "userscript"
@@ -96,9 +97,22 @@ export class UserQueryMarkdownRenderer {
   private adapter: SiteAdapter
   private enabled: boolean
   private processedElements = new WeakMap<Element, string>()
+  // 缓存最近一次检查时的轻量文本快照（包含已判定为非 Markdown 的普通提问），
+  // 避免定时重扫对未变化的历史提问重复执行 cloneNode/htmlToMarkdown 和正则匹配
+  private checkedTextSnapshots = new WeakMap<Element, string>()
   private stopWatch: (() => void) | null = null
+  private initialRescanTimer: number | null = null
   private rescanTimer: number | null = null
-  private injectedShadowRoots = new WeakSet<ShadowRoot>()
+  private destroyed = false
+  private trackedShadowRoots = new Set<ShadowRoot>()
+  private shadowRootStates = new WeakMap<
+    ShadowRoot,
+    { mathApplied: boolean; listenerAttached: boolean }
+  >()
+  private readonly boundShadowCodeCopyHandler = (e: Event) => this.handleCodeCopy(e)
+  private globalStyleHasMath = false
+  private mathStylesText: string | null = null
+  private mathStylesPromise: Promise<string | null> | null = null
   private codeCopyHandler: ((e: MouseEvent) => void) | null = null
 
   constructor(adapter: SiteAdapter, enabled: boolean) {
@@ -120,13 +134,10 @@ export class UserQueryMarkdownRenderer {
 
     if (usesShadowDOM) {
       // Shadow DOM 站点：使用定时扫描
-      // 样式和事件通过 injectStyleToShadowRoot 注入到各 Shadow DOM 中
+      // 样式和事件通过 injectStyleToShadowRoot 按需注入到各 Shadow DOM 中
       this.startRescanTimer()
     } else {
-      // 普通站点：注入全局样式和事件处理
-      void this.injectGlobalStyles()
-      this.initCodeCopyHandler()
-
+      // 普通站点：样式与代码复制事件延迟到首次真正命中 Markdown 提问时按需注入
       // 使用 DOMToolkit.each() 监听
       this.stopWatch = DOMToolkit.each(selector, (el) => {
         this.processQueryElement(el)
@@ -142,54 +153,173 @@ export class UserQueryMarkdownRenderer {
   }
 
   /**
-   * 注入样式到 document.head
+   * 同步基础样式（含 .gh-markdown-preview 通用排版、代码高亮与用户提问容器样式，~3KB），
+   * 始终与首次 Markdown 渲染同步注入，避免无代码块提问丢失基础排版样式。
    */
-  private async injectGlobalStyles() {
-    const styleText = await this.getStyleText()
-    let style = document.getElementById(STYLE_ID)
-
-    if (!style) {
-      style = document.createElement("style")
-      style.id = STYLE_ID
-      document.head.appendChild(style)
-    }
-
-    if (style.textContent !== styleText) {
-      style.textContent = styleText
-    }
+  private getBaseStyleText(): string {
+    return [getHighlightStyles(), getUserQueryMarkdownStyles()].filter(Boolean).join("\n")
   }
 
   /**
-   * 注入样式到 Shadow DOM（用于 Gemini Enterprise）
+   * 仅将重型异步 KaTeX CSS（getMathStyles）设为按需单 Promise 加载：
+   * 成功缓存复用；失败释放 Promise 允许下次重试，且绝不覆写已注入的基础样式或已有公式样式。
    */
-  private async injectStyleToShadowRoot(shadowRoot: ShadowRoot) {
-    const styleText = await this.getStyleText()
-    const existingStyle = shadowRoot.querySelector(`#${STYLE_ID}`)
-    if (existingStyle) {
-      if (existingStyle.textContent !== styleText) {
-        existingStyle.textContent = styleText
-      }
-      this.injectedShadowRoots.add(shadowRoot)
+  private loadMathStyles(): Promise<string | null> {
+    if (this.mathStylesText !== null) {
+      return Promise.resolve(this.mathStylesText)
+    }
+    if (!this.mathStylesPromise) {
+      this.mathStylesPromise = getMathStyles()
+        .then((css) => {
+          this.mathStylesText = css
+          return css
+        })
+        .catch((error) => {
+          console.warn("[UserQueryMarkdownRenderer] Failed to load math styles:", error)
+          this.mathStylesPromise = null
+          return null
+        })
+    }
+    return this.mathStylesPromise
+  }
+
+  /**
+   * 按需注入样式到 document.head（基础排版样式与 KaTeX 公式样式拆分为正交 <style> 节点）
+   */
+  private ensureGlobalStyles(includeMath: boolean) {
+    let baseStyle = document.getElementById(STYLE_ID)
+    if (!baseStyle) {
+      baseStyle = document.createElement("style")
+      baseStyle.id = STYLE_ID
+      baseStyle.textContent = this.getBaseStyleText()
+      document.head.appendChild(baseStyle)
+    }
+
+    if (!includeMath) return
+
+    const existingMathStyle = document.getElementById(MATH_STYLE_ID)
+    if (this.globalStyleHasMath && existingMathStyle) {
       return
     }
 
-    const style = document.createElement("style")
-    style.id = STYLE_ID
-    style.textContent = styleText
-    shadowRoot.prepend(style)
-
-    // Shadow DOM 内的事件监听（因为 document 级别的事件无法穿透 Shadow DOM）
-    if (!this.injectedShadowRoots.has(shadowRoot)) {
-      shadowRoot.addEventListener("click", (e: Event) => this.handleCodeCopy(e))
-      this.injectedShadowRoots.add(shadowRoot)
+    if (this.mathStylesText !== null) {
+      const mathStyle = existingMathStyle || document.createElement("style")
+      if (!existingMathStyle) {
+        mathStyle.id = MATH_STYLE_ID
+        document.head.appendChild(mathStyle)
+      }
+      if (mathStyle.textContent !== this.mathStylesText) {
+        mathStyle.textContent = this.mathStylesText
+      }
+      this.globalStyleHasMath = true
+      return
     }
+
+    void this.loadMathStyles().then((mathCss) => {
+      if (this.destroyed || !this.enabled || !mathCss) return
+      let mathStyle = document.getElementById(MATH_STYLE_ID)
+      if (!mathStyle) {
+        mathStyle = document.createElement("style")
+        mathStyle.id = MATH_STYLE_ID
+        document.head.appendChild(mathStyle)
+      }
+      if (mathStyle.textContent !== mathCss) {
+        mathStyle.textContent = mathCss
+      }
+      this.globalStyleHasMath = true
+    })
   }
 
-  private async getStyleText(): Promise<string> {
-    const mathStyles = await getMathStyles()
-    return [getHighlightStyles(), mathStyles, getUserQueryMarkdownStyles()]
-      .filter(Boolean)
-      .join("\n")
+  /**
+   * 注入样式到 Shadow DOM（用于 Gemini Enterprise 等 Shadow DOM 站点）
+   */
+  private ensureShadowRootStyles(shadowRoot: ShadowRoot, includeMath: boolean) {
+    this.trackedShadowRoots.add(shadowRoot)
+    let state = this.shadowRootStates.get(shadowRoot) || {
+      mathApplied: false,
+      listenerAttached: false,
+    }
+
+    let baseStyle = shadowRoot.querySelector(`#${STYLE_ID}`) as HTMLStyleElement | null
+    if (!baseStyle) {
+      baseStyle = document.createElement("style")
+      baseStyle.id = STYLE_ID
+      baseStyle.textContent = this.getBaseStyleText()
+      shadowRoot.prepend(baseStyle)
+    }
+
+    // Shadow DOM 内的事件监听（使用具名引用以便 destroy() 精确解绑）
+    if (!state.listenerAttached) {
+      shadowRoot.addEventListener("click", this.boundShadowCodeCopyHandler)
+      state = {
+        ...state,
+        listenerAttached: true,
+      }
+    }
+
+    if (!includeMath) {
+      this.shadowRootStates.set(shadowRoot, state)
+      return
+    }
+
+    const existingMathStyle = shadowRoot.querySelector(
+      `#${MATH_STYLE_ID}`,
+    ) as HTMLStyleElement | null
+    if (state.mathApplied && existingMathStyle) {
+      this.shadowRootStates.set(shadowRoot, state)
+      return
+    }
+
+    if (this.mathStylesText !== null) {
+      const mathStyle = existingMathStyle || document.createElement("style")
+      if (!existingMathStyle) {
+        mathStyle.id = MATH_STYLE_ID
+        if (baseStyle.parentNode === shadowRoot) {
+          baseStyle.after(mathStyle)
+        } else {
+          shadowRoot.prepend(mathStyle)
+        }
+      }
+      if (mathStyle.textContent !== this.mathStylesText) {
+        mathStyle.textContent = this.mathStylesText
+      }
+      this.shadowRootStates.set(shadowRoot, { ...state, mathApplied: true })
+      return
+    }
+
+    this.shadowRootStates.set(shadowRoot, { ...state, mathApplied: false })
+
+    void this.loadMathStyles().then((mathCss) => {
+      if (this.destroyed || !this.enabled || !mathCss) return
+      if (shadowRoot.host && shadowRoot.host.isConnected === false) return
+
+      let latestBaseStyle = shadowRoot.querySelector(`#${STYLE_ID}`) as HTMLStyleElement | null
+      if (!latestBaseStyle) {
+        latestBaseStyle = document.createElement("style")
+        latestBaseStyle.id = STYLE_ID
+        latestBaseStyle.textContent = this.getBaseStyleText()
+        shadowRoot.prepend(latestBaseStyle)
+      }
+
+      let mathStyle = shadowRoot.querySelector(`#${MATH_STYLE_ID}`) as HTMLStyleElement | null
+      if (!mathStyle) {
+        mathStyle = document.createElement("style")
+        mathStyle.id = MATH_STYLE_ID
+        if (latestBaseStyle.parentNode === shadowRoot) {
+          latestBaseStyle.after(mathStyle)
+        } else {
+          shadowRoot.prepend(mathStyle)
+        }
+      }
+      if (mathStyle.textContent !== mathCss) {
+        mathStyle.textContent = mathCss
+      }
+      const latestState = this.shadowRootStates.get(shadowRoot)
+      this.shadowRootStates.set(shadowRoot, {
+        mathApplied: true,
+        listenerAttached: Boolean(latestState?.listenerAttached),
+      })
+    })
   }
 
   private normalizeRenderedContainer(container: Element) {
@@ -236,14 +366,15 @@ export class UserQueryMarkdownRenderer {
   private startRescanTimer() {
     if (this.rescanTimer) return
 
-    // 初始延迟后执行首次扫描
-    setTimeout(() => {
-      if (this.enabled) this.rescan()
+    // 初始延迟后执行首次扫描（保存句柄以便 stop/destroy 时清理）
+    this.initialRescanTimer = window.setTimeout(() => {
+      this.initialRescanTimer = null
+      if (!this.destroyed && this.enabled) this.rescan()
     }, INITIAL_DELAY)
 
     // 定时重扫描
     this.rescanTimer = window.setInterval(() => {
-      if (!this.enabled) return
+      if (this.destroyed || !this.enabled) return
       this.rescan()
     }, RESCAN_INTERVAL)
   }
@@ -252,8 +383,17 @@ export class UserQueryMarkdownRenderer {
    * 重新扫描页面上的用户提问元素
    */
   private rescan() {
-    // 页面不可见或失去焦点时暂停扫描
-    if (document.hidden || !document.hasFocus()) return
+    // 销毁、停用或页面不可见/失焦时暂停扫描
+    if (this.destroyed || !this.enabled || document.hidden || !document.hasFocus()) return
+
+    // 清理已从页面断连的宿主 ShadowRoot，避免 SPA 长对话积累过期引用
+    for (const shadowRoot of this.trackedShadowRoots) {
+      if (!shadowRoot.host || shadowRoot.host.isConnected === false) {
+        shadowRoot.removeEventListener("click", this.boundShadowCodeCopyHandler)
+        this.trackedShadowRoots.delete(shadowRoot)
+        this.shadowRootStates.delete(shadowRoot)
+      }
+    }
 
     const selector = this.adapter.getUserQuerySelector()
     if (!selector) return
@@ -267,51 +407,285 @@ export class UserQueryMarkdownRenderer {
     }
   }
 
-  private processQueryElement(element: Element) {
-    // 1. 使用适配器提取原始 Markdown 文本
-    const rawMarkdown = this.adapter.extractUserQueryMarkdown(element)
-    if (!rawMarkdown) return
+  private findMarkdownShadowRoot(element: Element): ShadowRoot | null {
+    const fastMarkdownShadow = element.querySelector("ucs-fast-markdown")?.shadowRoot
+    if (fastMarkdownShadow) return fastMarkdownShadow
+    if (element.shadowRoot) return element.shadowRoot
+    // 兼容未来远程配置或社区 Shadow DOM SitePack 的其他自定义宿主元素
+    for (const child of element.querySelectorAll("*")) {
+      if (child.shadowRoot) return child.shadowRoot
+    }
+    return null
+  }
 
-    // 2. 检测是否像 Markdown
-    if (!looksLikeMarkdown(rawMarkdown)) return
+  private findRenderedContainers(element: Element, shadowRoot: ShadowRoot | null): Element[] {
+    const lightContainers = Array.from(element.querySelectorAll(".gh-user-query-markdown"))
+    // 兼容 contentRoot === element 回退路径：部分适配器通过 contentRoot.after(rendered)
+    // 将 .gh-user-query-markdown 插为紧邻兄弟节点而非子孙节点
+    const nextSibling = element.nextElementSibling
+    if (
+      nextSibling?.classList?.contains("gh-user-query-markdown") &&
+      !lightContainers.includes(nextSibling)
+    ) {
+      lightContainers.push(nextSibling)
+    }
+    if (lightContainers.length > 0) return lightContainers
+    if (shadowRoot) {
+      return Array.from(shadowRoot.querySelectorAll(".gh-user-query-markdown"))
+    }
+    return []
+  }
 
-    // 避免对相同文本重复渲染
-    const processedMarkdown = this.processedElements.get(element)
-    if (processedMarkdown === rawMarkdown) return
-
-    // 3. 渲染成 HTML
-    const html = renderMarkdown(rawMarkdown, false, { enableMath: true })
-
-    // 4. 对于 Shadow DOM 站点，先注入样式到目标 Shadow DOM
+  private getQuickTextSnapshot(element: Element, shadowRoot: ShadowRoot | null): string | null {
     if (this.adapter.usesShadowDOM()) {
-      const markdown = element.querySelector("ucs-fast-markdown")
-      if (markdown?.shadowRoot) {
-        void this.injectStyleToShadowRoot(markdown.shadowRoot)
+      if (!shadowRoot) return null
+      // 仅读取内容容器文本，避免把 prepend 进 ShadowRoot 的 <style>（数十 KB CSS）混入快照；
+      // 拼接全部内容节点数量、子元素数与文本，感知多节点与段落拆合变化
+      const contentNodes = shadowRoot.querySelectorAll(
+        ".markdown-document, .gh-user-query-markdown",
+      )
+      if (contentNodes.length === 0) return null
+      const parts: string[] = [String(contentNodes.length)]
+      for (const node of contentNodes) {
+        parts.push(`${node.childElementCount}:${node.textContent || ""}`)
+      }
+      return parts.join("|")
+    }
+    const text = element.textContent || ""
+    if (!text.trim()) return ""
+    // 附带首子元素与语义结构节点数，穿透单层 wrapper 感知 <p>/<code>/<pre> 原地升级且文本不变的场景
+    const firstChild = element.firstElementChild
+    const structuralCount = element.querySelectorAll(
+      "p, pre, code, blockquote, ul, ol, h1, h2, h3, h4, h5, h6, .gh-user-query-markdown",
+    ).length
+    return `${element.childElementCount}:${firstChild?.tagName ?? ""}:${firstChild?.childElementCount ?? 0}:${structuralCount}:${text}`
+  }
+
+  private applyRenderedEnhancements(
+    containers: Element[],
+    activeShadowRoot: ShadowRoot | null,
+    usesShadowDOM: boolean,
+    needsMath: boolean,
+    needsCodeCopy: boolean,
+  ) {
+    if (usesShadowDOM) {
+      const targetShadowRoots = new Set<ShadowRoot>()
+      let hasLightDomContainer = false
+      for (const container of containers) {
+        const root = container.getRootNode()
+        if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
+          targetShadowRoots.add(root)
+        } else {
+          hasLightDomContainer = true
+        }
+      }
+      if (targetShadowRoots.size === 0 && activeShadowRoot) {
+        targetShadowRoots.add(activeShadowRoot)
+      }
+      for (const targetShadowRoot of targetShadowRoots) {
+        this.ensureShadowRootStyles(targetShadowRoot, needsMath)
+      }
+      if (hasLightDomContainer || (targetShadowRoots.size === 0 && containers.length > 0)) {
+        this.ensureGlobalStyles(needsMath)
+        if (needsCodeCopy) {
+          this.initCodeCopyHandler()
+        }
+      }
+    } else {
+      this.ensureGlobalStyles(needsMath)
+      if (needsCodeCopy) {
+        this.initCodeCopyHandler()
       }
     }
 
-    // 5. 使用适配器替换内容
-    const replaced = this.adapter.replaceUserQueryContent(element, html)
-
-    // 6. 初始化复制按钮的 SVG 图标
-    // 先尝试在主文档中查找，再在 Shadow DOM 中查找
-    let container = element.querySelector(".gh-user-query-markdown")
-    if (!container && this.adapter.usesShadowDOM()) {
-      const markdown = element.querySelector("ucs-fast-markdown")
-      if (markdown?.shadowRoot) {
-        container = markdown.shadowRoot.querySelector(".gh-user-query-markdown")
-      }
-    }
-    if (container) {
+    for (const container of containers) {
       this.normalizeRenderedContainer(container)
       initCopyButtons(container, { size: 14, color: "#6b7280" })
-      this.processedElements.set(element, rawMarkdown)
+    }
+  }
+
+  private hasMissingRenderedStyles(containers: Element[], usesShadowDOM: boolean): boolean {
+    for (const container of containers) {
+      const needsMath = container.querySelector(".katex") !== null
+      const root = container.getRootNode()
+
+      if (usesShadowDOM && typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
+        if (!root.querySelector(`#${STYLE_ID}`)) {
+          return true
+        }
+        if (needsMath) {
+          const state = this.shadowRootStates.get(root)
+          if (!state?.mathApplied || !root.querySelector(`#${MATH_STYLE_ID}`)) {
+            return true
+          }
+        }
+        continue
+      }
+
+      if (!document.getElementById(STYLE_ID)) {
+        return true
+      }
+      if (needsMath && (!this.globalStyleHasMath || !document.getElementById(MATH_STYLE_ID))) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private processQueryElement(element: Element) {
+    // 防止紧邻兄弟渲染容器（继承原始 className）被宽泛 userQuerySelector 再次命中造成套娃渲染
+    if (
+      element.classList?.contains("gh-user-query-markdown") ||
+      element.closest?.(".gh-user-query-markdown")
+    ) {
       return
     }
 
-    // replace 成功但容器查找稍慢时，也先记录，避免重复插入
-    if (replaced) {
-      this.processedElements.set(element, rawMarkdown)
+    const usesShadowDOM = this.adapter.usesShadowDOM()
+    const shadowRoot = usesShadowDOM ? this.findMarkdownShadowRoot(element) : null
+
+    // 若之前已渲染过但宿主页重绘移除了 .gh-user-query-markdown，立即清除缓存允许重渲染
+    if (
+      this.processedElements.has(element) &&
+      this.findRenderedContainers(element, shadowRoot).length === 0
+    ) {
+      this.processedElements.delete(element)
+      this.checkedTextSnapshots.delete(element)
+    }
+
+    // 0. 轻量文本快照快检：已渲染过或已确认为纯文本的提问且内容未变时直接跳过；
+    // 若已渲染容器所需的 <style>（基础或 KaTeX）被外部删除，不得短路，直接自愈补回；
+    // Shadow DOM 站点若尚未匹配到已知内容节点（quickText === null）则不短路，继续交由适配器提取。
+    const quickText = this.getQuickTextSnapshot(element, shadowRoot)
+    if (quickText !== null) {
+      if (!quickText.trim()) return
+      if (this.checkedTextSnapshots.get(element) === quickText) {
+        const renderedContainers = this.findRenderedContainers(element, shadowRoot)
+        if (
+          renderedContainers.length > 0 &&
+          this.hasMissingRenderedStyles(renderedContainers, usesShadowDOM)
+        ) {
+          const needsMath = renderedContainers.some(
+            (container) => container.querySelector(".katex") !== null,
+          )
+          const needsCodeCopy = renderedContainers.some(
+            (container) => container.querySelector(".gh-code-copy-btn") !== null,
+          )
+          this.applyRenderedEnhancements(
+            renderedContainers,
+            shadowRoot,
+            usesShadowDOM,
+            needsMath,
+            needsCodeCopy,
+          )
+        }
+        return
+      }
+    }
+
+    // 1. 优先尝试增量原地增强扩展点（如 Claude 保留已渲染结构、仅升级新增/未增强 <p>）
+    const enhanceResult = this.adapter.enhanceUserQueryElement?.(element) ?? null
+    if (enhanceResult !== null) {
+      const activeShadowRoot = usesShadowDOM
+        ? shadowRoot || this.findMarkdownShadowRoot(element)
+        : null
+      const containers = this.findRenderedContainers(element, activeShadowRoot)
+      if (!enhanceResult.enhanced && containers.length === 0) {
+        if (quickText !== null) {
+          this.checkedTextSnapshots.set(element, quickText)
+        }
+        return
+      }
+
+      const needsMath =
+        Boolean(enhanceResult.needsMath) ||
+        containers.some((container) => container.querySelector(".katex") !== null)
+      const needsCodeCopy =
+        Boolean(enhanceResult.needsCodeCopy) ||
+        containers.some((container) => container.querySelector(".gh-code-copy-btn") !== null)
+
+      this.applyRenderedEnhancements(
+        containers,
+        activeShadowRoot,
+        usesShadowDOM,
+        needsMath,
+        needsCodeCopy,
+      )
+      const nextSnapshot = this.getQuickTextSnapshot(element, activeShadowRoot)
+      if (nextSnapshot !== null) {
+        this.checkedTextSnapshots.set(element, nextSnapshot)
+      }
+      return
+    }
+
+    // 2. 标准管线：使用适配器提取原始 Markdown 文本
+    const rawMarkdown = this.adapter.extractUserQueryMarkdown(element)
+    if (!rawMarkdown) return
+
+    // 检测是否像 Markdown；普通文本同样记录快照，避免 2s 轮询反复重提与跑正则
+    if (!looksLikeMarkdown(rawMarkdown)) {
+      if (quickText !== null) {
+        this.checkedTextSnapshots.set(element, quickText)
+      }
+      return
+    }
+
+    // 避免对相同文本重复渲染；但若之前因 stop() 中断了异步 KaTeX 样式加载，补检一次样式完备性
+    const processedMarkdown = this.processedElements.get(element)
+    if (processedMarkdown === rawMarkdown) {
+      const activeShadowRoot = usesShadowDOM
+        ? shadowRoot || this.findMarkdownShadowRoot(element)
+        : null
+      const containers = this.findRenderedContainers(element, activeShadowRoot)
+      if (containers.length > 0) {
+        const needsMath = containers.some((container) => container.querySelector(".katex") !== null)
+        const needsCodeCopy = containers.some(
+          (container) => container.querySelector(".gh-code-copy-btn") !== null,
+        )
+        this.applyRenderedEnhancements(
+          containers,
+          activeShadowRoot,
+          usesShadowDOM,
+          needsMath,
+          needsCodeCopy,
+        )
+      }
+      if (quickText !== null) {
+        this.checkedTextSnapshots.set(element, quickText)
+      }
+      return
+    }
+
+    // 3. 渲染成 HTML 并替换内容
+    const html = renderMarkdown(rawMarkdown, false, { enableMath: true })
+    const replaced = this.adapter.replaceUserQueryContent(element, html)
+
+    // 4. 基于实际渲染出的全部容器初始化样式、复制按钮与事件委托
+    const activeShadowRoot = usesShadowDOM
+      ? shadowRoot || this.findMarkdownShadowRoot(element)
+      : null
+    const containers = this.findRenderedContainers(element, activeShadowRoot)
+    if (!replaced && containers.length === 0) return
+
+    const needsMath =
+      html.includes("katex") ||
+      containers.some((container) => container.querySelector(".katex") !== null)
+    const needsCodeCopy =
+      html.includes("gh-code-wrapper") ||
+      containers.some((container) => container.querySelector(".gh-code-copy-btn") !== null)
+
+    this.applyRenderedEnhancements(
+      containers,
+      activeShadowRoot,
+      usesShadowDOM,
+      needsMath,
+      needsCodeCopy,
+    )
+
+    this.processedElements.set(element, rawMarkdown)
+    const nextSnapshot = this.getQuickTextSnapshot(element, activeShadowRoot)
+    if (nextSnapshot !== null) {
+      this.checkedTextSnapshots.set(element, nextSnapshot)
     }
   }
 
@@ -319,7 +693,7 @@ export class UserQueryMarkdownRenderer {
    * 更新设置
    */
   updateSettings(enabled: boolean) {
-    if (this.enabled === enabled) return
+    if (this.destroyed || this.enabled === enabled) return
 
     this.enabled = enabled
 
@@ -338,23 +712,42 @@ export class UserQueryMarkdownRenderer {
       this.stopWatch()
       this.stopWatch = null
     }
+    if (this.initialRescanTimer) {
+      clearTimeout(this.initialRescanTimer)
+      this.initialRescanTimer = null
+    }
     if (this.rescanTimer) {
       clearInterval(this.rescanTimer)
       this.rescanTimer = null
     }
+    // 清理快照缓存（保留 processedElements）：重开后可跳过重复 renderMarkdown，但会重新核查样式与 KaTeX 完备性
+    this.checkedTextSnapshots = new WeakMap()
   }
 
   /**
    * 销毁（移除注入的样式和事件监听）
    */
   destroy() {
+    this.destroyed = true
+    this.enabled = false
     this.stop()
     this.processedElements = new WeakMap()
-    this.injectedShadowRoots = new WeakSet()
+    this.checkedTextSnapshots = new WeakMap()
+    this.globalStyleHasMath = false
+    this.mathStylesPromise = null
 
-    // 移除全局样式
-    const style = document.getElementById(STYLE_ID)
-    if (style) style.remove()
+    // 移除全局样式（基础样式 + KaTeX 公式样式）
+    document.getElementById(STYLE_ID)?.remove()
+    document.getElementById(MATH_STYLE_ID)?.remove()
+
+    // 彻底移除各 ShadowRoot 中注入的基础/KaTeX <style> 与具名点击监听器
+    for (const shadowRoot of this.trackedShadowRoots) {
+      shadowRoot.querySelector(`#${STYLE_ID}`)?.remove()
+      shadowRoot.querySelector(`#${MATH_STYLE_ID}`)?.remove()
+      shadowRoot.removeEventListener("click", this.boundShadowCodeCopyHandler)
+    }
+    this.trackedShadowRoots.clear()
+    this.shadowRootStates = new WeakMap()
 
     // 移除代码复制事件监听
     if (this.codeCopyHandler) {
