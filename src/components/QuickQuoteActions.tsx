@@ -1212,7 +1212,7 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
                       content={getChainTooltip(chain)}
                       placement="right"
                       showOnlyWhenTruncated={!hasChainExplanation(chain)}
-                      triggerStyle={{ display: "block" }}>
+                      triggerStyle={{ display: "block", minWidth: 0 }}>
                       <button
                         type="button"
                         className="gh-quick-quote-more-item"

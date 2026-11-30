@@ -171,7 +171,8 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
           <Tooltip
             content={t("themeLight")}
             placement="top"
-            triggerStyle={{ flex: 1 }}
+            disabled={isMenuOpen}
+            triggerStyle={{ flex: 1, minWidth: 0 }}
             showOnlyWhenTruncated={themeSegmentState !== "icon"}>
             <button
               className={`settings-theme-segment ${currentThemePreference === "light" ? "active" : ""}`}
@@ -185,7 +186,8 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
           <Tooltip
             content={t("themeDark")}
             placement="top"
-            triggerStyle={{ flex: 1 }}
+            disabled={isMenuOpen}
+            triggerStyle={{ flex: 1, minWidth: 0 }}
             showOnlyWhenTruncated={themeSegmentState !== "icon"}>
             <button
               className={`settings-theme-segment ${currentThemePreference === "dark" ? "active" : ""}`}
@@ -199,7 +201,8 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
           <Tooltip
             content={t("themeSystem")}
             placement="top"
-            triggerStyle={{ flex: 1 }}
+            disabled={isMenuOpen}
+            triggerStyle={{ flex: 1, minWidth: 0 }}
             showOnlyWhenTruncated={themeSegmentState !== "icon"}>
             <button
               className={`settings-theme-segment ${currentThemePreference === "system" ? "active" : ""}`}

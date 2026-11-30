@@ -83,6 +83,8 @@ declare global {
     __ophelTooltipWindowFocusListenerRegistered__?: boolean
     /** Tooltip：当前是否处于"标签/窗口切回焦点恢复"抑制期 */
     __ophelTooltipSuppressFocusFromWindowRestoration__?: boolean
+    /** Tooltip：全局 Escape/blur/visibilitychange 取消监听清理函数（防 HMR 重复注册） */
+    __ophelTooltipGlobalCancelCleanup__?: () => void
   }
 }
 

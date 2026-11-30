@@ -108,14 +108,14 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   }, [submitShortcut])
 
   const shortcutText = React.useMemo(() => {
-    if (queueBinding === null) return ""
+    if (shortcuts?.enabled === false || queueBinding === null) return ""
     const isMac = navigator.userAgent.toLowerCase().includes("mac")
     if (queueBinding) {
       const normalizedBinding = normalizeShortcutBinding(queueBinding)
       return normalizedBinding ? formatShortcut(normalizedBinding, isMac) : ""
     }
     return isMac ? "⌥J" : "Alt+J"
-  }, [queueBinding])
+  }, [shortcuts?.enabled, queueBinding])
 
   const filteredLibraryPrompts = React.useMemo(() => {
     const query = librarySearchQuery.trim().toLowerCase()

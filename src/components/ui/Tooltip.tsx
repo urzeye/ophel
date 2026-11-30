@@ -12,6 +12,7 @@ import {
   claimActiveTooltip,
   clearSkipTooltipDelay,
   ensureGlobalTooltipStyles,
+  getUserCancelSeq,
   hasTriggerMoved,
   hasTruncatedText,
   isFocusFromWindowRestoration,
@@ -76,6 +77,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const tooltipRef = useRef<HTMLDivElement>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isHoveringRef = useRef(false)
+  const hoverCancelSeqRef = useRef(0)
   const isVisibleRef = useRef(false)
   const openedInstantlyRef = useRef(false)
   const triggerOriginRef = useRef<TriggerOrigin | null>(null)
@@ -89,6 +91,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
     (typeof content !== "string" || content.length > 0)
 
   const dismissActiveRef = useRef<() => void>(() => {})
+  // 稳定的单活协调令牌：即使 showOnlyWhenTruncated 变化导致 dismissImmediately 重建，
+  // 卸载时的 releaseActiveTooltip 仍能精确释放自己持有的槽位。
+  const activeTokenRef = useRef<() => void>(() => {
+    dismissActiveRef.current()
+  })
 
   const detachScrollListeners = useCallback(() => {
     scrollCleanupRef.current?.()
@@ -115,7 +122,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       detachScrollListeners()
       triggerOriginRef.current = null
       openedInstantlyRef.current = false
-      releaseActiveTooltip(dismissActiveRef.current)
+      releaseActiveTooltip(activeTokenRef.current)
       setIsVisible(false)
       setPosition(null)
       setHasPendingTimer(false)
@@ -189,7 +196,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
           triggerOriginRef.current = null
           return
         }
-        claimActiveTooltip(dismissActiveRef.current)
+        claimActiveTooltip(activeTokenRef.current)
         isVisibleRef.current = true
         setPosition(null)
         setIsVisible(true)
@@ -209,6 +216,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   const showTooltip = useCallback(() => {
     isHoveringRef.current = true
+    hoverCancelSeqRef.current = getUserCancelSeq()
     if (disabled || !hasContent) return
     // 已显示或已在排队计时时不重置，避免 hover + focus 叠加触发闪隐或重播入场动画
     if (isVisibleRef.current || timerRef.current) return
@@ -321,13 +329,13 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
     window.addEventListener("resize", handleResize)
     window.addEventListener("blur", dismissAndClearSkipDelay)
-    window.addEventListener("keydown", handleKeyDown)
+    window.addEventListener("keydown", handleKeyDown, true)
     document.addEventListener("visibilitychange", handleVisibilityChange)
 
     return () => {
       window.removeEventListener("resize", handleResize)
       window.removeEventListener("blur", dismissAndClearSkipDelay)
-      window.removeEventListener("keydown", handleKeyDown)
+      window.removeEventListener("keydown", handleKeyDown, true)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
   }, [
@@ -339,11 +347,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
   ])
 
   useEffect(() => {
-    const dismissOnUnmount = dismissActiveRef.current
+    const activeToken = activeTokenRef.current
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
       detachScrollListeners()
-      releaseActiveTooltip(dismissOnUnmount)
+      releaseActiveTooltip(activeToken)
     }
   }, [detachScrollListeners])
 
@@ -385,7 +393,17 @@ export const Tooltip: React.FC<TooltipProps> = ({
   useEffect(() => {
     if (disabled || !hasContent) {
       dismissTooltip(false, false)
-    } else if (isHoveringRef.current && !isVisibleRef.current && passesTruncationGate()) {
+    } else if (
+      isHoveringRef.current &&
+      !isVisibleRef.current &&
+      !timerRef.current &&
+      passesTruncationGate()
+    ) {
+      // 禁用期间若发生过 Escape / 窗口失焦 / 切后台（如 Escape 关菜单），不再自发补弹
+      if (hoverCancelSeqRef.current !== getUserCancelSeq()) {
+        isHoveringRef.current = false
+        return
+      }
       scheduleShow()
     }
   }, [disabled, dismissTooltip, hasContent, passesTruncationGate, scheduleShow])
@@ -398,8 +416,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
       onPointerLeave={hideTooltipFromPointerLeave}
       onFocus={showTooltipFromFocus}
       onBlur={hideWithSweepWindow}
-      onClick={dismissAndClearSkipDelay}
-      onPointerDown={dismissAndClearSkipDelay}
+      onClickCapture={dismissAndClearSkipDelay}
+      onPointerDownCapture={dismissAndClearSkipDelay}
       style={{ display: "inline-flex", ...triggerStyle }}>
       {children}
       {isTooltipRendered &&

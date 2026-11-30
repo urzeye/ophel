@@ -3590,65 +3590,74 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                 </div>
 
                 {/* 悬浮操作按钮 */}
-                <div
-                  className="prompt-item-actions"
-                  style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
-                  {/* ⭐ 置顶按钮 */}
-                  <Tooltip content={p.pinned ? t("promptUnpin") : t("promptPin")}>
-                    <button
-                      onClick={(e) => handleTogglePin(p.id, e)}
-                      className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
-                      <PinIcon size={16} filled={p.pinned} />
-                    </button>
-                  </Tooltip>
-                  {/* ⭐ 预览按钮 */}
-                  <Tooltip content={t("promptMarkdownPreview")}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        e.preventDefault()
-                        setPreviewModal({ show: true, prompt: p })
-                      }}
-                      className="prompt-action-btn">
-                      <EyeIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("copy")}>
-                    <button onClick={(e) => handleCopy(p.content, e)} className="prompt-action-btn">
-                      <CopyIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("more")} disabled={promptActionMenu?.prompt.id === p.id}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        e.preventDefault()
-                        setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
-                      }}
-                      className="prompt-action-btn"
-                      aria-label={t("more")}>
-                      <MoreHorizontalIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("edit")}>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        e.preventDefault()
-                        openEditModal(p)
-                      }}
-                      className="prompt-action-btn">
-                      <EditIcon size={16} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t("delete")}>
-                    <button
-                      onClick={(e) => handleDelete(p.id, e)}
-                      className="prompt-action-btn danger">
-                      <DeleteIcon size={16} />
-                    </button>
-                  </Tooltip>
-                </div>
+                {(() => {
+                  const isPromptMenuOpen = promptActionMenu?.prompt.id === p.id
+                  return (
+                    <div
+                      className="prompt-item-actions"
+                      style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
+                      {/* ⭐ 置顶按钮 */}
+                      <Tooltip
+                        content={p.pinned ? t("promptUnpin") : t("promptPin")}
+                        disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => handleTogglePin(p.id, e)}
+                          className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
+                          <PinIcon size={16} filled={p.pinned} />
+                        </button>
+                      </Tooltip>
+                      {/* ⭐ 预览按钮 */}
+                      <Tooltip content={t("promptMarkdownPreview")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            setPreviewModal({ show: true, prompt: p })
+                          }}
+                          className="prompt-action-btn">
+                          <EyeIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("copy")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => handleCopy(p.content, e)}
+                          className="prompt-action-btn">
+                          <CopyIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("more")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
+                          }}
+                          className="prompt-action-btn"
+                          aria-label={t("more")}>
+                          <MoreHorizontalIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("edit")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            e.preventDefault()
+                            openEditModal(p)
+                          }}
+                          className="prompt-action-btn">
+                          <EditIcon size={16} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={t("delete")} disabled={isPromptMenuOpen}>
+                        <button
+                          onClick={(e) => handleDelete(p.id, e)}
+                          className="prompt-action-btn danger">
+                          <DeleteIcon size={16} />
+                        </button>
+                      </Tooltip>
+                    </div>
+                  )
+                })()}
               </div>
             )
           })

@@ -667,7 +667,7 @@ function IndexPopup() {
                     onDragEnd={clearSiteDrag}>
                     <Tooltip
                       content={quickAccessTooltip(site)}
-                      disabled={draggedSiteKey !== null}
+                      disabled={draggedSiteKey !== null || entryMenuSiteKey !== null}
                       showOnlyWhenTruncated={site.urls.length === 1}
                       triggerStyle={{ width: "100%", display: "flex", minWidth: 0 }}
                       triggerClassName="popup-tooltip-trigger">
@@ -688,7 +688,7 @@ function IndexPopup() {
                         <Tooltip
                           content={t("popupSwitchSiteEntry")}
                           placement="top"
-                          disabled={entryMenuSiteKey === site.key || draggedSiteKey !== null}
+                          disabled={entryMenuSiteKey !== null || draggedSiteKey !== null}
                           triggerStyle={{ position: "absolute", top: 4, right: 4, zIndex: 2 }}>
                           <button
                             className="popup-site-entry-switch"

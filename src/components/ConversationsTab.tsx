@@ -986,7 +986,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             </div>
 
             {/* 置顶筛选 */}
-            <Tooltip content={t("conversationsFilterPinned")}>
+            <Tooltip content={t("conversationsFilterPinned")} disabled={showTagFilterMenu}>
               <button
                 type="button"
                 className={`conversations-pin-filter-btn gh-panel-search-action ${filterPinned ? "active" : ""}`}
@@ -1062,7 +1062,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             )}
 
             {/* 清除按钮 */}
-            <Tooltip content={t("conversationsClearAll")} disabled={!hasFilters}>
+            <Tooltip
+              content={t("conversationsClearAll")}
+              disabled={!hasFilters || showTagFilterMenu}>
               <button
                 type="button"
                 className={`conversations-search-clear gh-panel-search-action ${!hasFilters ? "disabled" : ""}`}
@@ -1817,6 +1819,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
             <Tooltip
               content={conv.title}
               showOnlyWhenTruncated
+              disabled={isMenuOpen}
               triggerStyle={{
                 flex: 1,
                 minWidth: 0,
@@ -1867,6 +1870,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
                       </div>
                     }
                     delay={120}
+                    disabled={isMenuOpen}
                     triggerStyle={{ display: "inline-flex" }}>
                     <span className="conversations-tag conversations-tag-more">
                       +{hiddenTagCount}
