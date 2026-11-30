@@ -11,88 +11,122 @@ const SKIP_DELAY_WINDOW_MS = 300
 const TRIGGER_MOVE_THRESHOLD_PX = 1
 export const FOCUSABLE_SELECTOR = 'button, a[href], input, [tabindex], [role="button"]'
 
-// 连续悬停免延迟：一个 tooltip 刚关闭的短窗口内，相邻触发器立即显示。
-// 模块级共享，等价于 Radix 的 skipDelayDuration，天然覆盖同组按钮互扫场景。
-let lastTooltipHiddenAt = 0
+interface TooltipRuntimeState {
+  // 连续悬停免延迟：一个 tooltip 刚关闭的短窗口内，相邻触发器立即显示。
+  // 等价于 Radix 的 skipDelayDuration，天然覆盖同组按钮互扫场景。
+  lastTooltipHiddenAt: number
+  // 用户显式取消序号（Escape / 窗口失焦 / 切后台）：
+  // 用于在无活动 tooltip 的间隙清空免延迟窗口，并防止菜单因 Escape 关闭后触发器（disabled: true -> false）自发补弹。
+  userCancelSeq: number
+  // Escape 关闭菜单/弹窗时常通过 restoreFocusRef.focus() 把焦点还给触发器；
+  // 因 Escape 是键盘事件，浏览器会给恢复的焦点挂上 :focus-visible，需在下一帧前抑制此类被动聚焦误弹。
+  suppressFocusFromEscape: boolean
+  // 切换标签页/窗口回来时浏览器会自动恢复焦点到上次聚焦的元素，在此期间屏蔽 element focus 事件。
+  suppressFocusFromWindowRestoration: boolean
+  escapeFocusTimerId: ReturnType<typeof setTimeout> | null
+  escapeFocusRafId: number | null
+  // 单活协调：同一时刻页面内至多展示一个 Ophel tooltip（覆盖 React Tooltip 与 DOM tooltip 两条路径），
+  // 避免键盘聚焦与鼠标悬停并存时出现双气泡重叠。
+  activeTooltipDismiss: (() => void) | null
+  cleanupGlobalListeners: (() => void) | null
+}
 
-// 用户显式取消序号（Escape / 窗口失焦 / 切后台）：
-// 用于在无活动 tooltip 的间隙清空免延迟窗口，并防止菜单因 Escape 关闭后触发器（disabled: true -> false）自发补弹。
-let userCancelSeq = 0
+function createTooltipRuntimeState(): TooltipRuntimeState {
+  return {
+    lastTooltipHiddenAt: 0,
+    userCancelSeq: 0,
+    suppressFocusFromEscape: false,
+    suppressFocusFromWindowRestoration: false,
+    escapeFocusTimerId: null,
+    escapeFocusRafId: null,
+    activeTooltipDismiss: null,
+    cleanupGlobalListeners: null,
+  }
+}
 
-// Escape 关闭菜单/弹窗时常通过 restoreFocusRef.focus() 把焦点还给触发器；
-// 因 Escape 是键盘事件，浏览器会给恢复的焦点挂上 :focus-visible，需在下一帧前抑制此类被动聚焦误弹。
-let suppressFocusFromEscape = false
-let escapeFocusTimerId: ReturnType<typeof setTimeout> | null = null
-let escapeFocusRafId: number | null = null
+const fallbackTooltipRuntime: TooltipRuntimeState = createTooltipRuntimeState()
 
-// 单活协调：同一时刻页面内至多展示一个 Ophel tooltip（覆盖 React Tooltip 与 DOM tooltip 两条路径），
-// 避免键盘聚焦与鼠标悬停并存时出现双气泡重叠。
-let activeTooltipDismiss: (() => void) | null = null
+// 将协调状态挂到 window 共享对象：油猴模式下 adapters-vendor（@require）与主包各自打包一份 dom-tooltip，
+// 共享同一 runtime 可确保跨 React/DOM 的单活协调、免延迟窗口、Escape 焦点抑制与全局取消监听一致生效。
+function getTooltipRuntime(): TooltipRuntimeState {
+  if (typeof window === "undefined") {
+    return fallbackTooltipRuntime
+  }
+  const win = window
+  if (!win.__ophelTooltipRuntime__) {
+    win.__ophelTooltipRuntime__ = createTooltipRuntimeState()
+  }
+  return win.__ophelTooltipRuntime__
+}
 
 export function markTooltipHidden(): void {
-  lastTooltipHiddenAt = Date.now()
+  getTooltipRuntime().lastTooltipHiddenAt = Date.now()
 }
 
 export function clearSkipTooltipDelay(): void {
-  lastTooltipHiddenAt = 0
+  getTooltipRuntime().lastTooltipHiddenAt = 0
 }
 
 export function getUserCancelSeq(): number {
-  return userCancelSeq
+  return getTooltipRuntime().userCancelSeq
 }
 
 export function clearEscapeFocusSuppression(): void {
-  suppressFocusFromEscape = false
-  if (escapeFocusRafId !== null && typeof cancelAnimationFrame === "function") {
-    cancelAnimationFrame(escapeFocusRafId)
-    escapeFocusRafId = null
+  const runtime = getTooltipRuntime()
+  runtime.suppressFocusFromEscape = false
+  if (runtime.escapeFocusRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(runtime.escapeFocusRafId)
+    runtime.escapeFocusRafId = null
   }
-  if (escapeFocusTimerId !== null) {
-    clearTimeout(escapeFocusTimerId)
-    escapeFocusTimerId = null
+  if (runtime.escapeFocusTimerId !== null) {
+    clearTimeout(runtime.escapeFocusTimerId)
+    runtime.escapeFocusTimerId = null
   }
 }
 
 export function recordTooltipUserCancel(suppressRestoredFocus = false): void {
-  lastTooltipHiddenAt = 0
-  userCancelSeq += 1
+  const runtime = getTooltipRuntime()
+  runtime.lastTooltipHiddenAt = 0
+  runtime.userCancelSeq += 1
   if (suppressRestoredFocus) {
     clearEscapeFocusSuppression()
-    suppressFocusFromEscape = true
+    runtime.suppressFocusFromEscape = true
     if (typeof requestAnimationFrame === "function") {
-      escapeFocusRafId = requestAnimationFrame(() => {
-        escapeFocusRafId = null
-        escapeFocusTimerId = setTimeout(() => {
-          escapeFocusTimerId = null
-          suppressFocusFromEscape = false
+      runtime.escapeFocusRafId = requestAnimationFrame(() => {
+        runtime.escapeFocusRafId = null
+        runtime.escapeFocusTimerId = setTimeout(() => {
+          runtime.escapeFocusTimerId = null
+          runtime.suppressFocusFromEscape = false
         }, 0)
       })
     } else {
-      escapeFocusTimerId = setTimeout(() => {
-        escapeFocusTimerId = null
-        suppressFocusFromEscape = false
+      runtime.escapeFocusTimerId = setTimeout(() => {
+        runtime.escapeFocusTimerId = null
+        runtime.suppressFocusFromEscape = false
       }, 0)
     }
   }
 }
 
 export function shouldSkipTooltipDelay(): boolean {
-  return Date.now() - lastTooltipHiddenAt < SKIP_DELAY_WINDOW_MS
+  return Date.now() - getTooltipRuntime().lastTooltipHiddenAt < SKIP_DELAY_WINDOW_MS
 }
 
 export function claimActiveTooltip(dismiss: () => void): void {
-  if (activeTooltipDismiss && activeTooltipDismiss !== dismiss) {
-    const previousDismiss = activeTooltipDismiss
-    activeTooltipDismiss = dismiss
+  const runtime = getTooltipRuntime()
+  if (runtime.activeTooltipDismiss && runtime.activeTooltipDismiss !== dismiss) {
+    const previousDismiss = runtime.activeTooltipDismiss
+    runtime.activeTooltipDismiss = dismiss
     previousDismiss()
     return
   }
-  activeTooltipDismiss = dismiss
+  runtime.activeTooltipDismiss = dismiss
 }
 
 export function releaseActiveTooltip(dismiss: () => void): void {
-  if (activeTooltipDismiss === dismiss) {
-    activeTooltipDismiss = null
+  const runtime = getTooltipRuntime()
+  if (runtime.activeTooltipDismiss === dismiss) {
+    runtime.activeTooltipDismiss = null
   }
 }
 
@@ -125,7 +159,7 @@ export interface TriggerOrigin {
   left: number
 }
 
-export function hasTriggerMoved(trigger: HTMLElement, origin: TriggerOrigin): boolean {
+export function hasTriggerMoved(trigger: Element, origin: TriggerOrigin): boolean {
   if (!trigger.isConnected) return true
   const rect = trigger.getBoundingClientRect()
   if (rect.width === 0 && rect.height === 0) return true
@@ -142,7 +176,7 @@ export function hasTriggerMoved(trigger: HTMLElement, origin: TriggerOrigin): bo
 //    的频闪，同时不误伤“先 scrollIntoView 再立即悬停”的正常交互。
 export function isScrollAffectingTrigger(
   event: Event,
-  trigger: HTMLElement,
+  trigger: Element,
   origin: TriggerOrigin,
   cancelOnAncestorScroll = false,
 ): boolean {
@@ -199,39 +233,41 @@ export function measureTooltipSize(tooltipEl: HTMLElement): Pick<DOMRect, "width
   return { width: rect.width, height: rect.height }
 }
 
-// 切换标签页/窗口回来时浏览器会自动恢复焦点到上次聚焦的元素，
-// 触发 onFocus → showTooltip，导致 tooltip 凭空出现。
-// 用模块级 flag 标记“刚从 window.focus 恢复”，在此期间屏蔽 element focus 事件。
-// 广播防重：用 window 属性标记，避免 HMR/多次导入时重复注册。
+// 切换标签页/窗口回来或 Escape 关菜单恢复焦点期间，屏蔽 element focus 触发的 tooltip 误弹。
 export function isFocusFromWindowRestoration(): boolean {
-  return (
-    window.__ophelTooltipSuppressFocusFromWindowRestoration__ === true || suppressFocusFromEscape
-  )
+  const runtime = getTooltipRuntime()
+  return runtime.suppressFocusFromWindowRestoration || runtime.suppressFocusFromEscape
 }
 
-;(function registerWindowFocusSuppressionListener() {
+;(function registerGlobalTooltipListeners() {
   if (typeof window === "undefined" || typeof window.addEventListener !== "function") return
   const win = window
-  if (typeof win.__ophelTooltipSuppressFocusFromWindowRestoration__ !== "boolean") {
-    win.__ophelTooltipSuppressFocusFromWindowRestoration__ = false
-  }
-  if (!win.__ophelTooltipWindowFocusListenerRegistered__) {
-    win.__ophelTooltipWindowFocusListenerRegistered__ = true
-    win.addEventListener("focus", () => {
-      win.__ophelTooltipSuppressFocusFromWindowRestoration__ = true
-      requestAnimationFrame(() => {
-        win.__ophelTooltipSuppressFocusFromWindowRestoration__ = false
-      })
-    })
-  }
+  const runtime = getTooltipRuntime()
 
+  // HMR 或油猴双 bundle 重复加载时先清理旧监听，新监听仍读写同一个 window.__ophelTooltipRuntime__
+  runtime.cleanupGlobalListeners?.()
+
+  let windowFocusRafId: number | null = null
+  const handleGlobalWindowFocus = () => {
+    runtime.suppressFocusFromWindowRestoration = true
+    if (windowFocusRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(windowFocusRafId)
+    }
+    if (typeof requestAnimationFrame === "function") {
+      windowFocusRafId = requestAnimationFrame(() => {
+        windowFocusRafId = null
+        runtime.suppressFocusFromWindowRestoration = false
+      })
+    } else {
+      runtime.suppressFocusFromWindowRestoration = false
+    }
+  }
   // 全局取消监听：即使当前没有可见/排队的 tooltip（例如离开 A 后的 300ms 间隙或菜单展开 disabled 期），
   // Escape / 窗口失焦 / 切后台也必须清空免延迟窗口并推进取消序号；capture 阶段先于弹窗 stopPropagation 观测。
-  win.__ophelTooltipGlobalCancelCleanup__?.()
   const handleGlobalKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
       recordTooltipUserCancel(true)
-    } else if (suppressFocusFromEscape) {
+    } else if (runtime.suppressFocusFromEscape) {
       // 用户紧接着按 Tab / 方向键等主动导航时立即解除抑制，不耽误键盘导航聚焦
       clearEscapeFocusSuppression()
     }
@@ -244,6 +280,8 @@ export function isFocusFromWindowRestoration(): boolean {
       recordTooltipUserCancel(false)
     }
   }
+
+  win.addEventListener("focus", handleGlobalWindowFocus)
   win.addEventListener("keydown", handleGlobalKeyDown, true)
   win.addEventListener("blur", handleGlobalWindowBlur)
   const hasDocListener =
@@ -251,8 +289,15 @@ export function isFocusFromWindowRestoration(): boolean {
   if (hasDocListener) {
     document.addEventListener("visibilitychange", handleGlobalVisibilityChange)
   }
-  win.__ophelTooltipGlobalCancelCleanup__ = () => {
+
+  runtime.cleanupGlobalListeners = () => {
     clearEscapeFocusSuppression()
+    runtime.suppressFocusFromWindowRestoration = false
+    if (windowFocusRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(windowFocusRafId)
+      windowFocusRafId = null
+    }
+    win.removeEventListener("focus", handleGlobalWindowFocus)
     win.removeEventListener("keydown", handleGlobalKeyDown, true)
     win.removeEventListener("blur", handleGlobalWindowBlur)
     if (hasDocListener) {

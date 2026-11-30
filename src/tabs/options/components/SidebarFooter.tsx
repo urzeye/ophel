@@ -119,7 +119,17 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
 
     const fitsContainer = (state: "normal" | "compact" | "icon") => {
       applyStateClass(state)
-      return container.scrollWidth <= container.clientWidth + 1
+      if (container.scrollWidth > container.clientWidth + 1) return false
+      if (state === "icon") return true
+      // Trigger 上设置了 minWidth: 0 以保证三段等宽，文字超长时会直接在 .segment-label 内部裁剪省略，
+      // 因此必须同时检查各段标签未横向截断，避免 normal 误判放行导致 compact/icon 降级失效。
+      const labels = container.querySelectorAll<HTMLElement>(".segment-label")
+      for (const label of Array.from(labels)) {
+        if (label.scrollWidth > label.clientWidth + 1) {
+          return false
+        }
+      }
+      return true
     }
 
     const measureState = () => {

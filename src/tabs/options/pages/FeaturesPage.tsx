@@ -15,7 +15,11 @@ import {
   Slider,
   Tooltip,
 } from "~components/ui"
-import { addScrollListeners, resolveTooltipPortalContainer } from "~utils/dom-tooltip"
+import {
+  addScrollListeners,
+  isScrollAffectingTrigger,
+  resolveTooltipPortalContainer,
+} from "~utils/dom-tooltip"
 import { FEATURES_TAB_IDS, NAV_IDS, NOTIFICATION_SOUND_PRESETS } from "~constants"
 import {
   DEFAULT_KEYBINDINGS,
@@ -180,26 +184,36 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
     }
   }, [])
 
-  // 图表数据卡用 fixed 定位渲染在文档流外，滚动、缩放、失焦或按 Esc 时直接隐藏
+  // 图表数据卡用 fixed 定位渲染在文档流外，仅在图表自身随滚动位移、缩放、失焦或按 Esc 时隐藏
+  // （避免站内设置弹窗打开时，后台 AI 流式输出触发宿主页滚动把数据卡闪退）
   useEffect(() => {
     if (hoveredIndex === null) return
+    const anchorEl = svgRef.current ?? wrapRef.current
+    const initialRect = anchorEl?.getBoundingClientRect()
+    const origin = initialRect ? { top: initialRect.top, left: initialRect.left } : null
     const hideTooltip = () => setHoveredIndex(null)
+    const handleScroll = (event: Event) => {
+      const currentEl = svgRef.current ?? wrapRef.current
+      if (!currentEl || !origin || isScrollAffectingTrigger(event, currentEl, origin)) {
+        hideTooltip()
+      }
+    }
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") hideTooltip()
     }
     const handleVisibilityChange = () => {
       if (document.hidden) hideTooltip()
     }
-    const removeScrollListeners = addScrollListeners(wrapRef.current, hideTooltip)
+    const removeScrollListeners = addScrollListeners(anchorEl, handleScroll)
     window.addEventListener("resize", hideTooltip)
     window.addEventListener("blur", hideTooltip)
-    window.addEventListener("keydown", handleKeyDown)
+    window.addEventListener("keydown", handleKeyDown, true)
     document.addEventListener("visibilitychange", handleVisibilityChange)
     return () => {
       removeScrollListeners()
       window.removeEventListener("resize", hideTooltip)
       window.removeEventListener("blur", hideTooltip)
-      window.removeEventListener("keydown", handleKeyDown)
+      window.removeEventListener("keydown", handleKeyDown, true)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
   }, [hoveredIndex])
@@ -498,7 +512,9 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           position: "relative",
           marginTop: "4px",
         }}
-        onMouseLeave={() => setHoveredIndex(null)}>
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") setHoveredIndex(null)
+        }}>
         <div
           ref={scrollRef}
           style={{
