@@ -1464,14 +1464,22 @@ html[data-theme="dark"] .platform-icon-dark-invert {
 .settings-pack-notice-header {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  min-width: 0;
 }
 
 .settings-pack-notice-body > strong,
 .settings-pack-notice-header > strong {
   font-size: 13px;
   font-weight: 600;
+}
+
+.settings-pack-notice-header > strong {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .settings-pack-notice-desc {
@@ -6526,11 +6534,63 @@ html[data-theme="dark"] .about-privacy-banner {
   margin-bottom: 20px;
 }
 
-.settings-perm-item-label {
+.settings-perm-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 10px;
+  column-gap: 16px;
+  row-gap: 10px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--gh-border, #f3f4f6);
+}
+
+.settings-perm-item:first-child {
+  padding-top: 0;
+}
+
+.settings-perm-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+/* 主信息区以标题行（图标+标题+标签）的自然宽度作为弹性基准：
+   放得下时与右侧操作区同行且顶对齐，放不下时操作区自然折到说明下方，
+   说明靠 width: 0 + min-width: 100% 不撑大基准却始终铺满最终列宽 */
+.settings-perm-item-body {
+  flex: 1 1 max-content;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settings-perm-item-label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: max-content;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.settings-perm-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--gh-text, #374151);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.settings-perm-item-desc {
+  width: 0;
+  min-width: 100%;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--gh-text-secondary, #6b7280);
 }
 
 .settings-perm-recommended-badge {
@@ -6582,7 +6642,16 @@ html[data-theme="dark"] .settings-perm-recommended-badge {
   display: flex;
   gap: 8px;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
+  flex-shrink: 0;
+  margin-left: auto;
+  min-height: 30px;
+}
+
+.settings-perm-actions .settings-btn {
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .settings-status-badge {
@@ -6627,7 +6696,7 @@ html[data-theme="dark"] .settings-perm-recommended-badge {
 
 .perm-request-content {
   width: 100%;
-  max-width: 380px;
+  max-width: 440px;
   text-align: center;
 }
 
@@ -6651,15 +6720,20 @@ html[data-theme="dark"] .settings-perm-recommended-badge {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 8px;
   margin-bottom: 6px;
+  min-width: 0;
 }
 
 .perm-request-upgrade-title {
   font-size: 13px;
   font-weight: 600;
   color: var(--gh-text, #1f2937);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .perm-request-upgrade-desc {

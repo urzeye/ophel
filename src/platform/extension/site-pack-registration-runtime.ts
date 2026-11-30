@@ -8,7 +8,7 @@ import {
 import { extensionStorage } from "./storage"
 
 const SITE_PACK_PERMISSION_WINDOW_TIMEOUT_MS = 120_000
-const SITE_PACK_PERMISSION_WINDOW_WIDTH = 460
+const SITE_PACK_PERMISSION_WINDOW_WIDTH = 480
 const SITE_PACK_PERMISSION_WINDOW_HEIGHT = 480
 
 type PermissionAddedListener = Parameters<typeof chrome.permissions.onAdded.addListener>[0]
