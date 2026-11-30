@@ -6534,15 +6534,15 @@ html[data-theme="dark"] .about-privacy-banner {
 }
 
 .settings-perm-recommended-badge {
-  --perm-recommended-accent: #b07a12;
-  --perm-recommended-text: #b2741b;
+  --perm-recommended-accent: #e06a43;
+  --perm-recommended-text: #c24d27;
   display: inline-flex;
   align-items: center;
   height: 20px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--perm-recommended-accent) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--perm-recommended-accent) 30%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--perm-recommended-accent) 14%, transparent);
+  background: color-mix(in srgb, var(--perm-recommended-accent) 13%, transparent);
   color: var(--perm-recommended-text);
   font-size: 11px;
   font-weight: 600;
@@ -6553,17 +6553,17 @@ html[data-theme="dark"] .about-privacy-banner {
 
 /* Options 页与 Shadow DOM 深色模式拆条声明，避免与文档选择器混写影响 Firefox */
 html[data-theme="dark"] .settings-perm-recommended-badge {
-  --perm-recommended-accent: #d29a32;
-  --perm-recommended-text: #f1bd62;
-  border-color: color-mix(in srgb, var(--perm-recommended-accent) 28%, transparent);
-  background: color-mix(in srgb, var(--perm-recommended-accent) 16%, transparent);
+  --perm-recommended-accent: #e57a54;
+  --perm-recommended-text: #f3a483;
+  border-color: color-mix(in srgb, var(--perm-recommended-accent) 34%, transparent);
+  background: color-mix(in srgb, var(--perm-recommended-accent) 18%, transparent);
 }
 
 :host([data-theme="dark"]) .settings-perm-recommended-badge {
-  --perm-recommended-accent: #d29a32;
-  --perm-recommended-text: #f1bd62;
-  border-color: color-mix(in srgb, var(--perm-recommended-accent) 28%, transparent);
-  background: color-mix(in srgb, var(--perm-recommended-accent) 16%, transparent);
+  --perm-recommended-accent: #e57a54;
+  --perm-recommended-text: #f3a483;
+  border-color: color-mix(in srgb, var(--perm-recommended-accent) 34%, transparent);
+  background: color-mix(in srgb, var(--perm-recommended-accent) 18%, transparent);
 }
 
 .settings-perm-icon {
