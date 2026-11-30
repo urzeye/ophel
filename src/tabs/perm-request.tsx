@@ -113,11 +113,11 @@ const PermissionRequestPage: React.FC = () => {
   const [checkFailed, setCheckFailed] = useState(false)
   const [allUrlsDeclined, setAllUrlsDeclined] = useState(false)
   const checking = requestingScope !== null
+  const browserManagedHostPermissions = platform.hasCapability("browserManagedHostPermissions")
   const browserManagedRequest =
-    platform.hasCapability("browserManagedHostPermissions") &&
-    (config.type === "allUrls" || config.type === "webdavOrigin")
+    browserManagedHostPermissions && (config.type === "allUrls" || config.type === "webdavOrigin")
   const showAllWebsitesDescription = browserManagedRequest && config.type === "allUrls"
-  const showSitePackAllUrlsOption = config.type === "sitePack" && !browserManagedRequest
+  const showSitePackAllUrlsOption = config.type === "sitePack" && !browserManagedHostPermissions
   const [_langReady, setLangReady] = useState(false)
   const { settings } = useSettingsStore()
   const isHydrated = useSettingsHydrated()
