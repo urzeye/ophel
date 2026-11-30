@@ -6534,19 +6534,37 @@ html[data-theme="dark"] .about-privacy-banner {
 }
 
 .settings-perm-recommended-badge {
+  --perm-recommended-accent: #f97316;
+  --perm-recommended-border: #ea580c;
+  --perm-recommended-text: #c2410c;
   display: inline-flex;
   align-items: center;
   height: 20px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--gh-primary, #4285f4) 28%, transparent);
+  border: 1px solid color-mix(in srgb, var(--perm-recommended-border) 36%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--gh-primary, #4285f4) 12%, var(--gh-card-bg, #ffffff));
-  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
+  background: color-mix(in srgb, var(--perm-recommended-accent) 14%, var(--gh-card-bg, #ffffff));
+  color: var(--perm-recommended-text);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* Options 页与 Shadow DOM 深色模式拆条声明，避免与文档选择器混写影响 Firefox */
+html[data-theme="dark"] .settings-perm-recommended-badge {
+  --perm-recommended-accent: #f97316;
+  --perm-recommended-border: #fb923c;
+  --perm-recommended-text: #fdba74;
+  background: color-mix(in srgb, var(--perm-recommended-accent) 18%, var(--gh-card-bg, #1f2937));
+}
+
+:host([data-theme="dark"]) .settings-perm-recommended-badge {
+  --perm-recommended-accent: #f97316;
+  --perm-recommended-border: #fb923c;
+  --perm-recommended-text: #fdba74;
+  background: color-mix(in srgb, var(--perm-recommended-accent) 18%, var(--gh-card-bg, #1f2937));
 }
 
 .settings-perm-icon {
