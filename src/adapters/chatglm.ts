@@ -184,6 +184,10 @@ export class ChatGLMAdapter extends SiteAdapter {
     return [...this.config.sitePrivateSelectors.nativeQuotePopover]
   }
 
+  getThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    return "async-ui"
+  }
+
   async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
     const nextValue = SKIN_MODE_MAP[targetMode] || SKIN_MODE_MAP.light
     try {

@@ -60,6 +60,7 @@ import {
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -2936,20 +2937,22 @@ export class DoubaoAdapter extends SiteAdapter {
 
       applyDoubaoThemeDom(resolvedMode)
 
-      // 与真实 storage 事件语义对齐：仅在值变化时派发，避免 ThemeManager 无谓 reconcile
+      // 与真实 storage 事件语义对齐：仅在值变化时派发，过渡窗口内延后至动画结束后派发
       if (
         previousValue !== targetMode &&
         typeof window !== "undefined" &&
         typeof window.dispatchEvent === "function"
       ) {
-        window.dispatchEvent(
-          new StorageEvent("storage", {
-            key: DOUBAO_THEME_STORAGE_KEY,
-            oldValue: previousValue,
-            newValue: targetMode,
-            storageArea: localStorage,
-          }),
-        )
+        runAfterThemeTransition(() => {
+          window.dispatchEvent(
+            new StorageEvent("storage", {
+              key: DOUBAO_THEME_STORAGE_KEY,
+              oldValue: previousValue,
+              newValue: targetMode,
+              storageArea: localStorage,
+            }),
+          )
+        }, `storage:${DOUBAO_THEME_STORAGE_KEY}`)
       }
 
       return true

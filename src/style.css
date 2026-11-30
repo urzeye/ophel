@@ -5285,3 +5285,17 @@
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
+
+/* 主题过渡窗口内冻结 Shadow DOM 过渡并暂停循环动画（使用 paused 保留 tools-spin 等动画进度不重置），
+   置于文件末尾并覆盖带 !important 的 animation 简写（简写会隐式设 play-state: running !important） */
+:host([data-gh-vt]),
+:host([data-gh-vt]) *,
+:host([data-gh-vt]) *::before,
+:host([data-gh-vt]) *::after,
+:host([data-gh-vt]) .quick-btn-group .quick-prompt-btn.tools-trigger-btn.active,
+:host([data-gh-vt]) .quick-prompt-btn.tools-trigger-btn.active,
+:host([data-gh-vt]) .scroll-nav-btn.anchor-btn .anchor-tap-wrapper.is-tapping,
+:host([data-gh-vt]) .quick-prompt-btn .anchor-tap-wrapper.is-tapping {
+  transition: none !important;
+  animation-play-state: paused !important;
+}

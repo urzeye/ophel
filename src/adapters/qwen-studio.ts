@@ -39,6 +39,7 @@ import {
   shouldAttemptApiOutlineFetch,
   type BranchMergeEntry,
 } from "~utils/outline-api-source"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -238,6 +239,7 @@ export class QwenAiAdapter extends SiteAdapter {
   private apiOutlineData: QwenHistoryOutlineData | null = null
   private apiOutlineFetchPromise: Promise<void> | null = null
   private apiOutlineLastFetchAt = 0
+  private themeUpdateAbortController: AbortController | null = null
   private apiOutlineParseFailures = 0
   private apiOutlineSessionId = ""
   private apiOutlineWasGenerating = false
@@ -1886,10 +1888,34 @@ export class QwenAiAdapter extends SiteAdapter {
   async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
     try {
       const resolvedMode = this.resolveThemeMode(targetMode)
-      const updated = await this.updateThemePreference(targetMode)
-      if (!updated) return false
-
+      // 乐观更新：先同步更新 DOM 与本地偏好，确保 View Transition 快照与视觉立即生效
       this.syncThemeState(resolvedMode, targetMode)
+
+      // 后台异步持久化到服务端；使用 AbortController 取消前序未完成请求，防止连点乱序覆盖
+      this.themeUpdateAbortController?.abort()
+      const controller = new AbortController()
+      this.themeUpdateAbortController = controller
+      void this.updateThemePreference(targetMode, controller.signal)
+        .then((updated) => {
+          if (!updated && this.themeUpdateAbortController === controller) {
+            console.warn("[QwenAiAdapter] toggleTheme remote persist returned unsuccessful")
+          }
+        })
+        .catch((error) => {
+          if (
+            controller.signal.aborted ||
+            (error as { name?: string } | null)?.name === "AbortError"
+          ) {
+            return
+          }
+          console.warn("[QwenAiAdapter] toggleTheme remote persist failed:", error)
+        })
+        .finally(() => {
+          if (this.themeUpdateAbortController === controller) {
+            this.themeUpdateAbortController = null
+          }
+        })
+
       return true
     } catch (error) {
       console.error("[QwenAiAdapter] toggleTheme error:", error)
@@ -3386,12 +3412,16 @@ export class QwenAiAdapter extends SiteAdapter {
     }
   }
 
-  private async updateThemePreference(targetMode: "light" | "dark" | "system"): Promise<boolean> {
+  private async updateThemePreference(
+    targetMode: "light" | "dark" | "system",
+    signal?: AbortSignal,
+  ): Promise<boolean> {
     const authorization = this.getQwenAuthorizationHeader()
 
     const response = await fetch("/api/v2/users/user/settings/update", {
       method: "POST",
       credentials: "include",
+      signal,
       headers: {
         ...(authorization ? { Authorization: authorization } : {}),
         Accept: "application/json, text/plain, */*",
@@ -3435,13 +3465,15 @@ export class QwenAiAdapter extends SiteAdapter {
       meta.setAttribute("content", resolvedMode)
     }
 
-    window.dispatchEvent(
-      new StorageEvent("storage", {
-        key: QWENAI_THEME_STORAGE_KEY,
-        newValue: preference,
-        storageArea: localStorage,
-      }),
-    )
+    runAfterThemeTransition(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: QWENAI_THEME_STORAGE_KEY,
+          newValue: preference,
+          storageArea: localStorage,
+        }),
+      )
+    }, `storage:${QWENAI_THEME_STORAGE_KEY}`)
   }
 
   private resolveThemeMode(targetMode: "light" | "dark" | "system"): "light" | "dark" {

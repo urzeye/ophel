@@ -17,8 +17,22 @@ import {
 
 import { chromeStorageAdapter } from "./chrome-adapter"
 
+// 构建时注入的平台标识
+declare const __PLATFORM__: "extension" | "userscript"
+
+// 仅浏览器扩展环境会注册 chrome.storage.onChanged 监听（油猴端存在空 polyfill，必须显式排除）
+const isExtension = Boolean(
+  (typeof __PLATFORM__ === "undefined" || __PLATFORM__ !== "userscript") &&
+    typeof chrome !== "undefined" &&
+    chrome.storage?.onChanged,
+)
+
 let isUpdatingFromStorage = false
 let skippedPersistWrites = 0
+// 有界记录本上下文最近发出的写入原始串，用于 chrome.storage.onChanged O(1) 跳过自回弹序列化
+// （支持同上下文短时间内连续多次 setSettings 产生的多个在途 onChanged，避免旧事件回滚新状态）
+const MAX_RECENT_SELF_WRITES = 16
+const recentSelfWrittenSettingsRaw: string[] = []
 export const SETTINGS_STORAGE_SCHEMA_VERSION = 1
 
 const releaseSkippedPersistWrite = () => {
@@ -57,14 +71,36 @@ const sortedStringify = (obj: unknown): string => {
   )
 }
 
-// 包装 adapter 以支持防循环写入
+// 包装 adapter 以支持防循环写入与自回弹快速去重
 const storageAdapter: StateStorage = {
   ...chromeStorageAdapter,
   setItem: async (name, value) => {
     if (isUpdatingFromStorage || skippedPersistWrites > 0) {
       return
     }
-    return chromeStorageAdapter.setItem(name, value)
+    if (isExtension && name === "settings") {
+      recentSelfWrittenSettingsRaw.push(value)
+      if (recentSelfWrittenSettingsRaw.length > MAX_RECENT_SELF_WRITES) {
+        recentSelfWrittenSettingsRaw.shift()
+      }
+    }
+    try {
+      return await chromeStorageAdapter.setItem(name, value)
+    } catch (error) {
+      if (isExtension && name === "settings") {
+        const failedIndex = recentSelfWrittenSettingsRaw.lastIndexOf(value)
+        if (failedIndex !== -1) {
+          recentSelfWrittenSettingsRaw.splice(failedIndex, 1)
+        }
+      }
+      throw error
+    }
+  },
+  removeItem: async (name) => {
+    if (isExtension && name === "settings") {
+      recentSelfWrittenSettingsRaw.length = 0
+    }
+    return chromeStorageAdapter.removeItem(name)
   },
 }
 
@@ -348,19 +384,11 @@ export const claimLegacySiteSettings = (legacySiteId: string, siteInstanceKey: s
 export const subscribeSettings = (listener: (settings: Settings) => void) =>
   useSettingsStore.subscribe((state) => listener(state.settings))
 
-// 构建时注入的平台标识
-declare const __PLATFORM__: "extension" | "userscript"
-
 /**
  * 监听 chrome.storage.onChanged 事件（仅浏览器扩展环境）
  * 当其他上下文（如 Options 页面）更新 settings 时，自动同步到当前 store
  * 实现设置的实时生效
  */
-const isExtension =
-  (typeof __PLATFORM__ === "undefined" || __PLATFORM__ !== "userscript") &&
-  typeof chrome !== "undefined" &&
-  chrome.storage?.onChanged
-
 if (isExtension) {
   // 按 Settings 对象引用缓存规范化串，避免跨上下文同步每次对本地状态重复递归序列化
   const sortedSettingsCache = new WeakMap<Settings, string>()
@@ -380,6 +408,16 @@ if (isExtension) {
     const newValue = changes.settings.newValue
     if (!newValue) return
     if (changes.settings.oldValue !== undefined && changes.settings.oldValue === newValue) return
+    // 命中本上下文最近发出的写入串时消费对应队列项并 O(1) 早退，省去 JSON.parse + normalize + sortedStringify
+    if (typeof newValue === "string") {
+      const matchedSelfWriteIndex = recentSelfWrittenSettingsRaw.indexOf(newValue)
+      if (matchedSelfWriteIndex !== -1) {
+        recentSelfWrittenSettingsRaw.splice(0, matchedSelfWriteIndex + 1)
+        return
+      }
+    }
+    // 收到来自其他上下文的新值时清空本地写入队列，防止后续跨上下文改回旧值被误判为自回弹
+    recentSelfWrittenSettingsRaw.length = 0
 
     try {
       // 解析 Zustand persist 格式的数据

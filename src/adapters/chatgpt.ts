@@ -17,6 +17,7 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { hashTextForCache } from "~utils/text-hash"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -3466,14 +3467,16 @@ export class ChatGPTAdapter extends SiteAdapter {
       // 2. 即时视觉变化
       applyChatGPTThemeMode(targetMode)
 
-      // 3. 触发 storage 事件，通知其他可能监听的组件
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: "theme",
-          newValue: targetMode,
-          storageArea: localStorage,
-        }),
-      )
+      // 3. 触发 storage 事件，通知其他可能监听的组件（过渡窗口内延后至动画结束派发，避免宿主框架中途重渲染）
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "theme",
+            newValue: targetMode,
+            storageArea: localStorage,
+          }),
+        )
+      }, "storage:theme")
 
       return true
     } catch (error) {

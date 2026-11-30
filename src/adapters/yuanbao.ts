@@ -674,6 +674,10 @@ export class YuanbaoAdapter extends SiteAdapter {
     }
   }
 
+  getThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    return "event"
+  }
+
   async toggleTheme(targetMode: "light" | "dark"): Promise<boolean> {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, targetMode)

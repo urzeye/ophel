@@ -12,6 +12,7 @@ import { createSafeHTML } from "~utils/trusted-types"
 import { t } from "~utils/i18n"
 import { INTER_LOCAL_FONT_FACE, getPlatformFontFamily } from "~utils/font"
 import type { PageWidthConfig, ZenModeConfig } from "~utils/storage"
+import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
 
 // ==================== 样式 ID 常量 ====================
 const STYLE_IDS = {
@@ -156,6 +157,7 @@ export class LayoutManager {
   private shadowCheckInterval: ReturnType<typeof setTimeout> | null = null
   private panelAvoidanceStarted = false
   private panelAvoidanceRaf: number | null = null
+  private pendingPanelAvoidanceAfterThemeTransition = false
   private panelAvoidanceHostObserver: MutationObserver | null = null
   private panelAvoidancePanelObserver: MutationObserver | null = null
   private panelAvoidanceResizeObserver: ResizeObserver | null = null
@@ -279,6 +281,7 @@ export class LayoutManager {
     window.visualViewport?.addEventListener("resize", this.schedulePanelAvoidanceUpdate)
     window.addEventListener("ophel:shadowHostMounted", this.schedulePanelAvoidanceUpdate)
     window.addEventListener("ophel:panelAvoidanceSync", this.schedulePanelAvoidanceUpdate)
+    window.addEventListener(THEME_TRANSITION_END_EVENT, this.handleThemeTransitionEnd)
     document.addEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
 
     if (document.body) {
@@ -311,7 +314,9 @@ export class LayoutManager {
     window.visualViewport?.removeEventListener("resize", this.schedulePanelAvoidanceUpdate)
     window.removeEventListener("ophel:shadowHostMounted", this.schedulePanelAvoidanceUpdate)
     window.removeEventListener("ophel:panelAvoidanceSync", this.schedulePanelAvoidanceUpdate)
+    window.removeEventListener(THEME_TRANSITION_END_EVENT, this.handleThemeTransitionEnd)
     document.removeEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
+    this.pendingPanelAvoidanceAfterThemeTransition = false
 
     if (this.panelAvoidanceRaf !== null) {
       window.cancelAnimationFrame(this.panelAvoidanceRaf)
@@ -1970,6 +1975,23 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
+    // 主题换肤不改变面板与对话区几何宽度，动画窗口内直接跳过 body 的 class/style 变更；
+    // 若期间发生 DOM 结构变更（childList）或非换肤属性变更，标记待处理并在过渡结束后补算
+    if (isThemeTransitionActive()) {
+      if (
+        !this.pendingPanelAvoidanceAfterThemeTransition &&
+        mutations.some(
+          (mutation) =>
+            mutation.type === "childList" ||
+            mutation.target !== document.body ||
+            (mutation.attributeName !== "class" && mutation.attributeName !== "style"),
+        )
+      ) {
+        this.pendingPanelAvoidanceAfterThemeTransition = true
+      }
+      return
+    }
+
     // 选择器可能随 SPA 路由变化（如 ChatGPT 进出 Codex 任务页），路径变了先重建缓存
     if ((window.location?.pathname ?? "") !== this.panelAvoidanceSelectorPathname) {
       this.rebuildPanelAvoidanceMutationSelectors()
@@ -2000,12 +2022,26 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     // 页面宽度 / 禅模式 / 净化模式 / 面板避让都会改变输入框停靠位置，统一在此重测量
     this.scheduleAutoHideResync()
     if (!this.panelAvoidanceStarted || !this.panelAvoidanceConfig) return
+    if (isThemeTransitionActive()) {
+      this.pendingPanelAvoidanceAfterThemeTransition = true
+      return
+    }
     if (this.panelAvoidanceRaf !== null) return
 
     this.panelAvoidanceRaf = window.requestAnimationFrame(() => {
       this.panelAvoidanceRaf = null
+      if (isThemeTransitionActive()) {
+        this.pendingPanelAvoidanceAfterThemeTransition = true
+        return
+      }
       this.syncPanelAvoidanceStyle()
     })
+  }
+
+  private handleThemeTransitionEnd = () => {
+    if (!this.pendingPanelAvoidanceAfterThemeTransition) return
+    this.pendingPanelAvoidanceAfterThemeTransition = false
+    this.schedulePanelAvoidanceUpdate()
   }
 
   private handlePanelAvoidanceVisibilityChange = () => {

@@ -6,7 +6,7 @@ interface ThemePreviewProps {
   preset: ThemePreset
 }
 
-export const ThemePreview: React.FC<ThemePreviewProps> = ({ preset }) => {
+export const ThemePreview: React.FC<ThemePreviewProps> = React.memo(({ preset }) => {
   const vars = preset.variables
 
   const bg = vars["--gh-bg"] || "#ffffff"
@@ -154,4 +154,5 @@ export const ThemePreview: React.FC<ThemePreviewProps> = ({ preset }) => {
       </div>
     </div>
   )
-}
+})
+ThemePreview.displayName = "ThemePreview"

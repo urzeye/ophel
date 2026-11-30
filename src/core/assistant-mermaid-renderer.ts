@@ -8,6 +8,7 @@ import { collectChangedElements } from "~utils/dom-mutations"
 import { t } from "~utils/i18n"
 import { showToast } from "~utils/toast"
 import { ensureMermaidRuntime, requestMermaidRender } from "~utils/mermaid-runtime"
+import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
 
 const STYLE_ID = "gh-assistant-mermaid-style"
 const RESPONSE_UPDATE_DELAY = 200
@@ -297,6 +298,10 @@ export class AssistantMermaidRenderer {
   private retryAttempts = new WeakMap<HTMLElement, { key: string; count: number }>()
   private clickHandler: ((e: MouseEvent) => void) | null = null
   private fullscreenChangeHandler: (() => void) | null = null
+  private themeTransitionEndHandler: (() => void) | null = null
+  private pendingThemeRefresh = false
+  private deferredForThemeTransition = false
+  private themeTransitionIdleHandle: { type: "idle" | "timeout"; id: number } | null = null
   private runtimeController = new AbortController()
   private processedBlocks = new WeakMap<HTMLElement, string>()
   private processedSources = new WeakMap<HTMLElement, string>()
@@ -332,6 +337,13 @@ export class AssistantMermaidRenderer {
     if (this.responseUpdateTimer !== null) {
       window.clearTimeout(this.responseUpdateTimer)
       this.responseUpdateTimer = null
+    }
+    this.cancelThemeTransitionIdleSchedule()
+    this.pendingThemeRefresh = false
+    this.deferredForThemeTransition = false
+    if (this.themeTransitionEndHandler) {
+      window.removeEventListener(THEME_TRANSITION_END_EVENT, this.themeTransitionEndHandler)
+      this.themeTransitionEndHandler = null
     }
     this.pendingResponses.clear()
     for (const timer of this.generationDeferralTimers.values()) window.clearTimeout(timer)
@@ -468,12 +480,44 @@ export class AssistantMermaidRenderer {
     }
     let currentTheme = this.getMermaidTheme()
     const checkThemeChange = () => {
+      if (isThemeTransitionActive()) {
+        // 主题过渡窗口内暂不扫描 DOM，也不提前改 currentTheme：
+        // 若用户快速连点切回原主题，过渡结束后复核一致即可跳过整页重绘
+        this.pendingThemeRefresh = true
+        return
+      }
       const nextTheme = this.getMermaidTheme()
       if (nextTheme !== currentTheme) {
         currentTheme = nextTheme
         queueAllResponses()
       }
     }
+
+    const handleThemeTransitionEnd = () => {
+      if (!this.enabled) return
+      if (!this.pendingThemeRefresh && !this.deferredForThemeTransition) return
+
+      this.scheduleAfterThemeTransition(() => {
+        if (isThemeTransitionActive()) {
+          return
+        }
+        const shouldCheckTheme = this.pendingThemeRefresh
+        const shouldResumePending = this.deferredForThemeTransition
+        this.pendingThemeRefresh = false
+        this.deferredForThemeTransition = false
+        if (shouldCheckTheme) {
+          checkThemeChange()
+        }
+        if (shouldResumePending && this.pendingResponses.size > 0) {
+          this.scheduleResponseUpdate(0)
+        }
+      })
+    }
+    if (this.themeTransitionEndHandler) {
+      window.removeEventListener(THEME_TRANSITION_END_EVENT, this.themeTransitionEndHandler)
+    }
+    this.themeTransitionEndHandler = handleThemeTransitionEnd
+    window.addEventListener(THEME_TRANSITION_END_EVENT, handleThemeTransitionEnd)
 
     // 主题监听与内容监听拆分：仅观察 html/body 顶层属性避免与内容树混杂
     const themeObserver = new MutationObserver(() => {
@@ -628,8 +672,41 @@ export class AssistantMermaidRenderer {
     }, RESCAN_INTERVAL)
   }
 
+  private cancelThemeTransitionIdleSchedule() {
+    if (!this.themeTransitionIdleHandle) return
+    const handle = this.themeTransitionIdleHandle
+    this.themeTransitionIdleHandle = null
+    if (handle.type === "idle" && typeof window.cancelIdleCallback === "function") {
+      window.cancelIdleCallback(handle.id)
+    } else if (handle.type === "timeout") {
+      window.clearTimeout(handle.id)
+    }
+  }
+
+  private scheduleAfterThemeTransition(task: () => void) {
+    this.cancelThemeTransitionIdleSchedule()
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(
+        () => {
+          this.themeTransitionIdleHandle = null
+          if (!this.enabled) return
+          task()
+        },
+        { timeout: 600 },
+      )
+      this.themeTransitionIdleHandle = { type: "idle", id }
+      return
+    }
+    const id = window.setTimeout(() => {
+      this.themeTransitionIdleHandle = null
+      if (!this.enabled) return
+      task()
+    }, 16)
+    this.themeTransitionIdleHandle = { type: "timeout", id }
+  }
+
   private rescan() {
-    if (document.hidden || !document.hasFocus()) return
+    if (document.hidden || !document.hasFocus() || isThemeTransitionActive()) return
 
     const selector = this.getAssistantSelector()
     if (!selector) return
@@ -644,6 +721,10 @@ export class AssistantMermaidRenderer {
   private queueResponses(elements: Iterable<Element>) {
     if (!this.enabled) return
     for (const element of elements) this.pendingResponses.add(element)
+    if (isThemeTransitionActive()) {
+      this.deferredForThemeTransition = true
+      return
+    }
     this.scheduleResponseUpdate(RESPONSE_UPDATE_DELAY)
   }
 
@@ -652,6 +733,10 @@ export class AssistantMermaidRenderer {
     this.responseUpdateTimer = window.setTimeout(() => {
       this.responseUpdateTimer = null
       if (!this.enabled) return
+      if (isThemeTransitionActive()) {
+        this.deferredForThemeTransition = true
+        return
+      }
 
       // 非 Shadow DOM 站点 isGenerating() 为 O(1) 选择器查询，可每批前置检测一次跳过流式重扫；
       // Shadow DOM 站点（如 Gemini Enterprise）isGenerating() 需递归全页 Shadow DOM，

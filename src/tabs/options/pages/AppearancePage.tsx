@@ -2,7 +2,7 @@
  * 外观主题页面
  * 包含：主题预置 | 自定义样式
  */
-import React, { useEffect, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   AppearanceIcon,
@@ -487,21 +487,44 @@ const CSS_TEMPLATE = `/* =======================================================
 }
 `
 
-// 主题卡片组件
+// 将自定义样式转换为 ThemePreset 格式以兼容 UI 显示
+const customStyleToPreset = (style: CustomStyle): ThemePreset => {
+  // 解析用户输入的 CSS 变量
+  const parsedVariables = parseThemeVariablesFromCSS(style.css, style.mode)
+
+  // 默认变量（作为回退）
+  const defaults = {
+    "--gh-bg": style.mode === "light" ? "#f3f4f6" : "#1f2937",
+    "--gh-header-bg": style.mode === "light" ? "#e5e7eb" : "#374151",
+    "--gh-border": style.mode === "light" ? "#d1d5db" : "#4b5563",
+    "--gh-primary": "#4285f4",
+    "--gh-text": style.mode === "light" ? "#374151" : "#f9fafb",
+    "--gh-text-secondary": style.mode === "light" ? "#6b7280" : "#9ca3af",
+    "--gh-bg-secondary": style.mode === "light" ? "#ffffff" : "#1f2937",
+  }
+
+  return {
+    id: style.id,
+    name: style.name,
+    variables: {
+      ...defaults,
+      ...parsedVariables,
+    } as ThemeVariables,
+  }
+}
+
+// 主题卡片组件：使用 React.memo 避免切换单个预置时全量重渲染 24 张预览卡
 const ThemeCard: React.FC<{
   preset: ThemePreset
+  displayName: string
   isActive: boolean
-  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void
-}> = ({ preset, isActive, onClick }) => {
-  const key = `themePreset_${preset.id}`
-  const translation = t(key)
-  const displayName = translation && translation !== key ? translation : preset.name
-
+  onSelect: (presetId: string, event: React.MouseEvent<HTMLButtonElement>) => void
+}> = React.memo(({ preset, displayName, isActive, onSelect }) => {
   return (
     <button
       type="button"
       className={`settings-theme-card ${isActive ? "active" : ""}`}
-      onClick={onClick}
+      onClick={(event) => onSelect(preset.id, event)}
       aria-pressed={isActive}>
       <div className="settings-theme-card-preview">
         <ThemePreview preset={preset} />
@@ -514,7 +537,8 @@ const ThemeCard: React.FC<{
       <div className="settings-theme-name">{displayName}</div>
     </button>
   )
-}
+})
+ThemeCard.displayName = "ThemeCard"
 
 const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) => {
   const [activeTab, setActiveTab] = useState(initialTab || APPEARANCE_TAB_IDS.PRESETS)
@@ -531,6 +555,107 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
   const [editingStyle, setEditingStyle] = useState<CustomStyle | null>(null)
   const [styleToDelete, setStyleToDelete] = useState<string | null>(null)
 
+  const customStyles = settings?.theme?.customStyles
+
+  const displayLightPresets = useMemo(
+    () => [
+      ...lightPresets,
+      ...(customStyles || []).filter((s) => s.mode === "light").map(customStyleToPreset),
+    ],
+    [customStyles],
+  )
+
+  const displayDarkPresets = useMemo(
+    () => [
+      ...darkPresets,
+      ...(customStyles || []).filter((s) => s.mode === "dark").map(customStyleToPreset),
+    ],
+    [customStyles],
+  )
+
+  // 追踪最新一次预置点击序号，防止 380ms 过渡在途时同色/跨色新点击后被早先挂起调用写回旧预置
+  const presetSelectSeqRef = useRef(0)
+
+  // 选择浅色/深色预置：
+  // - 同模式同偏好：直接 setPresets + 单次 setSettings，不触发无谓的 syncHostTheme
+  // - 异色切换：通过 ThemeManager 原子预置覆盖一步到位播放过渡，跳过 onModeChange 并在完成后合并写 1 次 setSettings
+  // - 跟随系统：保持 mode="system"，仅更新对应明暗槽位的预置 ID
+  const selectPreset = useCallback(
+    async (
+      targetMode: "light" | "dark",
+      presetId: string,
+      event?: React.MouseEvent<HTMLButtonElement>,
+    ) => {
+      const requestSeq = ++presetSelectSeqRef.current
+      const latestBefore = useSettingsStore.getState().persistedSettings
+      const currentSiteBefore = getSiteTheme(latestBefore, siteId)
+      const isSystemMode = currentSiteBefore.mode === "system"
+      const themeManager = window.__ophelThemeManager
+
+      if (!isSystemMode && themeManager) {
+        const isSameModeAndPreference =
+          currentSiteBefore.mode === targetMode &&
+          themeManager.getPreference() === targetMode &&
+          themeManager.getMode() === targetMode
+
+        if (isSameModeAndPreference) {
+          const nextLightId =
+            targetMode === "light" ? presetId : currentSiteBefore.lightStyleId || "google-gradient"
+          const nextDarkId =
+            targetMode === "dark" ? presetId : currentSiteBefore.darkStyleId || "classic-dark"
+          themeManager.setPresets(nextLightId, nextDarkId)
+        } else if (themeManager.setMode) {
+          const result = await themeManager.setMode(
+            targetMode,
+            getThemeTransitionOriginFromEvent(event),
+            {
+              presetId,
+              skipOnModeChange: true,
+            },
+          )
+          // 若过渡期间被新的点击取代（含同色快速点击或外部模式切换），放弃写入过期的预置配置
+          if (result.superseded || requestSeq !== presetSelectSeqRef.current) return
+        }
+      }
+
+      if (requestSeq !== presetSelectSeqRef.current) return
+
+      // 动画结束后从 store 读取最新 settings，防止 380ms 窗口内覆盖其他并发设置改动
+      const latestSettings = useSettingsStore.getState().persistedSettings
+      const sites = latestSettings.theme.sites
+      const currentSite = getSiteTheme(latestSettings, siteId)
+      const stillSystemMode = currentSite.mode === "system"
+      setSettings({
+        theme: {
+          ...latestSettings.theme,
+          sites: {
+            ...sites,
+            [siteId]: {
+              ...currentSite,
+              ...(stillSystemMode ? {} : { mode: targetMode }),
+              ...(targetMode === "light" ? { lightStyleId: presetId } : { darkStyleId: presetId }),
+            },
+          },
+        },
+      })
+    },
+    [siteId, setSettings],
+  )
+
+  const selectLightPreset = useCallback(
+    (presetId: string, event: React.MouseEvent<HTMLButtonElement>) => {
+      void selectPreset("light", presetId, event)
+    },
+    [selectPreset],
+  )
+
+  const selectDarkPreset = useCallback(
+    (presetId: string, event: React.MouseEvent<HTMLButtonElement>) => {
+      void selectPreset("dark", presetId, event)
+    },
+    [selectPreset],
+  )
+
   // 获取当前站点的主题配置
   const currentTheme = settings ? getSiteTheme(settings, siteId) : undefined
 
@@ -540,66 +665,6 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
     { id: APPEARANCE_TAB_IDS.PRESETS, label: t("themePresetsTab") },
     { id: APPEARANCE_TAB_IDS.CUSTOM, label: t("customStylesTab") },
   ]
-
-  // 选择浅色主题预置
-  const selectLightPreset = async (
-    presetId: string,
-    event?: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    const themeManager = window.__ophelThemeManager
-    const isSystemMode = currentTheme?.mode === "system"
-    if (!isSystemMode && themeManager?.setMode) {
-      // setMode 会等待动画完成后才返回
-      await themeManager.setMode("light", getThemeTransitionOriginFromEvent(event))
-    }
-
-    // 更新样式 ID
-    const sites = settings.theme.sites
-    const currentSite = getSiteTheme(settings, siteId)
-    setSettings({
-      theme: {
-        ...settings?.theme,
-        sites: {
-          ...sites,
-          [siteId]: {
-            ...currentSite,
-            ...(isSystemMode ? {} : { mode: "light" }),
-            lightStyleId: presetId,
-          },
-        },
-      },
-    })
-  }
-
-  // 选择深色主题预置
-  const selectDarkPreset = async (
-    presetId: string,
-    event?: React.MouseEvent<HTMLButtonElement>,
-  ) => {
-    const themeManager = window.__ophelThemeManager
-    const isSystemMode = currentTheme?.mode === "system"
-    if (!isSystemMode && themeManager?.setMode) {
-      // setMode 会等待动画完成后才返回
-      await themeManager.setMode("dark", getThemeTransitionOriginFromEvent(event))
-    }
-
-    // 更新样式 ID
-    const sites = settings.theme.sites
-    const currentSite = getSiteTheme(settings, siteId)
-    setSettings({
-      theme: {
-        ...settings?.theme,
-        sites: {
-          ...sites,
-          [siteId]: {
-            ...currentSite,
-            ...(isSystemMode ? {} : { mode: "dark" }),
-            darkStyleId: presetId,
-          },
-        },
-      },
-    })
-  }
 
   // 保存自定义样式
   const saveCustomStyle = () => {
@@ -646,43 +711,11 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
     })
   }
 
-  const customStyles = settings?.theme?.customStyles || []
-
-  // 将自定义样式转换为 ThemePreset 格式以兼容 UI 显示
-  const customStyleToPreset = (style: CustomStyle): ThemePreset => {
-    // 解析用户输入的 CSS 变量
-    const parsedVariables = parseThemeVariablesFromCSS(style.css, style.mode)
-
-    // 默认变量（作为回退）
-    const defaults = {
-      "--gh-bg": style.mode === "light" ? "#f3f4f6" : "#1f2937",
-      "--gh-header-bg": style.mode === "light" ? "#e5e7eb" : "#374151",
-      "--gh-border": style.mode === "light" ? "#d1d5db" : "#4b5563",
-      "--gh-primary": "#4285f4",
-      "--gh-text": style.mode === "light" ? "#374151" : "#f9fafb",
-      "--gh-text-secondary": style.mode === "light" ? "#6b7280" : "#9ca3af",
-      "--gh-bg-secondary": style.mode === "light" ? "#ffffff" : "#1f2937",
-    }
-
-    return {
-      id: style.id,
-      name: style.name,
-      variables: {
-        ...defaults,
-        ...parsedVariables,
-      } as ThemeVariables,
-    }
+  const getPresetDisplayName = (preset: ThemePreset) => {
+    const key = `themePreset_${preset.id}`
+    const translation = t(key)
+    return translation && translation !== key ? translation : preset.name
   }
-
-  const displayLightPresets = [
-    ...lightPresets,
-    ...customStyles.filter((s) => s.mode === "light").map(customStyleToPreset),
-  ]
-
-  const displayDarkPresets = [
-    ...darkPresets,
-    ...customStyles.filter((s) => s.mode === "dark").map(customStyleToPreset),
-  ]
 
   return (
     <div>
@@ -716,8 +749,9 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
                 <ThemeCard
                   key={preset.id}
                   preset={preset}
+                  displayName={getPresetDisplayName(preset)}
                   isActive={(currentTheme?.lightStyleId || "google-gradient") === preset.id}
-                  onClick={(event) => selectLightPreset(preset.id, event)}
+                  onSelect={selectLightPreset}
                 />
               ))}
             </div>
@@ -730,8 +764,9 @@ const AppearancePage: React.FC<AppearancePageProps> = ({ siteId, initialTab }) =
                 <ThemeCard
                   key={preset.id}
                   preset={preset}
+                  displayName={getPresetDisplayName(preset)}
                   isActive={(currentTheme?.darkStyleId || "classic-dark") === preset.id}
-                  onClick={(event) => selectDarkPreset(preset.id, event)}
+                  onSelect={selectDarkPreset}
                 />
               ))}
             </div>

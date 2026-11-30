@@ -65,6 +65,12 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
   protected config: GeminiEnterpriseSiteConfig = GEMINI_ENTERPRISE_CONFIG
   // 存储 clearOnInit 配置
   private clearOnInit = false
+  private stealthSessionCount = 0
+  private stealthCleanupTimer: ReturnType<typeof setTimeout> | null = null
+  private stealthStyles = new Map<ParentNode, HTMLStyleElement>()
+  private knownMenuRoots = new Set<ShadowRoot>()
+  private themeToggleSeq = 0
+  private activeThemePollCancel: (() => void) | null = null
 
   private cloneWithoutSrOnly(element: Element): Element {
     const clone = element.cloneNode(true) as Element
@@ -1678,46 +1684,105 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
 
   // ==================== 主题切换 ====================
 
+  getThemeTransitionMode(): "sync" | "event" | "async-ui" {
+    return "async-ui"
+  }
+
+  private ensureStealthStyle(container: ParentNode | null) {
+    if (!container) return
+    const existing = this.stealthStyles.get(container)
+    if (existing?.isConnected) return
+
+    const style = document.createElement("style")
+    style.setAttribute("data-ophel-ge-stealth", "1")
+    style.textContent = `
+      ${this.config.sitePrivateSelectors.themeMenu} {
+        opacity: 0 !important;
+        visibility: hidden !important;
+        pointer-events: none !important;
+      }
+    `
+    container.appendChild(style)
+    this.stealthStyles.set(container, style)
+  }
+
+  private injectStealthStyleChain(node: Node | null) {
+    let currentRoot: Node | null = node ? node.getRootNode() : null
+    while (currentRoot instanceof ShadowRoot) {
+      this.ensureStealthStyle(currentRoot)
+      this.knownMenuRoots.add(currentRoot)
+      currentRoot = currentRoot.host.getRootNode()
+    }
+  }
+
+  private injectStealthStylesForMountedMenus() {
+    try {
+      const menus = DOMToolkit.query(this.config.sitePrivateSelectors.themeMenu, {
+        all: true,
+        shadow: true,
+      }) as Element[]
+      for (const menu of menus) {
+        this.injectStealthStyleChain(menu)
+      }
+    } catch {
+      // 忽略菜单预扫描异常，依赖后续点击探测兜底
+    }
+  }
+
+  private injectStealthStylesForAnchor(anchor: Element) {
+    if (document.head) {
+      this.ensureStealthStyle(document.head)
+    }
+
+    // 1. 沿设置按钮所在的 ShadowRoot 向上逐层注入
+    this.injectStealthStyleChain(anchor)
+
+    // 2. 对历史上命中过的菜单 ShadowRoot 预先注入（清理已断连的节点防内存泄漏）
+    for (const root of Array.from(this.knownMenuRoots)) {
+      if (!root.host?.isConnected) {
+        this.knownMenuRoots.delete(root)
+        continue
+      }
+      this.ensureStealthStyle(root)
+    }
+
+    // 3. 点击前做一次轻量菜单容器扫描（替代每帧 rAF 死循环），覆盖嵌套在 <md-menu> 或兄弟 ShadowRoot 的预挂载菜单
+    this.injectStealthStylesForMountedMenus()
+  }
+
+  private cleanupStealthStyles() {
+    for (const style of this.stealthStyles.values()) {
+      style.remove()
+    }
+    this.stealthStyles.clear()
+  }
+
   /**
    * 模拟点击原生设置切换主题 (针对 Gemini Enterprise)
+   * 通过点击前一次性向已知/已挂载菜单 ShadowRoot 注入高优先级隐身样式替代每帧 rAF 全树遍历，
+   * 并用请求序号保护快速连点（复用已展开菜单，避免二次误点把菜单关掉）。
    * @param targetMode 目标主题模式
    */
   async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
-    // 1. 启动暴力隐身模式 (JS 每一帧强制隐藏)
-    // CSS 注入可能因优先级或 Shadow DOM 隔离失效，JS 强制修改内联样式是最稳妥的
-    let stopSuppression = false
-    const suppressMenu = () => {
-      if (stopSuppression) return
+    const currentSeq = ++this.themeToggleSeq
+    // 立即中止前一次尚未结束的菜单轮询，防止并发轮询互相打架
+    const hadActivePoll = this.activeThemePollCancel !== null
+    this.activeThemePollCancel?.()
+    this.activeThemePollCancel = null
 
-      // 查找所有可能的菜单容器
-      try {
-        const menus = DOMToolkit.query(this.config.sitePrivateSelectors.themeMenu, {
-          all: true,
-          shadow: true,
-        }) as Element[]
-        menus.forEach((el) => {
-          const htmlEl = el as HTMLElement
-          // 强制隐藏，不留余地
-          if (htmlEl.style.opacity !== "0") {
-            htmlEl.style.setProperty("opacity", "0", "important")
-            htmlEl.style.setProperty("visibility", "hidden", "important")
-            htmlEl.style.setProperty("pointer-events", "none", "important")
-          }
-        })
-      } catch {
-        // Ignore errors during suppression
-      }
-
-      requestAnimationFrame(suppressMenu)
+    if (this.stealthCleanupTimer !== null) {
+      clearTimeout(this.stealthCleanupTimer)
+      this.stealthCleanupTimer = null
     }
-    suppressMenu()
-
-    // 全局也加一个保险
-    document.body.classList.add("gh-stealth-mode")
+    this.stealthSessionCount++
+    const canReuseOpenMenu = hadActivePoll || this.stealthSessionCount > 1
+    if (document.head) {
+      this.ensureStealthStyle(document.head)
+    }
 
     try {
-      // 2. 找到并点击设置按钮
-      let settingsBtn = DOMToolkit.query(this.config.sitePrivateSelectors.settingsButton, {
+      // 1. 查找设置按钮并预注入隐身样式
+      const settingsBtn = DOMToolkit.query(this.config.sitePrivateSelectors.settingsButton, {
         shadow: true,
       }) as HTMLElement
 
@@ -1726,40 +1791,25 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
           `[GeminiEnterpriseAdapter] Settings button not found (${this.config.sitePrivateSelectors.settingsButton})`,
         )
         return false
-      } else {
-        if (typeof settingsBtn.click === "function") {
-          settingsBtn.click()
-        } else {
-          settingsBtn.dispatchEvent(
-            new MouseEvent("click", {
-              bubbles: true,
-              cancelable: true,
-              view: window,
-            }),
-          )
-        }
       }
 
-      // 3. 等待菜单弹出并点击目标
-      let attempts = 0
-      const findAndClickOption = (): boolean => {
-        const targetIcon =
-          targetMode === "system" ? "computer" : targetMode === "dark" ? "dark_mode" : "light_mode"
+      this.injectStealthStylesForAnchor(settingsBtn)
 
-        // Query all md-primary-tab in the document
-        const tabs = DOMToolkit.query(this.config.sitePrivateSelectors.themeTab, {
-          all: true,
-          shadow: true,
-        }) as Element[]
+      // 2. 目标图标匹配与点击辅助（优先在 settingsBtn 所在 root 局部查询，未命中再兜底全局 Shadow 查询）
+      const targetIcon =
+        targetMode === "system" ? "computer" : targetMode === "dark" ? "dark_mode" : "light_mode"
+      const settingsRoot = settingsBtn.getRootNode()
 
+      const matchAndClickTab = (tabs: Iterable<Element>): boolean => {
         for (const tab of tabs) {
           const icon =
             tab.querySelector(this.config.sitePrivateSelectors.themeIcon) ||
             (DOMToolkit.query(this.config.sitePrivateSelectors.themeIcon, {
               parent: tab,
               shadow: true,
-            }) as Element)
+            }) as Element | null)
           if (icon && icon.textContent?.trim() === targetIcon) {
+            this.injectStealthStyleChain(tab)
             ;(tab as HTMLElement).click()
             return true
           }
@@ -1767,29 +1817,125 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
         return false
       }
 
+      const findAndClickOption = (): boolean => {
+        if (settingsRoot instanceof ShadowRoot || settingsRoot instanceof Document) {
+          const localTabs = settingsRoot.querySelectorAll(this.config.sitePrivateSelectors.themeTab)
+          if (localTabs.length > 0 && matchAndClickTab(localTabs)) {
+            return true
+          }
+        }
+
+        const tabs = DOMToolkit.query(this.config.sitePrivateSelectors.themeTab, {
+          all: true,
+          shadow: true,
+        }) as Element[]
+        return matchAndClickTab(tabs)
+      }
+
+      // 快速连点重入时原生设置菜单已由前一次点击展开：先直接尝试命中目标选项，避免再次点击 settingsBtn 把菜单关掉
+      if (canReuseOpenMenu && findAndClickOption()) {
+        return true
+      }
+
+      if (typeof settingsBtn.click === "function") {
+        settingsBtn.click()
+      } else {
+        settingsBtn.dispatchEvent(
+          new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+          }),
+        )
+      }
+
       return await new Promise((resolve) => {
-        const interval = setInterval(() => {
+        let settled = false
+        let attempts = 0
+        let pollTimer: ReturnType<typeof setInterval> | null = null
+        let rafId: number | null = null
+        let initTimer: ReturnType<typeof setTimeout> | null = null
+
+        const finish = (success: boolean) => {
+          if (settled) return
+          settled = true
+          if (this.activeThemePollCancel === cancelForSuperseded) {
+            this.activeThemePollCancel = null
+          }
+          if (rafId !== null && typeof cancelAnimationFrame === "function") {
+            cancelAnimationFrame(rafId)
+            rafId = null
+          }
+          if (initTimer !== null) {
+            clearTimeout(initTimer)
+            initTimer = null
+          }
+          if (pollTimer !== null) {
+            clearInterval(pollTimer)
+            pollTimer = null
+          }
+          resolve(success)
+        }
+
+        const cancelForSuperseded = () => {
+          finish(false)
+        }
+        this.activeThemePollCancel = cancelForSuperseded
+
+        const tryOnce = () => {
+          if (currentSeq !== this.themeToggleSeq) {
+            finish(false)
+            return
+          }
           attempts++
           if (findAndClickOption()) {
-            clearInterval(interval)
-            resolve(true)
-          } else if (attempts > 20) {
-            // Timeout 2s
-            clearInterval(interval)
-            console.error("[GeminiEnterpriseAdapter] Target theme option not found")
-            resolve(false)
-            // Try clicking settings again to close if failed
-            if (settingsBtn && typeof settingsBtn.click === "function") settingsBtn.click()
+            finish(true)
+            return
           }
-        }, 100)
+          // 若新弹出的菜单落在之前未挂载的新 ShadowRoot 中，顺手补注隐身样式
+          this.injectStealthStylesForMountedMenus()
+          if (attempts >= 40) {
+            console.error("[GeminiEnterpriseAdapter] Target theme option not found")
+            finish(false)
+            // 仅在仍为最新请求且超时未命中时再次点击设置按钮关闭菜单
+            if (
+              currentSeq === this.themeToggleSeq &&
+              settingsBtn &&
+              typeof settingsBtn.click === "function"
+            ) {
+              settingsBtn.click()
+            }
+          }
+        }
+
+        // 先在下一帧立即探测（通常菜单 16~50ms 内即完成渲染），未命中再 50ms 轻轮询至 2s 超时
+        const scheduleInitialProbe = () => {
+          rafId = null
+          initTimer = null
+          if (settled) return
+          tryOnce()
+          if (!settled) {
+            pollTimer = setInterval(tryOnce, 50)
+          }
+        }
+
+        if (typeof requestAnimationFrame === "function") {
+          rafId = requestAnimationFrame(scheduleInitialProbe)
+        } else {
+          initTimer = setTimeout(scheduleInitialProbe, 16)
+        }
       })
     } finally {
-      // 停止暴力抑制
-      stopSuppression = true
-      // 延迟移除隐身模式
-      setTimeout(() => {
-        document.body.classList.remove("gh-stealth-mode")
-      }, 200)
+      this.stealthSessionCount = Math.max(0, this.stealthSessionCount - 1)
+      if (this.stealthSessionCount === 0) {
+        // 延迟移除隐身样式，覆盖菜单关闭过渡窗口
+        this.stealthCleanupTimer = setTimeout(() => {
+          this.stealthCleanupTimer = null
+          if (this.stealthSessionCount === 0) {
+            this.cleanupStealthStyles()
+          }
+        }, 200)
+      }
     }
   }
 }

@@ -45,6 +45,7 @@ import {
   type ExportMessage,
 } from "~utils/exporter"
 import { t } from "~utils/i18n"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 import {
   createCopyIcon,
   createSVGElement,
@@ -6288,14 +6289,16 @@ export class GeminiAdapter extends SiteAdapter {
       // 更新 colorScheme
       document.body.style.colorScheme = targetMode
 
-      // 触发 storage 事件
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: "Bard-Color-Theme",
-          newValue: themeValue,
-          storageArea: localStorage,
-        }),
-      )
+      // 触发 storage 事件（过渡窗口内延后至动画结束派发，避免宿主框架中途重渲染）
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: "Bard-Color-Theme",
+            newValue: themeValue,
+            storageArea: localStorage,
+          }),
+        )
+      }, "storage:Bard-Color-Theme")
 
       return true
     } catch (error) {

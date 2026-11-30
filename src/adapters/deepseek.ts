@@ -22,6 +22,7 @@ import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/ex
 import { t } from "~utils/i18n"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
 import { hashOutlineText, stripMarkdownInline } from "~utils/outline-heading-cache"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -1942,8 +1943,8 @@ export class DeepSeekAdapter extends SiteAdapter {
 
       const body = document.body
       if (body) {
-        body.classList.remove("light", "dark")
-        body.classList.add("change-theme", resolvedMode)
+        body.classList.remove("light", "dark", "change-theme")
+        body.classList.add(resolvedMode)
 
         if (resolvedMode === "dark") {
           body.setAttribute("data-ds-dark-theme", "dark")
@@ -1952,21 +1953,17 @@ export class DeepSeekAdapter extends SiteAdapter {
         }
 
         body.style.colorScheme = resolvedMode
-
-        window.setTimeout(() => {
-          if (document.body === body) {
-            body.classList.remove("change-theme")
-          }
-        }, 300)
       }
 
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: THEME_STORAGE_KEY,
-          newValue: themeData,
-          storageArea: localStorage,
-        }),
-      )
+      runAfterThemeTransition(() => {
+        window.dispatchEvent(
+          new StorageEvent("storage", {
+            key: THEME_STORAGE_KEY,
+            newValue: themeData,
+            storageArea: localStorage,
+          }),
+        )
+      }, `storage:${THEME_STORAGE_KEY}`)
 
       return true
     } catch (error) {
