@@ -19,6 +19,7 @@ import {
 import {
   THEME_TRANSITION_ATTR,
   THEME_TRANSITION_END_EVENT,
+  clearDeferredThemeTransitionTasks,
   flushDeferredThemeTransitionTasks,
   isThemeTransitionActive,
   runAfterThemeTransition,
@@ -132,7 +133,10 @@ export class ThemeManager {
   private skipNextDetection = false // 标志：跳过下一次主题检测，避免 toggle 后被 observer 立即反写
   private transitionId = 0 // 递增过渡序号，管 View Transition DOM 生命周期（防止旧过渡清理干扰新过渡）
   private modeRequestId = 0 // 递增模式切换请求序号，与 transitionId 解耦（同模式快速路径也能取代旧请求）
-  private inFlightTargetMode: ThemeMode | null = null // 在途过渡的目标模式，供连点 toggle/setMode 及时感知
+  private inFlightTargetMode: ThemeMode | null = null // 在途过渡的目标模式，供连点 toggle/setMode 与热更新及时感知
+  private activeViewTransition: ViewTransition | null = null // 当前在途原生 ViewTransition 引用，中止/销毁时显式 skipTransition
+  private inFlightTransitionPromise: Promise<void> | null = null // 当前在途过渡完成信号，供同目标请求等待落位后再持久化
+  private activeInFlightResolve: (() => void) | null = null
   private activeHostModeWaitCancel: (() => void) | null = null // 当前等待宿主页 DOM 落位的取消句柄
   private transitionAnimations = new Set<Animation>() // 由 Ophel 创建的伪元素动画集合，替代全树 getAnimations({ subtree: true })
   private listeners: Set<Listener> = new Set() // 订阅者集合
@@ -146,10 +150,25 @@ export class ThemeManager {
   private handleSystemChange = (event: MediaQueryListEvent) => {
     if (this.preference !== "system") return
     const nextMode: ThemeMode = event.matches ? "dark" : "light"
+    if (this.inFlightTargetMode !== null || this.isTransitioning()) {
+      if (this.inFlightTargetMode === nextMode) return
+      this.modeRequestId++
+      this.clearPendingModeChange()
+      this.abortInFlightTransition(false)
+      this.mode = nextMode
+      this.emitChange()
+      void this.syncHostTheme(nextMode, "system")
+      this.skipNextDetection = true
+      this.startThemeMonitoring()
+      if (this.onModeChange) {
+        this.onModeChange(nextMode, this.preference)
+      }
+      return
+    }
     if (this.mode === nextMode) return
     this.mode = nextMode
     this.emitChange()
-    this.syncHostTheme(nextMode, "system")
+    void this.syncHostTheme(nextMode, "system")
     if (this.onModeChange) {
       this.onModeChange(nextMode, this.preference)
     }
@@ -864,6 +883,13 @@ export class ThemeManager {
   }
 
   /**
+   * 获取当前 UI 应呈现的有效明暗模式（过渡期间以在途目标模式为准，防止热更新倒刷旧模式变量）
+   */
+  private getEffectiveUiMode(): ThemeMode {
+    return this.inFlightTargetMode ?? this.mode
+  }
+
+  /**
    * 更新主题预置 ID
    */
   setPresets(lightPresetId: string, darkPresetId: string) {
@@ -876,7 +902,7 @@ export class ThemeManager {
    * 设置自定义样式列表
    */
   setCustomStyles(styles: CustomStyle[]) {
-    const currentId = this.mode === "dark" ? this.darkPresetId : this.lightPresetId
+    const currentId = this.getEffectiveUiMode() === "dark" ? this.darkPresetId : this.lightPresetId
     const wasUsingCustom = this.customStyles.some((s) => s.id === currentId)
     this.customStyles = styles || []
     // 编辑或删除当前正在使用的自定义样式时都必须立即刷新（删除时自动回退至内置默认预置）
@@ -920,7 +946,7 @@ export class ThemeManager {
    * 会临时断开宿主页 observer，避免自身 DOM 写入被误判为页面主题变化。
    */
   private syncPluginUiTheme(mode?: ThemeMode) {
-    const currentMode = mode || this.mode
+    const currentMode = mode || this.getEffectiveUiMode()
     const root = document.documentElement
 
     // 从预置系统获取当前主题的 CSS 变量
@@ -1043,8 +1069,11 @@ ${cssVars}
 
     // 将主题 CSS 缓存到 localStorage，供 getStyle() 预注入，消除下次页面刷新时的主题闪烁
     // 过渡窗口内仅暂存，待过渡结束后在空闲帧落盘，避免在快照准备期同步写盘 4~5KB 字符串
-    if (themeCSS && themeCSS !== this.lastCachedThemeCss) {
-      if (this.isTransitioning()) {
+    if (themeCSS) {
+      if (themeCSS === this.lastCachedThemeCss) {
+        // 过渡期内又切回已落盘的同一套主题时，丢弃先前暂存的中间态缓存
+        this.pendingThemeCacheCss = null
+      } else if (this.isTransitioning()) {
         this.pendingThemeCacheCss = themeCSS
       } else {
         this.writeThemeCache(themeCSS)
@@ -1354,18 +1383,51 @@ ${cssVars}
     this.transitionAnimations.clear()
   }
 
-  private cleanupTransitionSnapshotTarget() {
+  private resolveInFlightTransition() {
+    const resolve = this.activeInFlightResolve
+    this.activeInFlightResolve = null
+    this.inFlightTransitionPromise = null
+    resolve?.()
+  }
+
+  private skipActiveViewTransition() {
+    const active = this.activeViewTransition
+    this.activeViewTransition = null
+    if (!active) return
+    try {
+      active.skipTransition()
+    } catch {
+      // 忽略已结束或已被浏览器中止的过渡
+    }
+  }
+
+  private cleanupTransitionSnapshotTarget(options?: {
+    discardDeferredTasks?: boolean
+    skipActiveTransition?: boolean
+  }) {
+    if (options?.skipActiveTransition) {
+      this.skipActiveViewTransition()
+    }
     this.cancelTransitionAnimations()
     const hadTransitionAttr = document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
     document.documentElement.removeAttribute(THEME_TRANSITION_ATTR)
     this.setShadowHostsTransitionActive(false)
-    // 解除过渡标记后立即冲刷被延后的非视觉宿主通知（StorageEvent 等），
-    // 此时 hostThemeObserver 尚未恢复，既不卡顿动画也避免触发误判回写。
-    flushDeferredThemeTransitionTasks()
+    if (options?.discardDeferredTasks) {
+      // 被中止的过渡不得将其过期中间态通知（StorageEvent 等）或缓存冲刷到宿主页
+      clearDeferredThemeTransitionTasks()
+      this.cancelScheduledThemeCacheFlush()
+      this.pendingThemeCacheCss = null
+    } else {
+      // 解除过渡标记后立即冲刷被延后的非视觉宿主通知（StorageEvent 等），
+      // 此时 hostThemeObserver 尚未恢复，既不卡顿动画也避免触发误判回写。
+      flushDeferredThemeTransitionTasks()
+    }
     if (hadTransitionAttr && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(THEME_TRANSITION_END_EVENT))
     }
-    this.scheduleFlushPendingThemeCache()
+    if (!options?.discardDeferredTasks) {
+      this.scheduleFlushPendingThemeCache()
+    }
   }
 
   /**
@@ -1454,7 +1516,11 @@ ${cssVars}
     this.inFlightTargetMode = null
     this.activeHostModeWaitCancel?.()
     this.activeHostModeWaitCancel = null
-    this.cleanupTransitionSnapshotTarget()
+    this.cleanupTransitionSnapshotTarget({
+      discardDeferredTasks: true,
+      skipActiveTransition: true,
+    })
+    this.resolveInFlightTransition()
     if (resumeMonitoring) {
       this.skipNextDetection = true
       this.startThemeMonitoring()
@@ -1514,6 +1580,14 @@ ${cssVars}
     event?: ThemeTransitionOrigin,
   ): Promise<{ animated: boolean; superseded: boolean }> {
     const currentTransitionId = ++this.transitionId
+    // 唤醒并让渡先前在途过渡的等待者（它们将通过 modeRequestId 识别自己已被取代）
+    this.resolveInFlightTransition()
+    let resolveInFlight!: () => void
+    const currentInFlightPromise = new Promise<void>((resolve) => {
+      resolveInFlight = resolve
+    })
+    this.inFlightTransitionPromise = currentInFlightPromise
+    this.activeInFlightResolve = resolveInFlight
     this.inFlightTargetMode = targetMode
     this.activeHostModeWaitCancel?.()
     this.activeHostModeWaitCancel = null
@@ -1533,9 +1607,15 @@ ${cssVars}
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches
       if (!document.startViewTransition || prefersReducedMotion || transitionMode === "async-ui") {
-        // 若此前中断了带快照的过渡，进入无快照分支前先移除残留的冻结标记
-        if (document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)) {
-          this.cleanupTransitionSnapshotTarget()
+        // 若此前中断了带快照的过渡，进入无快照分支前跳过旧原生过渡并丢弃过期延迟通知
+        if (
+          this.activeViewTransition ||
+          document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
+        ) {
+          this.cleanupTransitionSnapshotTarget({
+            discardDeferredTasks: true,
+            skipActiveTransition: true,
+          })
         }
         const result = action()
         if (result && typeof result.then === "function") {
@@ -1567,6 +1647,7 @@ ${cssVars}
         }
 
         if (transition) {
+          this.activeViewTransition = transition
           animated = true
           transition.ready
             .then(() => {
@@ -1605,6 +1686,9 @@ ${cssVars}
           await transition.finished.catch(() => {
             // 忽略动画错误或连点中断
           })
+          if (this.activeViewTransition === transition) {
+            this.activeViewTransition = null
+          }
         }
       }
 
@@ -1617,9 +1701,13 @@ ${cssVars}
     } finally {
       if (currentTransitionId === this.transitionId) {
         this.inFlightTargetMode = null
+        this.activeViewTransition = null
         this.cleanupTransitionSnapshotTarget()
         this.skipNextDetection = true
         this.startThemeMonitoring()
+        this.resolveInFlightTransition()
+      } else {
+        resolveInFlight()
       }
     }
   }
@@ -1728,8 +1816,12 @@ ${cssVars}
         if (abortedConflictingTransition) {
           this.abortInFlightTransition(false)
         }
+        const pendingInFlight = this.inFlightTransitionPromise
         this.applyPresetOverride(resolved, options?.presetId)
         await this.runHostSyncWithoutTransition(resolved, "system")
+        if (pendingInFlight) {
+          await pendingInFlight
+        }
         if (abortedConflictingTransition && requestId === this.modeRequestId) {
           this.skipNextDetection = true
           this.startThemeMonitoring()
@@ -1756,15 +1848,19 @@ ${cssVars}
         ? this.adapter?.detectHostThemeMode() ?? this.detectHostThemeMode()
         : this.mode)
 
-    // 如果已经是目标模式（含正在向该目标过渡中），仅按需更新预置与偏好，不打断在途过渡也不重复同步宿主页
+    // 如果已经是目标模式（含正在向该目标过渡中），立即刷新预置并在存在在途过渡时等待其落位后再返回持久化
     if (currentMode === normalizedPreference) {
       const preferenceChanged = this.preference !== normalizedPreference
+      const pendingInFlight = this.inFlightTransitionPromise
       this.preference = normalizedPreference
       this.applyPresetOverride(normalizedPreference, options?.presetId)
       if (preferenceChanged) {
         await this.runHostSyncWithoutTransition(normalizedPreference, normalizedPreference)
       } else {
         this.syncPluginUiTheme(normalizedPreference)
+      }
+      if (pendingInFlight) {
+        await pendingInFlight
       }
       if (requestId !== this.modeRequestId) {
         return { mode: this.mode, animated: false, superseded: true }
@@ -1830,14 +1926,24 @@ ${cssVars}
    * 销毁，清理资源
    */
   destroy() {
+    const hadInFlightTransition =
+      this.inFlightTargetMode !== null ||
+      this.activeViewTransition !== null ||
+      this.isTransitioning()
     this.modeRequestId++
     this.transitionId++
     this.inFlightTargetMode = null
     this.activeHostModeWaitCancel?.()
     this.activeHostModeWaitCancel = null
     this.flushPendingModeChange()
-    this.cleanupTransitionSnapshotTarget()
-    this.flushPendingThemeCache()
+    if (!hadInFlightTransition) {
+      this.flushPendingThemeCache()
+    }
+    this.cleanupTransitionSnapshotTarget({
+      discardDeferredTasks: hadInFlightTransition,
+      skipActiveTransition: true,
+    })
+    this.resolveInFlightTransition()
     this.stopThemeMonitoring()
     if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
       window.removeEventListener("ophel:shadowHostMounted", this.handleShadowHostMounted)
