@@ -181,7 +181,7 @@ export const Slider: React.FC<SliderProps> = ({
         </div>
         <span className="settings-slider-value">{displayValue}</span>
         {safeDefaultValue !== undefined && (
-          <Tooltip content={t("restore")}>
+          <Tooltip content={t("restore")} disabled={disabled || isDefaultValue}>
             <button
               type="button"
               className="settings-slider-reset"

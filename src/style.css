@@ -3561,6 +3561,19 @@
 
 .gh-panel-footer-action {
   width: 100%;
+  min-width: 0;
+  padding: 0 6px;
+}
+
+.gh-panel-footer-action > svg {
+  flex-shrink: 0;
+}
+
+.gh-panel-footer-action > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gh-panel-footer-anchor .anchor-tap-wrapper,

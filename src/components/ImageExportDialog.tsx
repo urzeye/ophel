@@ -22,6 +22,7 @@ import { Tooltip } from "~components/ui/Tooltip"
 import { DEFAULT_IMAGE_EXPORT } from "~constants/image-export"
 import type { ThemeManager } from "~core/theme-manager"
 import { useImageExport } from "~hooks/useImageExport"
+import { useMediaQuery } from "~hooks/useMediaQuery"
 import { useSettingsStore } from "~stores/settings-store"
 import { getImageExportDialogCss } from "~styles/image-export-inline"
 import type { ImageExportPreferences, ImageExportWatermark } from "~types/image-export"
@@ -255,6 +256,8 @@ export function ImageExportDialog({
   const canCopyPng = format === "png" && clipboardSupported
   const canCopy = pages.length === 1 && canCopyPng
   const displaySubtitle = title.trim() || input.metadata.title
+  // <= 760px 时 .gh-image-export-open-btn 隐藏文字退化为纯图标，仅此时需要 tooltip 补充名称
+  const isCompactPreviewToolbar = useMediaQuery("(max-width: 760px)")
 
   const focusDialogContainer = useCallback(() => {
     closeButton.current?.closest<HTMLElement>("[role='dialog']")?.focus({ preventScroll: true })
@@ -803,7 +806,9 @@ export function ImageExportDialog({
             <div className="gh-image-export-toolbar-right">
               {toolbarMeta && <span className="gh-image-export-toolbar-meta">{toolbarMeta}</span>}
               {pages.length === 1 && !error && (
-                <Tooltip content={t("imageExportOpenPreview")}>
+                <Tooltip
+                  content={t("imageExportOpenPreview")}
+                  disabled={!isCompactPreviewToolbar || rendering || saving}>
                   <button
                     type="button"
                     className="gh-image-export-open-btn"

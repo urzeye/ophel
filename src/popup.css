@@ -509,6 +509,7 @@ button.popup-site-entry-pill:focus-visible {
   justify-content: center;
   gap: 4px;
   padding: 8px 4px;
+  min-width: 0;
   background: var(--popup-card-bg);
   border: 1px solid transparent;
   border-radius: 12px;

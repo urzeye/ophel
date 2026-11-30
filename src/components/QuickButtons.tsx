@@ -971,7 +971,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         key={id}
         content={tooltipContent}
         placement={quickBtnTooltipPlacement}
-        disabled={isDragging}>
+        disabled={isDragging || isPressing || (isFloatingToolbarBtn && isToolsMenuOpen)}>
         <button
           id={id === "theme" ? "quick-theme-btn" : undefined}
           className={`quick-prompt-btn gh-interactive ${isPanelOnly ? "panel-only" : ""} ${isPanelBtn ? "panel-btn" : ""} ${isActive ? "active" : ""} ${isFloatingToolbarBtn ? "tools-trigger-btn" : ""} ${isZenModeBtn ? "zen-mode-btn" : ""} ${isAnchorActive ? "has-anchor" : ""}`}
@@ -1064,7 +1064,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         <Tooltip
           content={t("setAnchor")}
           placement={quickBtnTooltipPlacement}
-          disabled={isDragging}>
+          disabled={isDragging || isPressing}>
           <button
             className="quick-prompt-btn manual-anchor-btn set-btn gh-interactive"
             onClick={setAnchorManually}
@@ -1209,7 +1209,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
           key={item.id}
           content={t(item.labelKey)}
           placement={quickBtnTooltipPlacement}
-          disabled={isDragging}>
+          disabled={isDragging || isPressing}>
           <button
             className={buttonClass}
             onClick={() => {

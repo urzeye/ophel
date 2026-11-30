@@ -100,10 +100,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
       if (clearHover) {
         isHoveringRef.current = false
       }
-      // 只在 tooltip 真实显示过且属于移开/失焦切出时记录关闭时间，避免点击/滚动/取消污染免延迟窗口
+      // 只在 tooltip 真实显示过且属于非截断门控控件的移开/失焦切出时记录关闭时间，
+      // 截断文本预览（showOnlyWhenTruncated）不触发也不消费免延迟窗口，避免跨列表或大纲行闪弹
       if (isVisibleRef.current) {
         isVisibleRef.current = false
-        if (recordHiddenAt) {
+        if (recordHiddenAt && !showOnlyWhenTruncated) {
           markTooltipHidden()
         }
       }
@@ -119,10 +120,17 @@ export const Tooltip: React.FC<TooltipProps> = ({
       setPosition(null)
       setHasPendingTimer(false)
     },
-    [detachScrollListeners],
+    [detachScrollListeners, showOnlyWhenTruncated],
   )
 
   const dismissImmediately = useCallback(() => {
+    dismissTooltip(false)
+  }, [dismissTooltip])
+
+  // 主动点击、按下、Escape、窗口失焦或切后台属于明确的操作/取消，
+  // 需清空连续悬停免延迟窗口，防止紧接着划向下一个控件时以 0ms 误闪弹
+  const dismissAndClearSkipDelay = useCallback(() => {
+    clearSkipTooltipDelay()
     dismissTooltip(false)
   }, [dismissTooltip])
 
@@ -147,7 +155,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
     const rect = trigger.getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0) return
 
-    const instant = shouldSkipTooltipDelay()
+    const instant = !showOnlyWhenTruncated && shouldSkipTooltipDelay()
     const effectiveDelay = instant ? 0 : delay
     if (timerRef.current) {
       clearTimeout(timerRef.current)
@@ -165,8 +173,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
         !origin ||
         isScrollAffectingTrigger(event, currentTrigger, origin, cancelPendingInstant)
       ) {
-        clearSkipTooltipDelay()
-        dismissImmediately()
+        dismissAndClearSkipDelay()
       }
     })
     setHasPendingTimer(true)
@@ -191,7 +198,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
         triggerOriginRef.current = null
       }
     }, effectiveDelay)
-  }, [delay, detachScrollListeners, dismissImmediately])
+  }, [delay, detachScrollListeners, dismissAndClearSkipDelay, showOnlyWhenTruncated])
 
   // 截断门控：文本完整可见时 tooltip 没有增量信息，不显示
   const passesTruncationGate = useCallback((): boolean => {
@@ -302,28 +309,34 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        dismissImmediately()
+        dismissAndClearSkipDelay()
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        dismissImmediately()
+        dismissAndClearSkipDelay()
       }
     }
 
     window.addEventListener("resize", handleResize)
-    window.addEventListener("blur", dismissImmediately)
+    window.addEventListener("blur", dismissAndClearSkipDelay)
     window.addEventListener("keydown", handleKeyDown)
     document.addEventListener("visibilitychange", handleVisibilityChange)
 
     return () => {
       window.removeEventListener("resize", handleResize)
-      window.removeEventListener("blur", dismissImmediately)
+      window.removeEventListener("blur", dismissAndClearSkipDelay)
       window.removeEventListener("keydown", handleKeyDown)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
-  }, [dismissImmediately, hasPendingTimer, isTooltipRendered, updatePosition])
+  }, [
+    dismissAndClearSkipDelay,
+    dismissImmediately,
+    hasPendingTimer,
+    isTooltipRendered,
+    updatePosition,
+  ])
 
   useEffect(() => {
     const dismissOnUnmount = dismissActiveRef.current
@@ -385,8 +398,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
       onPointerLeave={hideTooltipFromPointerLeave}
       onFocus={showTooltipFromFocus}
       onBlur={hideWithSweepWindow}
-      onClick={dismissImmediately}
-      onPointerDown={dismissImmediately}
+      onClick={dismissAndClearSkipDelay}
+      onPointerDown={dismissAndClearSkipDelay}
       style={{ display: "inline-flex", ...triggerStyle }}>
       {children}
       {isTooltipRendered &&

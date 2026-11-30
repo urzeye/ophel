@@ -2526,7 +2526,10 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                       <span className="gh-chain-hidden-badge">{t("chainHiddenBadge")}</span>
                     )}
                   </div>
-                  <Tooltip content={summaryText} showOnlyWhenTruncated>
+                  <Tooltip
+                    content={summaryText}
+                    showOnlyWhenTruncated
+                    triggerStyle={{ display: "block", minWidth: 0 }}>
                     <div className="gh-chain-flow">
                       <span className="gh-chain-meta-badge">
                         {t("chainStepCount", { count: String(chain.steps.length) })}
@@ -3136,7 +3139,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
           </div>
           {activeLibraryView === "prompts" && (
             <div className="gh-panel-menu-anchor">
-              <Tooltip content={t("promptImport") + " / " + t("promptExport")}>
+              <Tooltip
+                content={t("promptImport") + " / " + t("promptExport")}
+                disabled={importExportMenuOpen}>
                 <button
                   type="button"
                   ref={importExportButtonRef}
@@ -3243,7 +3248,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             }}>
             {/* 平台筛选（当前平台默认；自定义筛选显示角标计数） */}
             <div style={{ position: "relative", display: "inline-flex" }}>
-              <Tooltip content={platformFilterAccessibleLabel}>
+              <Tooltip content={platformFilterAccessibleLabel} disabled={platformFilterOpen}>
                 <button
                   type="button"
                   ref={platformFilterButtonRef}
@@ -3613,7 +3618,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                       <CopyIcon size={16} />
                     </button>
                   </Tooltip>
-                  <Tooltip content={t("more")}>
+                  <Tooltip content={t("more")} disabled={promptActionMenu?.prompt.id === p.id}>
                     <button
                       onClick={(e) => {
                         e.stopPropagation()

@@ -780,6 +780,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       <Tooltip
         content={shortcutText || t("queueQuickAsk")}
         placement="top"
+        disabled={!shortcutText && activeCount === 0}
         triggerClassName="gh-queue-capsule-anchor"
         triggerStyle={capsuleStyle}>
         <div

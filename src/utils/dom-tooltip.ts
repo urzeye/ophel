@@ -517,17 +517,20 @@ class DomTooltipManager {
   }
 
   private readonly handleWindowBlur = () => {
+    clearSkipTooltipDelay()
     this.hide(undefined, false)
   }
 
   private readonly handleVisibilityChange = () => {
     if (document.hidden) {
+      clearSkipTooltipDelay()
       this.hide(undefined, false)
     }
   }
 
   private readonly handleKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
+      clearSkipTooltipDelay()
       this.hide(undefined, false)
     }
   }
@@ -712,7 +715,7 @@ export function bindDomTooltip(
     removePendingScroll?.()
     removePendingScroll = null
     window.removeEventListener("keydown", handlePendingKeyDown)
-    window.removeEventListener("blur", cancelPending)
+    window.removeEventListener("blur", cancelPendingAndClearSkipDelay)
     document.removeEventListener("visibilitychange", handlePendingVisibilityChange)
   }
 
@@ -726,26 +729,26 @@ export function bindDomTooltip(
     detachPendingListeners()
   }
 
-  const cancelPending = () => {
+  const cancelPendingAndClearSkipDelay = () => {
+    clearSkipTooltipDelay()
     clearTimer()
   }
 
   const handlePendingScroll = (event: Event) => {
     if (pendingOrigin && isScrollAffectingTrigger(event, trigger, pendingOrigin, pendingInstant)) {
-      clearSkipTooltipDelay()
-      clearTimer()
+      cancelPendingAndClearSkipDelay()
     }
   }
 
   const handlePendingKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") {
-      clearTimer()
+      cancelPendingAndClearSkipDelay()
     }
   }
 
   const handlePendingVisibilityChange = () => {
     if (document.hidden) {
-      clearTimer()
+      cancelPendingAndClearSkipDelay()
     }
   }
 
@@ -767,6 +770,11 @@ export function bindDomTooltip(
     hide(false)
   }
 
+  const hideFromUserAction = () => {
+    clearSkipTooltipDelay()
+    hide(false)
+  }
+
   const show = () => {
     if (resolveDisabled(options.disabled)) {
       clearTimer()
@@ -785,7 +793,7 @@ export function bindDomTooltip(
     pendingInstant = instant
     removePendingScroll = addScrollListeners(trigger, handlePendingScroll)
     window.addEventListener("keydown", handlePendingKeyDown)
-    window.addEventListener("blur", cancelPending)
+    window.addEventListener("blur", cancelPendingAndClearSkipDelay)
     document.addEventListener("visibilitychange", handlePendingVisibilityChange)
 
     timerId = setTimeout(() => {
@@ -819,8 +827,8 @@ export function bindDomTooltip(
   trigger.addEventListener("pointerleave", hideFromPointerLeave)
   trigger.addEventListener("focus", showFromFocus)
   trigger.addEventListener("blur", hideWithSweepWindow)
-  trigger.addEventListener("pointerdown", hideImmediately)
-  trigger.addEventListener("click", hideImmediately)
+  trigger.addEventListener("pointerdown", hideFromUserAction)
+  trigger.addEventListener("click", hideFromUserAction)
 
   return {
     hide: hideImmediately,
@@ -829,8 +837,8 @@ export function bindDomTooltip(
       trigger.removeEventListener("pointerleave", hideFromPointerLeave)
       trigger.removeEventListener("focus", showFromFocus)
       trigger.removeEventListener("blur", hideWithSweepWindow)
-      trigger.removeEventListener("pointerdown", hideImmediately)
-      trigger.removeEventListener("click", hideImmediately)
+      trigger.removeEventListener("pointerdown", hideFromUserAction)
+      trigger.removeEventListener("click", hideFromUserAction)
       hideImmediately()
     },
   }

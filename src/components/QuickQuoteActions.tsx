@@ -1190,6 +1190,7 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
               <Tooltip
                 content={`${t("floatingToolbarMore")} (${overflowChains.length})`}
                 placement="top"
+                disabled={chainMenuOpen}
                 triggerStyle={{ flex: "0 0 auto" }}>
                 <button
                   type="button"

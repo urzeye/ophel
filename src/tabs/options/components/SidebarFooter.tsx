@@ -242,7 +242,7 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
         </div>
 
         {/* 右侧更多语言 */}
-        <Tooltip content={t("moreLanguages")} placement="top">
+        <Tooltip content={t("moreLanguages")} placement="top" disabled={isMenuOpen}>
           <button
             ref={moreBtnRef}
             type="button"
