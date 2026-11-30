@@ -6534,16 +6534,15 @@ html[data-theme="dark"] .about-privacy-banner {
 }
 
 .settings-perm-recommended-badge {
-  --perm-recommended-accent: #f97316;
-  --perm-recommended-border: #ea580c;
-  --perm-recommended-text: #c2410c;
+  --perm-recommended-accent: #b07a12;
+  --perm-recommended-text: #b2741b;
   display: inline-flex;
   align-items: center;
   height: 20px;
   padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--perm-recommended-border) 36%, transparent);
+  border: 1px solid color-mix(in srgb, var(--perm-recommended-accent) 22%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--perm-recommended-accent) 14%, var(--gh-card-bg, #ffffff));
+  background: color-mix(in srgb, var(--perm-recommended-accent) 14%, transparent);
   color: var(--perm-recommended-text);
   font-size: 11px;
   font-weight: 600;
@@ -6554,17 +6553,17 @@ html[data-theme="dark"] .about-privacy-banner {
 
 /* Options 页与 Shadow DOM 深色模式拆条声明，避免与文档选择器混写影响 Firefox */
 html[data-theme="dark"] .settings-perm-recommended-badge {
-  --perm-recommended-accent: #f97316;
-  --perm-recommended-border: #fb923c;
-  --perm-recommended-text: #fdba74;
-  background: color-mix(in srgb, var(--perm-recommended-accent) 18%, var(--gh-card-bg, #1f2937));
+  --perm-recommended-accent: #d29a32;
+  --perm-recommended-text: #f1bd62;
+  border-color: color-mix(in srgb, var(--perm-recommended-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--perm-recommended-accent) 16%, transparent);
 }
 
 :host([data-theme="dark"]) .settings-perm-recommended-badge {
-  --perm-recommended-accent: #f97316;
-  --perm-recommended-border: #fb923c;
-  --perm-recommended-text: #fdba74;
-  background: color-mix(in srgb, var(--perm-recommended-accent) 18%, var(--gh-card-bg, #1f2937));
+  --perm-recommended-accent: #d29a32;
+  --perm-recommended-text: #f1bd62;
+  border-color: color-mix(in srgb, var(--perm-recommended-accent) 28%, transparent);
+  background: color-mix(in srgb, var(--perm-recommended-accent) 16%, transparent);
 }
 
 .settings-perm-icon {
