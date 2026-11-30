@@ -114,6 +114,14 @@ export const zhCN = {
   sitePacksPermissionDesc: "Ophel 需要在以下站点运行“{name}”：{origins}",
   sitePacksPermissionDenied: "未授予「{name}」的站点访问权限，适配包已保持禁用。",
   sitePacksPermissionReviewTitle: "重新授权已恢复的适配包",
+  sitePacksPermissionAllUrlsHint:
+    "开启后安装适配包免逐站授权，扩展更新支持新站点时也不会被浏览器自动禁用。",
+  sitePacksPermissionAllowAll: "授予所有网站权限",
+  sitePacksPermissionAllUrlsCancelled: "未授予所有网站权限，仍可点击上方按钮仅允许当前站点。",
+  sitePacksAllUrlsBannerDesc:
+    "开启后，安装适配包或添加自定义站点免逐站授权，扩展更新支持新站点时也不会被浏览器自动禁用。",
+  sitePacksEnableAdvancedAccess: "立即开启",
+  sitePacksAuthorizeAllAction: "开启高级功能权限（覆盖全部）",
   sitePacksInvalidFile: "此 JSON 文件不是有效的适配包。",
   sitePacksValidationErrorsTitle: "校验详情",
   sitePacksStoredIssuesTitle: "已安装适配包的问题",
@@ -197,9 +205,10 @@ export const zhCN = {
     "在“网站 → Ophel Atlas”中可调整或撤销授权。完成后返回 Ophel，点击“刷新状态”。",
   safariWebsiteAccessScopeHint:
     "这里只检测是否允许所有网站；未允许所有网站时，单独授权的网站仍可使用。",
+  permissionStronglyRecommended: "强烈推荐",
   permissionWebdavAccess: "高级功能权限",
   permissionWebdavAccessDesc:
-    "允许 Ophel 跨站访问资源，用于 WebDAV 同步、AI 图片去水印、导出对话中的图片/附件，以及让适配包无需逐站授权即可运行",
+    "允许 Ophel 跨站访问资源，用于 WebDAV 同步、AI 图片去水印、导出对话中的图片/附件、适配包免逐站授权，以及避免扩展更新新增站点时被浏览器自动禁用",
 
   // 必需权限
   permissionStorage: "存储",
@@ -1464,7 +1473,8 @@ export const zhCN = {
   permissionRequired: "需要权限",
   webdavPermissionDesc: "需要访问该域名的权限才能进行 WebDAV 备份",
   permAllUrlsTitle: "需要所有网站访问权限",
-  permAllUrlsDesc: "此权限用于 WebDAV 云端备份和同步功能，以及移除 AI 生成图片的水印。",
+  permAllUrlsDesc:
+    "用于 WebDAV 同步、AI 图片去水印、导出图片/附件、适配包免逐站授权，并避免扩展更新新增站点时被浏览器自动禁用。",
   permWebdavTitle: "需要网络访问权限",
   permWebdavDesc: "WebDAV 同步需要访问您配置的服务器。授权后可进行云端备份和恢复。",
   permTabsTitle: "需要标签页权限",
@@ -1483,7 +1493,7 @@ export const zhCN = {
   revokeConfirmNotifications:
     "确定要撤销通知权限吗？\n\n撤销后，「桌面通知」功能将自动关闭。如需再次使用，需重新授权。",
   revokeConfirmWebdav:
-    "确定要撤销高级功能权限吗？\n\n撤销后，「移除图片水印」和「WebDAV 同步」功能将自动关闭。如需再次使用，需重新授权。",
+    "确定要撤销高级功能权限吗？\n\n撤销后，「移除图片水印」和「WebDAV 同步」功能将自动关闭，已安装的适配包也可能需重新逐站授权。如需再次使用，需重新授权。",
   warning: "警告",
   windowClosing: "窗口即将关闭...",
   allow: "允许",

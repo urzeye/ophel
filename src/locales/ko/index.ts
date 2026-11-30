@@ -123,6 +123,15 @@ export const ko = {
   sitePacksPermissionDenied:
     '"{name}"의 사이트 접근 권한이 허용되지 않아 팩이 비활성화 상태로 유지됩니다.',
   sitePacksPermissionReviewTitle: "복원한 사이트 팩 다시 승인",
+  sitePacksPermissionAllUrlsHint:
+    "활성화하면 사이트 팩 설치 시 사이트별 승인 없이 실행되며, 업데이트로 새 사이트가 추가될 때 브라우저가 확장을 자동 비활성화하는 것도 방지합니다.",
+  sitePacksPermissionAllowAll: "모든 사이트 액세스 허용",
+  sitePacksPermissionAllUrlsCancelled:
+    "모든 사이트 액세스가 허용되지 않았습니다. 위 버튼을 눌러 현재 사이트만 허용할 수 있습니다.",
+  sitePacksAllUrlsBannerDesc:
+    "활성화하면 사이트 팩 및 사용자 지정 사이트 추가 시 사이트별 승인이 필요 없으며, 업데이트로 새 사이트가 추가되어도 자동 비활성화되지 않습니다.",
+  sitePacksEnableAdvancedAccess: "지금 활성화",
+  sitePacksAuthorizeAllAction: "고급 액세스 일괄 허용",
   sitePacksInvalidFile: "이 JSON 파일은 유효한 SitePack이 아닙니다.",
   sitePacksValidationErrorsTitle: "검증 세부 정보",
   sitePacksStoredIssuesTitle: "저장된 팩 문제",
@@ -209,9 +218,10 @@ export const ko = {
     "“웹사이트 → Ophel Atlas”에서 권한을 변경하거나 취소할 수 있습니다. 완료 후 Ophel로 돌아와 “상태 새로고침”을 클릭하세요.",
   safariWebsiteAccessScopeHint:
     "여기서는 모든 웹사이트 접근 권한만 확인합니다. 모든 웹사이트를 허용하지 않아도 개별적으로 허용한 웹사이트는 사용할 수 있습니다.",
+  permissionStronglyRecommended: "강력 권장",
   permissionWebdavAccess: "고급 기능 액세스",
   permissionWebdavAccessDesc:
-    "Ophel이 사이트 간 리소스에 액세스할 수 있도록 합니다. WebDAV 동기화, AI 이미지 워터마크 제거, 대화의 이미지/첨부파일 내보내기, 사이트별 승인 없이 Site Pack 실행에 사용됩니다.",
+    "Ophel이 사이트 간 리소스에 액세스할 수 있도록 합니다. WebDAV 동기화, AI 이미지 워터마크 제거, 이미지/첨부파일 내보내기, 사이트별 승인 없이 Site Pack 실행 및 업데이트로 새 사이트가 추가될 때 자동 비활성화 방지에 사용됩니다.",
 
   // Required permissions
   permissionStorage: "저장소",
@@ -1439,7 +1449,8 @@ export const ko = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "모든 사이트 액세스 필요",
-  permAllUrlsDesc: "WebDAV 동기화 및 AI 이미지 워터마크 제거에 필요합니다.",
+  permAllUrlsDesc:
+    "WebDAV 동기화, AI 이미지 워터마크 제거, 이미지/첨부파일 내보내기, Site Pack 개별 승인 생략 및 업데이트 시 자동 비활성화 방지에 사용됩니다.",
   permWebdavTitle: "네트워크 액세스 필요",
   permWebdavDesc:
     "WebDAV 동기화를 위해 서버 액세스 권한이 필요합니다. 승인 후 백업 및 복원이 가능합니다.",
@@ -1460,7 +1471,7 @@ export const ko = {
   revokeConfirmNotifications:
     "알림 권한을 취소하시겠습니까?\n\n[데스크톱 알림] 기능이 자동으로 비활성화됩니다. 다시 사용하려면 재승인이 필요합니다.",
   revokeConfirmWebdav:
-    "고급 액세스 권한을 취소하시겠습니까?\n\n[워터마크 제거] 및 [WebDAV 동기화] 기능이 자동으로 비활성화됩니다. 다시 사용하려면 재승인이 필요합니다.",
+    "고급 액세스 권한을 취소하시겠습니까?\n\n[워터마크 제거] 및 [WebDAV 동기화] 기능이 자동으로 비활성화되며, 설치된 사이트 팩은 사이트별로 다시 승인해야 할 수 있습니다.",
   warning: "경고",
   windowClosing: "창 닫는 중...",
   allow: "허용",

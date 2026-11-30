@@ -126,6 +126,15 @@ export const ru = {
   sitePacksPermissionDenied:
     "Доступ к сайтам для «{name}» не предоставлен, поэтому пакет остаётся отключённым.",
   sitePacksPermissionReviewTitle: "Повторно разрешить восстановленные пакеты",
+  sitePacksPermissionAllUrlsHint:
+    "Устанавливайте пакеты сайтов без запросов для каждого сайта и предотвратите автоотключение расширения браузером при добавлении новых сайтов в обновлениях.",
+  sitePacksPermissionAllowAll: "Разрешить доступ ко всем сайтам",
+  sitePacksPermissionAllUrlsCancelled:
+    "Доступ ко всем сайтам не предоставлен. Вы по-прежнему можете нажать ОК выше только для этого сайта.",
+  sitePacksAllUrlsBannerDesc:
+    "Устанавливайте пакеты сайтов и свои домены без запросов для каждого сайта, а также избегайте автоотключения расширения при обновлениях с новыми сайтами.",
+  sitePacksEnableAdvancedAccess: "Включить сейчас",
+  sitePacksAuthorizeAllAction: "Включить расширенный доступ (Для всех)",
   sitePacksInvalidFile: "Этот JSON-файл не является допустимым SitePack.",
   sitePacksValidationErrorsTitle: "Сведения о проверке",
   sitePacksStoredIssuesTitle: "Проблемы сохранённых пакетов",
@@ -212,9 +221,10 @@ export const ru = {
     "Изменить или отозвать доступ можно в разделе «Веб-сайты → Ophel Atlas». Затем вернитесь в Ophel и нажмите «Обновить статус».",
   safariWebsiteAccessScopeHint:
     "Здесь проверяется только доступ ко всем сайтам. Сайты, разрешённые отдельно, остаются доступны даже без общего разрешения.",
+  permissionStronglyRecommended: "Настоятельно рекомендуется",
   permissionWebdavAccess: "Доступ к расширенным функциям",
   permissionWebdavAccessDesc:
-    "Разрешить Ophel доступ к ресурсам разных сайтов для синхронизации WebDAV, удаления водяных знаков с изображений ИИ, экспорта изображений и вложений из диалогов, а также запуска Site Pack без запросов для каждого сайта.",
+    "Разрешить Ophel доступ к ресурсам разных сайтов для синхронизации WebDAV, удаления водяных знаков, экспорта изображений и вложений, запуска Site Pack без запросов для каждого сайта и защиты от автоотключения при обновлениях с новыми сайтами.",
 
   // Required permissions
   permissionStorage: "Хранилище",
@@ -1452,7 +1462,8 @@ export const ru = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "Доступ ко всему",
-  permAllUrlsDesc: "Нужно для WebDAV и чистки водяных знаков.",
+  permAllUrlsDesc:
+    "Нужно для синхронизации WebDAV, удаления водяных знаков, экспорта изображений/вложений, запуска Site Pack без запросов для каждого сайта и защиты от автоотключения при обновлениях.",
   permWebdavTitle: "Сеть",
   permWebdavDesc: "WebDAV требует связи с сервером. Бэкапы заработают после ОК.",
   permTabsTitle: "Вкладки",
@@ -1469,7 +1480,8 @@ export const ru = {
   permissionDenied: "Нет",
   revokeConfirmDefault: "Убрать доступ? Часть функций отвалится.",
   revokeConfirmNotifications: "Без уведомлений? Отключит [Уведомления].",
-  revokeConfirmWebdav: "Убрать полный доступ? Перестанет работать [Знаки] и [WebDAV].",
+  revokeConfirmWebdav:
+    "Убрать расширенный доступ? [Водяные знаки] и [WebDAV] отключатся, а установленным Site Pack может потребоваться повторное разрешение для каждого сайта.",
   warning: "Внимание",
   windowClosing: "Закрываем...",
   allow: "ОК",

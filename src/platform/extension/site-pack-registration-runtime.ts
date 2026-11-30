@@ -8,6 +8,8 @@ import {
 import { extensionStorage } from "./storage"
 
 const SITE_PACK_PERMISSION_WINDOW_TIMEOUT_MS = 120_000
+const SITE_PACK_PERMISSION_WINDOW_WIDTH = 460
+const SITE_PACK_PERMISSION_WINDOW_HEIGHT = 480
 
 type PermissionAddedListener = Parameters<typeof chrome.permissions.onAdded.addListener>[0]
 
@@ -20,14 +22,20 @@ const getPermissionWindowPosition = async (): Promise<{
   top?: number
 }> => {
   const currentWindow = await chrome.windows.getCurrent()
-  const width = 450
-  const height = 380
   return {
     ...(currentWindow.left !== undefined && currentWindow.width !== undefined
-      ? { left: currentWindow.left + Math.round((currentWindow.width - width) / 2) }
+      ? {
+          left:
+            currentWindow.left +
+            Math.round((currentWindow.width - SITE_PACK_PERMISSION_WINDOW_WIDTH) / 2),
+        }
       : {}),
     ...(currentWindow.top !== undefined && currentWindow.height !== undefined
-      ? { top: currentWindow.top + Math.round((currentWindow.height - height) / 2) }
+      ? {
+          top:
+            currentWindow.top +
+            Math.round((currentWindow.height - SITE_PACK_PERMISSION_WINDOW_HEIGHT) / 2),
+        }
       : {}),
   }
 }
@@ -101,8 +109,8 @@ const requestSitePackOrigins = async (
   const permissionWindow = await chrome.windows.create({
     url: chrome.runtime.getURL(`tabs/perm-request.html?${params.toString()}`),
     type: "popup",
-    width: 450,
-    height: 380,
+    width: SITE_PACK_PERMISSION_WINDOW_WIDTH,
+    height: SITE_PACK_PERMISSION_WINDOW_HEIGHT,
     ...position,
     focused: true,
   })

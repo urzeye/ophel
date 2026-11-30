@@ -124,6 +124,15 @@ export const ja = {
   sitePacksPermissionDenied:
     "「{name}」のサイトアクセスは許可されなかったため、パックは無効のままです。",
   sitePacksPermissionReviewTitle: "復元したサイトパックを再承認",
+  sitePacksPermissionAllUrlsHint:
+    "有効にするとサイトパック導入時のサイトごとの承認が不要になり、新サイト追加の更新時にブラウザで自動無効化されるのも防げます。",
+  sitePacksPermissionAllowAll: "すべてのサイトへのアクセスを許可",
+  sitePacksPermissionAllUrlsCancelled:
+    "全サイトへのアクセスは許可されませんでした。上のボタンからこのサイトのみ許可できます。",
+  sitePacksAllUrlsBannerDesc:
+    "有効にするとサイトパックやカスタムサイトのサイトごとの承認が不要になり、新サイト追加の更新時に自動無効化されるのも防げます。",
+  sitePacksEnableAdvancedAccess: "今すぐ有効化",
+  sitePacksAuthorizeAllAction: "高度なアクセスを一括許可",
   sitePacksInvalidFile: "この JSON ファイルは有効な SitePack ではありません。",
   sitePacksValidationErrorsTitle: "検証の詳細",
   sitePacksStoredIssuesTitle: "保存済みパックの問題",
@@ -211,9 +220,10 @@ export const ja = {
     "「Webサイト → Ophel Atlas」で許可を変更・取り消しできます。その後Ophelに戻り、「状態を更新」をクリックします。",
   safariWebsiteAccessScopeHint:
     "ここでは全サイトへのアクセスのみを確認します。全サイトを許可していなくても、個別に許可したサイトは利用できます。",
+  permissionStronglyRecommended: "強く推奨",
   permissionWebdavAccess: "高度な機能へのアクセス",
   permissionWebdavAccessDesc:
-    "Ophel がサイトをまたいでリソースにアクセスできるようにします。WebDAV 同期、AI 画像の透かし除去、会話内の画像・添付ファイルの書き出し、Site Pack をサイトごとの承認なしで実行するために使用します。",
+    "Ophel がサイトをまたいでリソースにアクセスできるようにします。WebDAV 同期、AI 画像の透かし除去、画像・添付ファイルの書き出し、Site Pack の個別承認省略に加え、新サイト追加の更新時に自動無効化されるのを防ぎます。",
 
   // Required permissions
   permissionStorage: "ストレージ",
@@ -1494,7 +1504,8 @@ export const ja = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "すべてのサイトへのアクセス権限が必要",
-  permAllUrlsDesc: "WebDAV同期およびAI画像の透かし除去機能に必要です。",
+  permAllUrlsDesc:
+    "WebDAV 同期、AI 画像の透かし除去、画像・添付ファイルの書き出し、Site Pack の個別承認省略、および新サイト追加の更新時の自動無効化防止に使用します。",
   permWebdavTitle: "ネットワークアクセス権限が必要",
   permWebdavDesc:
     "WebDAV同期にはサーバーへのアクセス許可が必要です。承認後、バックアップ機能が利用可能になります。",
@@ -1515,7 +1526,7 @@ export const ja = {
   revokeConfirmNotifications:
     "通知権限を取り消しますか？\n\n[デスクトップ通知] 機能が自動的に無効になります。再利用には再度承認が必要です。",
   revokeConfirmWebdav:
-    "高度なアクセス権限を取り消しますか？\n\n[透かし除去] および [WebDAV同期] 機能が自動的に無効になります。再利用には再度承認が必要です。",
+    "高度なアクセス権限を取り消しますか？\n\n[透かし除去] および [WebDAV同期] 機能が自動的に無効になり、インストール済みのサイトパックも個別再承認が必要になる場合があります。",
   warning: "警告",
   windowClosing: "ウィンドウを閉じています...",
   allow: "許可",

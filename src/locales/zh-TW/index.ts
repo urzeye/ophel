@@ -116,6 +116,14 @@ export const zhTW = {
   sitePacksPermissionDesc: "Ophel 需要在以下網站執行「{name}」：{origins}",
   sitePacksPermissionDenied: "未授予「{name}」的網站存取權限，適配包已維持停用。",
   sitePacksPermissionReviewTitle: "重新授權已還原的適配包",
+  sitePacksPermissionAllUrlsHint:
+    "開啟後安裝適配包免逐站點授權，擴充功能更新支援新站點時也不會被瀏覽器自動停用。",
+  sitePacksPermissionAllowAll: "授予所有網站權限",
+  sitePacksPermissionAllUrlsCancelled: "未授予所有網站權限，仍可點擊上方按鈕僅允許目前站點。",
+  sitePacksAllUrlsBannerDesc:
+    "開啟後，安裝適配包或新增自訂站點免逐站點授權，擴充功能更新支援新站點時也不會被瀏覽器自動停用。",
+  sitePacksEnableAdvancedAccess: "立即開啟",
+  sitePacksAuthorizeAllAction: "開啟進階功能權限（覆蓋全部）",
   sitePacksInvalidFile: "此 JSON 檔案不是有效的適配包。",
   sitePacksValidationErrorsTitle: "驗證詳情",
   sitePacksStoredIssuesTitle: "已安裝適配包的問題",
@@ -1403,9 +1411,10 @@ export const zhTW = {
     "在「網站 → Ophel Atlas」中可調整或撤銷授權。完成後返回 Ophel，按一下「重新整理狀態」。",
   safariWebsiteAccessScopeHint:
     "此處只檢測是否允許所有網站；未允許所有網站時，個別授權的網站仍可使用。",
+  permissionStronglyRecommended: "強烈推薦",
   permissionWebdavAccess: "進階功能權限",
   permissionWebdavAccessDesc:
-    "允許 Ophel 跨站存取資源，用於 WebDAV 同步、AI 圖片浮水印移除、匯出對話中的圖片/附件，以及讓適配包無需逐站點授權即可執行",
+    "允許 Ophel 跨站存取資源，用於 WebDAV 同步、AI 圖片浮水印移除、匯出對話中的圖片/附件、適配包免逐站點授權，以及避免擴充功能更新新增站點時被瀏覽器自動停用",
 
   // 權限管理
   permissionStorage: "儲存",
@@ -1422,7 +1431,8 @@ export const zhTW = {
 
   // ======== 權限請求彈窗 ========
   permAllUrlsTitle: "需要所有網站存取權限",
-  permAllUrlsDesc: "此權限用於 WebDAV 雲端備份和同步，以及移除 AI 生成圖片的浮水印。",
+  permAllUrlsDesc:
+    "用於 WebDAV 同步、AI 圖片浮水印移除、匯出圖片/附件、適配包免逐站點授權，並避免擴充功能更新新增站點時被瀏覽器自動停用。",
   permWebdavTitle: "需要網路存取權限",
   permWebdavDesc: "WebDAV 同步需要存取您設定的伺服器。授權後可進行雲端備份和回復。",
   permTabsTitle: "需要標籤頁權限",
@@ -1444,7 +1454,7 @@ export const zhTW = {
   revokeConfirmNotifications:
     "確定要撤銷通知權限嗎？\n\n撤銷後，「桌面通知」功能將自動關閉。如需再次使用，需重新授權。",
   revokeConfirmWebdav:
-    "確定要撤銷進階功能權限嗎？\n\n撤銷後，「移除圖片浮水印」和「WebDAV 同步」功能將自動關閉。如需再次使用，需重新授權。",
+    "確定要撤銷進階功能權限嗎？\n\n撤銷後，「移除圖片浮水印」和「WebDAV 同步」功能將自動關閉，已安裝的適配包也可能需重新逐站點授權。如需再次使用，需重新授權。",
   warning: "警告",
   windowClosing: "視窗即將關閉...",
   allow: "允許",

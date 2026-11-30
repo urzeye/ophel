@@ -27,6 +27,7 @@ interface OptionalPermission {
   Icon: typeof CloudIcon
   permissions?: string[]
   origins?: string[]
+  recommended?: boolean
 }
 
 // 必需权限（在 manifest 中声明，无法动态修改）
@@ -67,6 +68,7 @@ const OPTIONAL_HOST_PERMISSIONS: OptionalPermission[] = [
     description: "permissionWebdavAccessDesc",
     Icon: CloudIcon,
     origins: ["<all_urls>"],
+    recommended: true,
   },
 ]
 
@@ -290,6 +292,11 @@ const PermissionsPage: React.FC = () => {
                     <perm.Icon size={16} color="currentColor" />
                   </span>
                   <span>{t(managedByBrowser ? "safariWebsiteAccess" : perm.nameKey)}</span>
+                  {perm.recommended && !managedByBrowser && (
+                    <span className="settings-perm-recommended-badge">
+                      {t("permissionStronglyRecommended")}
+                    </span>
+                  )}
                 </span>
               }
               description={

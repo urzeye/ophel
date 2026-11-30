@@ -1458,17 +1458,74 @@ html[data-theme="dark"] .platform-icon-dark-invert {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  flex: 1;
 }
 
-.settings-pack-notice-body > strong {
+.settings-pack-notice-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings-pack-notice-body > strong,
+.settings-pack-notice-header > strong {
   font-size: 13px;
   font-weight: 600;
+}
+
+.settings-pack-notice-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--gh-text-secondary, #6b7280);
 }
 
 .settings-pack-notice-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.settings-pack-notice-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -6px -6px 0 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--gh-text-secondary, #6b7280);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.settings-pack-notice-dismiss:hover {
+  background: color-mix(in srgb, var(--gh-text, #1f2937) 8%, transparent);
+  color: var(--gh-text, #1f2937);
+}
+
+.settings-pack-notice-dismiss:active {
+  transform: scale(0.95);
+}
+
+.settings-pack-notice-dismiss:focus-visible {
+  outline: 2px solid var(--gh-primary, #4285f4);
+  outline-offset: 2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+  .settings-pack-notice-dismiss {
+    width: 44px;
+    height: 44px;
+    margin: -10px -10px 0 0;
+  }
 }
 
 .settings-pack-inline-error {
@@ -6472,7 +6529,24 @@ html[data-theme="dark"] .about-privacy-banner {
 .settings-perm-item-label {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.settings-perm-recommended-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--gh-primary, #4285f4) 28%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 12%, var(--gh-card-bg, #ffffff));
+  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .settings-perm-icon {
@@ -6536,7 +6610,7 @@ html[data-theme="dark"] .about-privacy-banner {
 
 .perm-request-content {
   width: 100%;
-  max-width: 320px;
+  max-width: 380px;
   text-align: center;
 }
 
@@ -6545,6 +6619,44 @@ html[data-theme="dark"] .about-privacy-banner {
   flex-wrap: wrap;
   gap: 12px;
   justify-content: center;
+}
+
+.perm-request-upgrade {
+  margin-top: 20px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--gh-primary, #4285f4) 22%, var(--gh-border, #e5e7eb));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 5%, var(--gh-bg-secondary, #f9fafb));
+  text-align: center;
+}
+
+.perm-request-upgrade-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.perm-request-upgrade-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gh-text, #1f2937);
+}
+
+.perm-request-upgrade-desc {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--gh-text-secondary, #6b7280);
+}
+
+.perm-request-upgrade-note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--gh-text-danger, #ef4444);
 }
 
 .perm-request-origin {

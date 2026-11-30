@@ -127,6 +127,15 @@ export const de = {
   sitePacksPermissionDenied:
     'Der Site-Zugriff für "{name}" wurde nicht gewährt; das Paket bleibt deaktiviert.',
   sitePacksPermissionReviewTitle: "Wiederhergestellte Site-Packs erneut autorisieren",
+  sitePacksPermissionAllUrlsHint:
+    "Aktivieren, um Site-Packs ohne Einzelabfrage pro Website auszuführen und zu verhindern, dass der Browser Ophel bei Updates mit neuen Websites deaktiviert.",
+  sitePacksPermissionAllowAll: "Zugriff auf alle Websites gewähren",
+  sitePacksPermissionAllUrlsCancelled:
+    "Zugriff auf alle Websites wurde nicht gewährt. Sie können oben weiterhin nur diese Website zulassen.",
+  sitePacksAllUrlsBannerDesc:
+    "Site-Packs und eigene Websites ohne Einzelabfragen einrichten und verhindern, dass der Browser Ophel bei Updates mit neuen Websites automatisch deaktiviert.",
+  sitePacksEnableAdvancedAccess: "Jetzt aktivieren",
+  sitePacksAuthorizeAllAction: "Erweiterten Zugriff aktivieren (Alle)",
   sitePacksInvalidFile: "Diese JSON-Datei ist kein gültiges SitePack.",
   sitePacksValidationErrorsTitle: "Validierungsdetails",
   sitePacksStoredIssuesTitle: "Probleme gespeicherter Pakete",
@@ -214,9 +223,10 @@ export const de = {
     "Unter Websites → Ophel Atlas kannst du den Zugriff ändern oder widerrufen. Kehre dann zu Ophel zurück und klicke auf „Status aktualisieren“.",
   safariWebsiteAccessScopeHint:
     "Hier wird nur der Zugriff auf alle Websites geprüft. Einzeln erlaubte Websites bleiben auch ohne Zugriff auf alle Websites verfügbar.",
+  permissionStronglyRecommended: "Stark empfohlen",
   permissionWebdavAccess: "Zugriff auf erweiterte Funktionen",
   permissionWebdavAccessDesc:
-    "Erlaubt Ophel den Website-übergreifenden Zugriff auf Ressourcen für WebDAV-Synchronisierung, Entfernung von KI-Bildwasserzeichen, Export von Bildern und Anhängen aus Unterhaltungen sowie die Ausführung von Site Packs ohne Abfragen pro Website.",
+    "Erlaubt Ophel den Website-übergreifenden Zugriff für WebDAV-Synchronisierung, Wasserzeichen-Entfernung, Export von Bildern und Anhängen, Site-Packs ohne Einzelabfragen sowie Schutz vor automatischer Deaktivierung bei Updates mit neuen Websites.",
 
   // Required permissions
   permissionStorage: "Speicher",
@@ -1465,7 +1475,8 @@ export const de = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "Vollzugriff",
-  permAllUrlsDesc: "Für WebDAV und Wasserzeichen-Löschung.",
+  permAllUrlsDesc:
+    "Für WebDAV-Synchronisierung, Wasserzeichen-Entfernung, Bild-/Anhangsexport, Site-Packs ohne Einzelabfragen und zum Vermeiden automatischer Deaktivierung bei Updates.",
   permWebdavTitle: "Netzwerkzugriff",
   permWebdavDesc: "WebDAV braucht Serverzugriff. Danach sind Backups nutzbar.",
   permTabsTitle: "Tabs",
@@ -1482,7 +1493,8 @@ export const de = {
   permissionDenied: "Abgelehnt",
   revokeConfirmDefault: "Zugriff entziehen? Manche Funktionen stoppen.",
   revokeConfirmNotifications: "Ohne Meldungen? Schaltet [Benachrichtigungen] aus.",
-  revokeConfirmWebdav: "Vollzugriff entziehen? [Wasserzeichen] und [WebDAV] fallen aus.",
+  revokeConfirmWebdav:
+    "Vollzugriff entziehen? [Wasserzeichen] und [WebDAV] werden deaktiviert, und installierte Site-Packs müssen ggf. pro Website neu autorisiert werden.",
   warning: "Warnung",
   windowClosing: "Schließt...",
   allow: "Zulassen",
