@@ -17,6 +17,16 @@ import {
 
 import { chromeStorageAdapter } from "./chrome-adapter"
 
+// 构建时注入的平台标识
+declare const __PLATFORM__: "extension" | "userscript"
+
+// 仅浏览器扩展环境会注册 chrome.storage.onChanged 监听（油猴端存在空 polyfill，必须显式排除）
+const isExtension = Boolean(
+  (typeof __PLATFORM__ === "undefined" || __PLATFORM__ !== "userscript") &&
+    typeof chrome !== "undefined" &&
+    chrome.storage?.onChanged,
+)
+
 let isUpdatingFromStorage = false
 let skippedPersistWrites = 0
 // 有界记录本上下文最近发出的写入原始串，用于 chrome.storage.onChanged O(1) 跳过自回弹序列化
@@ -68,7 +78,7 @@ const storageAdapter: StateStorage = {
     if (isUpdatingFromStorage || skippedPersistWrites > 0) {
       return
     }
-    if (name === "settings") {
+    if (isExtension && name === "settings") {
       recentSelfWrittenSettingsRaw.push(value)
       if (recentSelfWrittenSettingsRaw.length > MAX_RECENT_SELF_WRITES) {
         recentSelfWrittenSettingsRaw.shift()
@@ -77,7 +87,7 @@ const storageAdapter: StateStorage = {
     try {
       return await chromeStorageAdapter.setItem(name, value)
     } catch (error) {
-      if (name === "settings") {
+      if (isExtension && name === "settings") {
         const failedIndex = recentSelfWrittenSettingsRaw.lastIndexOf(value)
         if (failedIndex !== -1) {
           recentSelfWrittenSettingsRaw.splice(failedIndex, 1)
@@ -87,7 +97,7 @@ const storageAdapter: StateStorage = {
     }
   },
   removeItem: async (name) => {
-    if (name === "settings") {
+    if (isExtension && name === "settings") {
       recentSelfWrittenSettingsRaw.length = 0
     }
     return chromeStorageAdapter.removeItem(name)
@@ -374,19 +384,11 @@ export const claimLegacySiteSettings = (legacySiteId: string, siteInstanceKey: s
 export const subscribeSettings = (listener: (settings: Settings) => void) =>
   useSettingsStore.subscribe((state) => listener(state.settings))
 
-// 构建时注入的平台标识
-declare const __PLATFORM__: "extension" | "userscript"
-
 /**
  * 监听 chrome.storage.onChanged 事件（仅浏览器扩展环境）
  * 当其他上下文（如 Options 页面）更新 settings 时，自动同步到当前 store
  * 实现设置的实时生效
  */
-const isExtension =
-  (typeof __PLATFORM__ === "undefined" || __PLATFORM__ !== "userscript") &&
-  typeof chrome !== "undefined" &&
-  chrome.storage?.onChanged
-
 if (isExtension) {
   // 按 Settings 对象引用缓存规范化串，避免跨上下文同步每次对本地状态重复递归序列化
   const sortedSettingsCache = new WeakMap<Settings, string>()

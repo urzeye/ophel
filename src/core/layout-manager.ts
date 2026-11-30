@@ -1975,8 +1975,22 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
   }
 
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
-    // 主题换肤不改变面板与对话区几何宽度，动画窗口内直接跳过 body 属性变更引起的避让重测
-    if (isThemeTransitionActive()) return
+    // 主题换肤不改变面板与对话区几何宽度，动画窗口内直接跳过 body 的 class/style 变更；
+    // 若期间发生 DOM 结构变更（childList）或非换肤属性变更，标记待处理并在过渡结束后补算
+    if (isThemeTransitionActive()) {
+      if (
+        !this.pendingPanelAvoidanceAfterThemeTransition &&
+        mutations.some(
+          (mutation) =>
+            mutation.type === "childList" ||
+            mutation.target !== document.body ||
+            (mutation.attributeName !== "class" && mutation.attributeName !== "style"),
+        )
+      ) {
+        this.pendingPanelAvoidanceAfterThemeTransition = true
+      }
+      return
+    }
 
     // 选择器可能随 SPA 路由变化（如 ChatGPT 进出 Codex 任务页），路径变了先重建缓存
     if ((window.location?.pathname ?? "") !== this.panelAvoidanceSelectorPathname) {

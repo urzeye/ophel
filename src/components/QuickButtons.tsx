@@ -253,6 +253,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   const [scrollBottomTapId, setScrollBottomTapId] = useState(0)
   const themeTapRef = useRef<HTMLSpanElement | null>(null)
   const prevThemeModeRef = useRef(themeMode)
+  const themeClickExpireAtRef = useRef(0)
   const themeTapRafRef = useRef<number | null>(null)
   const themeTapTimerRef = useRef<number | null>(null)
 
@@ -275,12 +276,15 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     return () => clearTimeout(timer)
   }, [scrollBottomTapId])
 
-  // 在主题模式真正翻转（View Transition 结束后图标太阳/月亮切换）时触发轻倾反馈，
-  // 避免点击瞬间同步重渲染 + key 卸载重建 SVG 抢占快照准备帧
+  // 仅在点击快捷按钮触发主题翻转（View Transition 结束后图标太阳/月亮切换）时触发轻倾反馈，
+  // 避免点击瞬间同步重渲染 + key 卸载重建 SVG 抢占快照准备帧，同时避免首屏深色校准误触倾摆
   useEffect(() => {
     const prevMode = prevThemeModeRef.current
     prevThemeModeRef.current = themeMode
     if (prevMode === undefined || prevMode === themeMode) return
+    const clickExpireAt = themeClickExpireAtRef.current
+    themeClickExpireAtRef.current = 0
+    if (Date.now() > clickExpireAt) return
     if (
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
@@ -868,6 +872,8 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     anchor: handleAnchorClick,
     theme: (e) => {
       e?.stopPropagation()
+      // 3s 有效窗口覆盖 380ms View Transition 及 async-ui 站点，同时避免快速连点回原模式时标记永久残留
+      themeClickExpireAtRef.current = Date.now() + 3000
       const button = e?.currentTarget
       if (button) {
         onThemeToggle?.(getButtonCenter(button))
