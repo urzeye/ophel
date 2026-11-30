@@ -1611,32 +1611,72 @@
 /* ============= Tooltip 样式 ============= */
 .ophel-tooltip {
   /* 反色派生：浅色主题下为深色气泡（沿用主题墨色），深色主题下自动反转为浅色气泡 */
+  box-sizing: border-box;
   background-color: color-mix(in srgb, var(--gh-text, rgb(24, 24, 28)) 94%, transparent);
   color: var(--gh-bg, #ffffff);
-  padding: 4px 8px;
-  border-radius: 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
   font-size: 12px;
-  line-height: 1.35;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
   /* Maximum z-index to escape any stacking context */
   z-index: 2147483647;
   pointer-events: none; /* Don't block mouse */
   white-space: pre-wrap;
   word-wrap: break-word;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
-  border: 1px solid color-mix(in srgb, var(--gh-bg, rgb(255, 255, 255)) 12%, transparent);
-  backdrop-filter: blur(6px);
-  /* Animation */
-  animation: tooltip-fade-in 0.12s ease-out;
+  overflow-wrap: break-word;
+  box-shadow:
+    0 4px 14px -2px rgba(0, 0, 0, 0.22),
+    0 2px 6px -1px rgba(0, 0, 0, 0.12);
+  border: 1px solid color-mix(in srgb, var(--gh-bg, rgb(255, 255, 255)) 14%, transparent);
+  backdrop-filter: blur(8px);
+  /* 测量落位前隐藏且禁动画，消除 (0, 0) 闪现与缩放入场导致的尺寸偏差 */
+  visibility: hidden;
+  opacity: 0;
+  transform: none;
+}
+
+.ophel-tooltip[data-visible="true"] {
+  visibility: visible;
+  opacity: 1;
+  animation: tooltip-fade-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ophel-tooltip[data-placement="top"] {
+  --ophel-tooltip-shift-x: 0px;
+  --ophel-tooltip-shift-y: 4px;
+}
+
+.ophel-tooltip[data-placement="bottom"] {
+  --ophel-tooltip-shift-x: 0px;
+  --ophel-tooltip-shift-y: -4px;
+}
+
+.ophel-tooltip[data-placement="left"] {
+  --ophel-tooltip-shift-x: 4px;
+  --ophel-tooltip-shift-y: 0px;
+}
+
+.ophel-tooltip[data-placement="right"] {
+  --ophel-tooltip-shift-x: -4px;
+  --ophel-tooltip-shift-y: 0px;
+}
+
+.ophel-tooltip[data-visible="true"][data-instant="true"] {
+  animation: none;
 }
 
 @keyframes tooltip-fade-in {
   from {
     opacity: 0;
-    transform: scale(0.96);
+    transform: translate3d(var(--ophel-tooltip-shift-x, 0px), var(--ophel-tooltip-shift-y, 0px), 0)
+      scale(0.97);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 

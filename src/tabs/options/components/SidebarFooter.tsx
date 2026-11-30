@@ -170,6 +170,7 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
           {/* icon 模式下标签隐藏，tooltip 是唯一名称来源；有文字时仅在截断时提示 */}
           <Tooltip
             content={t("themeLight")}
+            placement="top"
             triggerStyle={{ flex: 1 }}
             showOnlyWhenTruncated={themeSegmentState !== "icon"}>
             <button
@@ -183,6 +184,7 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
           </Tooltip>
           <Tooltip
             content={t("themeDark")}
+            placement="top"
             triggerStyle={{ flex: 1 }}
             showOnlyWhenTruncated={themeSegmentState !== "icon"}>
             <button
@@ -196,6 +198,7 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
           </Tooltip>
           <Tooltip
             content={t("themeSystem")}
+            placement="top"
             triggerStyle={{ flex: 1 }}
             showOnlyWhenTruncated={themeSegmentState !== "icon"}>
             <button
@@ -239,7 +242,7 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
         </div>
 
         {/* 右侧更多语言 */}
-        <Tooltip content={t("moreLanguages")}>
+        <Tooltip content={t("moreLanguages")} placement="top">
           <button
             ref={moreBtnRef}
             type="button"

@@ -4,6 +4,8 @@ import type { ConversationManager } from "~core/conversation-manager"
 import { t } from "~utils/i18n"
 import { showToast } from "~utils/toast"
 
+import { Tooltip } from "./ui"
+
 const UNDO_NOTICE_DURATION_MS = 5000
 
 interface CleanupUndoNoticeProps {
@@ -97,37 +99,41 @@ export function ConversationCleanupUndoNotice({
 
   return (
     <div ref={noticeRef} className="gh-sync-review-notice gh-cleanup-undo-notice" role="status">
-      <span className="gh-cleanup-undo-message" title={message}>
-        {message}
-      </span>
-      <button
-        type="button"
-        className="gh-cleanup-undo-action"
-        disabled={disabled}
-        title={hint}
-        aria-describedby={hintId}
-        onClick={() => {
-          if (manager.undoMissingConversationCleanup() > 0)
-            showToast(t("conversationsCleanupRestored"))
-        }}>
-        <span className="gh-cleanup-countdown" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <circle className="gh-cleanup-countdown-track" cx="12" cy="12" r="10" />
-            <circle
-              className="gh-cleanup-countdown-progress"
-              cx="12"
-              cy="12"
-              r="10"
-              pathLength="1"
-              strokeDasharray="1"
-              strokeDashoffset={1 - remainingMs / UNDO_NOTICE_DURATION_MS}
-              transform="rotate(-90 12 12)"
-            />
-          </svg>
-          <span className="gh-cleanup-countdown-seconds">{Math.ceil(remainingMs / 1000)}</span>
-        </span>
-        <span>{t("conversationsCleanupUndo")}</span>
-      </button>
+      <Tooltip
+        content={message}
+        showOnlyWhenTruncated
+        triggerStyle={{ flex: 1, minWidth: 0, display: "block" }}>
+        <span className="gh-cleanup-undo-message">{message}</span>
+      </Tooltip>
+      <Tooltip content={hint} triggerStyle={{ flexShrink: 0 }}>
+        <button
+          type="button"
+          className="gh-cleanup-undo-action"
+          disabled={disabled}
+          aria-describedby={hintId}
+          onClick={() => {
+            if (manager.undoMissingConversationCleanup() > 0)
+              showToast(t("conversationsCleanupRestored"))
+          }}>
+          <span className="gh-cleanup-countdown" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <circle className="gh-cleanup-countdown-track" cx="12" cy="12" r="10" />
+              <circle
+                className="gh-cleanup-countdown-progress"
+                cx="12"
+                cy="12"
+                r="10"
+                pathLength="1"
+                strokeDasharray="1"
+                strokeDashoffset={1 - remainingMs / UNDO_NOTICE_DURATION_MS}
+                transform="rotate(-90 12 12)"
+              />
+            </svg>
+            <span className="gh-cleanup-countdown-seconds">{Math.ceil(remainingMs / 1000)}</span>
+          </span>
+          <span>{t("conversationsCleanupUndo")}</span>
+        </button>
+      </Tooltip>
       <span className="gh-cleanup-undo-hint" id={hintId}>
         {hint}
       </span>

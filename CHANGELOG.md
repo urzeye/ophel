@@ -14,6 +14,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Chat and panel performance** — Reduced repeated page and outline updates during AI replies and stopped background work while the panel is collapsed or Global Search is closed, easing lag in long chats and diagram-heavy pages. (#1094)
 - **Theme switching smoothness** — Shortened theme transitions and paused competing page updates during switching, while applying cross-mode preset changes in one step without stutter or double flashes. (#1095)
 - **Advanced Features Access and Site Pack authorization** — Added a "Strongly Recommended" badge and clearer description to Advanced Features Access, with one-click setup in Site Packs and per-site prompts to avoid repeated site grants and update auto-disabling. (#1096)
+- **Tooltip interactions and positioning** — Tooltips now hide when scrolling lists, stay single-instance and off on touch taps, open away from neighboring controls, and fix dark popup contrast plus misplaced or duplicate hints. (#885, #1097)
 
 ---
 

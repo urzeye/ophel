@@ -1140,6 +1140,7 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
             <>
               <Tooltip
                 content={copySucceeded ? t("copySuccess") : t("copy")}
+                placement="top"
                 triggerStyle={{ flex: "0 0 auto" }}>
                 <button
                   className={`gh-quick-quote-action gh-quick-quote-copy-action${
@@ -1150,7 +1151,10 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
                   {copySucceeded ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
                 </button>
               </Tooltip>
-              <Tooltip content={t("quickQuoteQuoteHint")} triggerStyle={{ flex: "0 0 auto" }}>
+              <Tooltip
+                content={t("quickQuoteQuoteHint")}
+                placement="top"
+                triggerStyle={{ flex: "0 0 auto" }}>
                 <button className="gh-quick-quote-action" onClick={() => void handleQuote()}>
                   <QuoteIcon size={15} />
                   <span>{t("quickQuoteQuote")}</span>
@@ -1165,6 +1169,7 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
             <Tooltip
               key={chain.id}
               content={getChainTooltip(chain)}
+              placement="top"
               showOnlyWhenTruncated={!hasChainExplanation(chain)}
               triggerStyle={{ flex: "0 1 110px", maxWidth: "120px", minWidth: 0 }}>
               <button
@@ -1184,6 +1189,7 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
             <span className="gh-quick-quote-more-wrap">
               <Tooltip
                 content={`${t("floatingToolbarMore")} (${overflowChains.length})`}
+                placement="top"
                 triggerStyle={{ flex: "0 0 auto" }}>
                 <button
                   type="button"
@@ -1203,6 +1209,7 @@ export const QuickQuoteActions: React.FC<QuickQuoteActionsProps> = ({ adapter, p
                     <Tooltip
                       key={chain.id}
                       content={getChainTooltip(chain)}
+                      placement="right"
                       showOnlyWhenTruncated={!hasChainExplanation(chain)}
                       triggerStyle={{ display: "block" }}>
                       <button

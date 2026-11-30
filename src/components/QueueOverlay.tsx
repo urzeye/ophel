@@ -777,10 +777,13 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       activeCount > 0 ? t("queueInQueue", { count: String(activeCount) }) : t("queueQuickAsk")
 
     return createPortal(
-      <Tooltip content={shortcutText || t("queueQuickAsk")}>
+      <Tooltip
+        content={shortcutText || t("queueQuickAsk")}
+        placement="top"
+        triggerClassName="gh-queue-capsule-anchor"
+        triggerStyle={capsuleStyle}>
         <div
           className="gh-queue-capsule gh-interactive"
-          style={capsuleStyle}
           role="button"
           tabIndex={0}
           aria-label={capsuleLabel}

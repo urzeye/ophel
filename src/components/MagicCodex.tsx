@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react"
 
+import { Tooltip } from "~components/ui"
 import { useMagicCodexCollapsed } from "~hooks/useMagicCodexCollapsed"
 import { t } from "~utils/i18n"
 
@@ -78,21 +79,22 @@ export const MagicCodex: React.FC<Props> = ({
         className="gh-magic-codex-collapsed-wrap"
         onClick={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}>
-        <button
-          type="button"
-          className="gh-magic-codex-pill gh-interactive"
-          onClick={handleToggleCollapse}
-          aria-label={t("magicCodexExpand")}
-          title={t("magicCodexExpand")}>
-          <span className="gh-magic-codex-pill-icon" aria-hidden="true">
-            💡
-          </span>
-          <span className="gh-magic-codex-pill-title">{t("magicCodexTitle")}</span>
-          <span className="gh-magic-codex-pill-count">{tips.length}</span>
-          <span className="gh-magic-codex-pill-arrow" aria-hidden="true">
-            ›
-          </span>
-        </button>
+        <Tooltip content={t("magicCodexExpand")}>
+          <button
+            type="button"
+            className="gh-magic-codex-pill gh-interactive"
+            onClick={handleToggleCollapse}
+            aria-label={t("magicCodexExpand")}>
+            <span className="gh-magic-codex-pill-icon" aria-hidden="true">
+              💡
+            </span>
+            <span className="gh-magic-codex-pill-title">{t("magicCodexTitle")}</span>
+            <span className="gh-magic-codex-pill-count">{tips.length}</span>
+            <span className="gh-magic-codex-pill-arrow" aria-hidden="true">
+              ›
+            </span>
+          </button>
+        </Tooltip>
       </div>
     )
   }
@@ -122,8 +124,7 @@ export const MagicCodex: React.FC<Props> = ({
             type="button"
             className="gh-magic-codex-collapse-btn gh-interactive"
             onClick={handleToggleCollapse}
-            aria-label={t("magicCodexCollapse")}
-            title={t("magicCodexCollapse")}>
+            aria-label={t("magicCodexCollapse")}>
             <span>{t("magicCodexCollapse")}</span>
             <span className="gh-magic-codex-collapse-arrow" aria-hidden="true">
               ▴

@@ -2541,7 +2541,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
               const isActive = lvl <= sliderLevel
               return (
-                <Tooltip key={lvl} content={title}>
+                <Tooltip key={lvl} content={title} disabled={levelDragPreview !== null}>
                   <div
                     className={`outline-level-dot ${isActive ? "active" : ""} ${isSliderDisabled ? "disabled" : ""}`}
                     data-level={lvl}

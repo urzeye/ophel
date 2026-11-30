@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from "react"
+import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import type { ReactNode } from "react"
 
@@ -6,15 +6,21 @@ import {
   DEFAULT_TOOLTIP_DELAY_MS,
   DEFAULT_TOOLTIP_MAX_WIDTH,
   FOCUSABLE_SELECTOR,
+  addAriaDescribedBy,
   calculateTooltipPosition,
+  claimActiveTooltip,
   ensureGlobalTooltipStyles,
+  hasTriggerMoved,
   hasTruncatedText,
   isFocusFromWindowRestoration,
   markTooltipHidden,
+  releaseActiveTooltip,
+  removeAriaDescribedBy,
   resolveTooltipPortalContainer,
   shouldSkipTooltipDelay,
   type TooltipCoordinates,
   type TooltipPlacement,
+  type TriggerOrigin,
 } from "~utils/dom-tooltip"
 
 export {
@@ -25,6 +31,7 @@ export {
 export type {
   DomTooltipBinding,
   DomTooltipOptions,
+  ResolvedTooltipPlacement,
   TooltipCoordinates,
   TooltipPlacement,
   TooltipPositionOptions,
@@ -57,8 +64,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   disabled = false,
 }) => {
   const [isVisible, setIsVisible] = useState(false)
-  const [position, setPosition] = useState<TooltipCoordinates>({ top: 0, left: 0 })
-  const [isMeasuring, setIsMeasuring] = useState(false)
+  const [position, setPosition] = useState<TooltipCoordinates | null>(null)
   const [hasPendingTimer, setHasPendingTimer] = useState(false)
   const [portalContainer, setPortalContainer] = useState<Element | DocumentFragment | null>(null)
 
@@ -67,38 +73,81 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isHoveringRef = useRef(false)
   const isVisibleRef = useRef(false)
+  const openedInstantlyRef = useRef(false)
+  const triggerOriginRef = useRef<TriggerOrigin | null>(null)
   const tooltipId = useId()
 
-  const hideTooltip = useCallback(() => {
-    isHoveringRef.current = false
-    // 只在 tooltip 真实显示过时记录关闭时间，避免未显示的 hover 污染免延迟窗口
+  const hasContent =
+    content !== null &&
+    content !== undefined &&
+    content !== false &&
+    (typeof content !== "string" || content.length > 0)
+
+  const dismissActiveRef = useRef<() => void>(() => {})
+
+  const dismissTooltip = useCallback((recordHiddenAt: boolean, clearHover = true) => {
+    if (clearHover) {
+      isHoveringRef.current = false
+    }
+    // 只在 tooltip 真实显示过且属于移开/失焦切出时记录关闭时间，避免点击/滚动/取消污染免延迟窗口
     if (isVisibleRef.current) {
       isVisibleRef.current = false
-      markTooltipHidden()
+      if (recordHiddenAt) {
+        markTooltipHidden()
+      }
     }
     if (timerRef.current) {
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
+    triggerOriginRef.current = null
+    openedInstantlyRef.current = false
+    releaseActiveTooltip(dismissActiveRef.current)
     setIsVisible(false)
-    setIsMeasuring(false)
+    setPosition(null)
     setHasPendingTimer(false)
   }, [])
 
+  const dismissImmediately = useCallback(() => {
+    dismissTooltip(false)
+  }, [dismissTooltip])
+
+  const hideWithSweepWindow = useCallback(() => {
+    dismissTooltip(true)
+  }, [dismissTooltip])
+
+  dismissActiveRef.current = dismissImmediately
+
   const scheduleShow = useCallback(() => {
-    const effectiveDelay = shouldSkipTooltipDelay() ? 0 : delay
+    const trigger = triggerRef.current
+    if (!trigger) return
+
+    const rect = trigger.getBoundingClientRect()
+    if (rect.width === 0 && rect.height === 0) return
+
+    const instant = shouldSkipTooltipDelay()
+    const effectiveDelay = instant ? 0 : delay
     if (timerRef.current) {
       clearTimeout(timerRef.current)
     }
+    triggerOriginRef.current = { top: rect.top, left: rect.left }
+    openedInstantlyRef.current = instant
     setHasPendingTimer(true)
     timerRef.current = setTimeout(() => {
       timerRef.current = null
       setHasPendingTimer(false)
-      // 二次检查：timer 到期时确认页面仍在前台且仍在 hover/focus 状态
-      if (!document.hidden && isHoveringRef.current) {
+      const currentTrigger = triggerRef.current
+      // 二次检查：timer 到期时确认页面仍在前台、触发器仍在文档内且仍在 hover/focus 状态
+      if (!document.hidden && isHoveringRef.current && currentTrigger?.isConnected) {
+        const currentRect = currentTrigger.getBoundingClientRect()
+        if (currentRect.width === 0 && currentRect.height === 0) {
+          triggerOriginRef.current = null
+          return
+        }
+        claimActiveTooltip(dismissActiveRef.current)
         isVisibleRef.current = true
+        setPosition(null)
         setIsVisible(true)
-        setIsMeasuring(true)
       }
     }, effectiveDelay)
   }, [delay])
@@ -112,16 +161,28 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   const showTooltip = useCallback(() => {
     isHoveringRef.current = true
-    if (disabled) return
+    if (disabled || !hasContent) return
     if (!passesTruncationGate()) return
     scheduleShow()
-  }, [disabled, passesTruncationGate, scheduleShow])
+  }, [disabled, hasContent, passesTruncationGate, scheduleShow])
+
+  const showTooltipFromPointer = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      // 触屏点按会派发 pointerType="touch"，不显示悬停提示以免点按后常驻遮挡
+      if (event.pointerType === "touch") return
+      showTooltip()
+    },
+    [showTooltip],
+  )
 
   // 针对切标签页/窗口回来时浏览器自动恢复焦点的场景，
   // 屏蔽由页面恢复焦点触发的 showTooltip（非用户主动键盘导航）
   const showTooltipFromFocus = useCallback(
-    (event: React.FocusEvent) => {
+    (event: React.FocusEvent<HTMLDivElement>) => {
       if (isFocusFromWindowRestoration()) return
+      // 嵌套 Tooltip 场景（如大纲行内含收藏/复制按钮）：焦点落在内层触发器时外层不抢弹
+      const closestTrigger = (event.target as Element | null)?.closest?.(".ophel-tooltip-trigger")
+      if (closestTrigger && closestTrigger !== triggerRef.current) return
       // 弹窗关闭后程序化恢复焦点（如设置弹窗把焦点还给设置按钮）不匹配
       // :focus-visible；仅键盘导航聚焦时才通过 focus 显示 tooltip，
       // 避免鼠标操作链路下 tooltip 凭空出现
@@ -132,14 +193,38 @@ export const Tooltip: React.FC<TooltipProps> = ({
   )
 
   const updatePosition = useCallback(() => {
-    const triggerRect = triggerRef.current?.getBoundingClientRect()
-    const tooltipRect = tooltipRef.current?.getBoundingClientRect()
-    if (!triggerRect || !tooltipRect) return
+    const trigger = triggerRef.current
+    const tooltip = tooltipRef.current
+    if (!trigger || !tooltip) return
 
-    setPosition(
-      calculateTooltipPosition(triggerRect, tooltipRect, { preferredPlacement: placement }),
+    if (!trigger.isConnected) {
+      dismissImmediately()
+      return
+    }
+
+    const triggerRect = trigger.getBoundingClientRect()
+    if (triggerRect.width === 0 && triggerRect.height === 0) {
+      dismissImmediately()
+      return
+    }
+
+    // 先移回 (0, 0) 再测量，避免旧坐标贴近右边缘时气泡被提前挤压换行
+    tooltip.style.top = "0px"
+    tooltip.style.left = "0px"
+    const tooltipRect = tooltip.getBoundingClientRect()
+    const next = calculateTooltipPosition(triggerRect, tooltipRect, {
+      preferredPlacement: placement,
+    })
+    tooltip.style.top = `${next.top}px`
+    tooltip.style.left = `${next.left}px`
+
+    triggerOriginRef.current = { top: triggerRect.top, left: triggerRect.left }
+    setPosition((prev) =>
+      prev && prev.top === next.top && prev.left === next.left && prev.placement === next.placement
+        ? prev
+        : next,
     )
-  }, [placement])
+  }, [dismissImmediately, placement])
 
   useEffect(() => {
     if (triggerRef.current) {
@@ -149,120 +234,124 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
   }, [])
 
+  const isTooltipRendered = isVisible && hasContent && Boolean(portalContainer)
+
+  // 在浏览器首帧绘制前同步测量并落位，消除 (0, 0) 闪现与缩放入场造成的测量偏差
+  useLayoutEffect(() => {
+    if (!isTooltipRendered) return
+    updatePosition()
+  }, [content, isTooltipRendered, updatePosition])
+
   useEffect(() => {
-    if ((isVisible || isMeasuring) && triggerRef.current) {
-      updatePosition()
-      if (isMeasuring) {
-        setIsMeasuring(false)
+    if (!hasPendingTimer && !isTooltipRendered) return
+
+    const handleScroll = () => {
+      const trigger = triggerRef.current
+      const origin = triggerOriginRef.current
+      // 仅当触发器自身相对视口发生位移时隐藏（如滚动列表/页面）；
+      // 宿主页流式输出自动滚动时固定面板上的按钮未移动，不误关也不触发重绘
+      if (!trigger || !origin || hasTriggerMoved(trigger, origin)) {
+        dismissImmediately()
       }
     }
-  }, [content, isMeasuring, isVisible, updatePosition])
 
-  useEffect(() => {
-    if (!(isVisible || isMeasuring)) return
-
-    const handleWindowChange = () => {
-      updatePosition()
+    const handleResize = () => {
+      if (isTooltipRendered) {
+        updatePosition()
+      } else {
+        handleScroll()
+      }
     }
-
-    window.addEventListener("scroll", handleWindowChange, true)
-    window.addEventListener("resize", handleWindowChange)
-
-    return () => {
-      window.removeEventListener("scroll", handleWindowChange, true)
-      window.removeEventListener("resize", handleWindowChange)
-    }
-  }, [isMeasuring, isVisible, updatePosition])
-
-  // 只在有 pending timer 或 tooltip 可见时才注册监听器，避免多实例常驻导致不必要开销
-  useEffect(() => {
-    if (!hasPendingTimer && !isVisible && !isMeasuring) return
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
-        hideTooltip()
+        dismissImmediately()
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        hideTooltip()
+        dismissImmediately()
       }
     }
 
-    window.addEventListener("blur", hideTooltip)
+    window.addEventListener("scroll", handleScroll, true)
+    window.addEventListener("resize", handleResize)
+    window.addEventListener("blur", dismissImmediately)
     window.addEventListener("keydown", handleKeyDown)
     document.addEventListener("visibilitychange", handleVisibilityChange)
 
     return () => {
-      window.removeEventListener("blur", hideTooltip)
+      window.removeEventListener("scroll", handleScroll, true)
+      window.removeEventListener("resize", handleResize)
+      window.removeEventListener("blur", dismissImmediately)
       window.removeEventListener("keydown", handleKeyDown)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
-  }, [hasPendingTimer, hideTooltip, isMeasuring, isVisible])
+  }, [dismissImmediately, hasPendingTimer, isTooltipRendered, updatePosition])
 
   useEffect(() => {
+    const dismissOnUnmount = dismissActiveRef.current
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
+      releaseActiveTooltip(dismissOnUnmount)
     }
   }, [])
 
-  // 与 DOM tooltip 路径对齐：可见时把浮层 id 关联到实际可聚焦元素，
-  // 让读屏器能感知提示内容；不可见时移除，避免悬空引用
+  // 与 DOM tooltip 路径对齐：可见时把浮层 id 附加到实际可聚焦元素的 aria-describedby，
+  // 保留原有引用不覆盖；不可见时仅移除自身 id
   useEffect(() => {
     const trigger = triggerRef.current
-    if (!trigger) return
+    if (!trigger || !isTooltipRendered) return
 
     const focusable = trigger.matches(FOCUSABLE_SELECTOR)
       ? trigger
       : trigger.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
     const target = focusable ?? trigger
 
-    if (isVisible) {
-      target.setAttribute("aria-describedby", tooltipId)
-    } else {
-      target.removeAttribute("aria-describedby")
-    }
+    addAriaDescribedBy(target, tooltipId)
 
     return () => {
-      target.removeAttribute("aria-describedby")
+      removeAriaDescribedBy(target, tooltipId)
     }
-  }, [isVisible, tooltipId])
+  }, [isTooltipRendered, tooltipId])
 
   useEffect(() => {
-    if (disabled) {
-      hideTooltip()
-    } else if (isHoveringRef.current && passesTruncationGate()) {
+    if (disabled || !hasContent) {
+      dismissTooltip(false, false)
+    } else if (isHoveringRef.current && !isVisibleRef.current && passesTruncationGate()) {
       scheduleShow()
     }
-  }, [disabled, hideTooltip, passesTruncationGate, scheduleShow])
+  }, [disabled, dismissTooltip, hasContent, passesTruncationGate, scheduleShow])
 
   return (
     <div
       ref={triggerRef}
       className={`ophel-tooltip-trigger ${className} ${triggerClassName}`}
-      onMouseEnter={showTooltip}
-      onMouseLeave={hideTooltip}
+      onPointerEnter={showTooltipFromPointer}
+      onPointerLeave={hideWithSweepWindow}
       onFocus={showTooltipFromFocus}
-      onBlur={hideTooltip}
-      onClick={hideTooltip}
-      onPointerDown={hideTooltip}
+      onBlur={hideWithSweepWindow}
+      onClick={dismissImmediately}
+      onPointerDown={dismissImmediately}
       style={{ display: "inline-flex", ...triggerStyle }}>
       {children}
-      {isVisible &&
-        content &&
+      {isTooltipRendered &&
         portalContainer &&
         createPortal(
           <div
             ref={tooltipRef}
             id={tooltipId}
+            role="tooltip"
             className="ophel-tooltip"
+            data-placement={position?.placement}
+            data-visible={position ? "true" : undefined}
+            data-instant={openedInstantlyRef.current ? "true" : undefined}
             style={{
               position: "fixed",
-              top: position.top,
-              left: position.left,
+              top: position?.top ?? 0,
+              left: position?.left ?? 0,
               maxWidth: maxWidth,
-              opacity: isMeasuring ? 0 : 1,
             }}>
             {content}
           </div>,
