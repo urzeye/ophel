@@ -126,6 +126,15 @@ export const pt = {
   sitePacksPermissionDenied:
     'O acesso aos sites para "{name}" não foi concedido, então o pacote permanece desativado.',
   sitePacksPermissionReviewTitle: "Reautorizar pacotes restaurados",
+  sitePacksPermissionAllUrlsHint:
+    "Evite solicitações por site ao instalar pacotes e impeça o navegador de desativar o Ophel automaticamente quando atualizações adicionarem novos sites.",
+  sitePacksPermissionAllowAll: "Conceder acesso a todos os sites",
+  sitePacksPermissionAllUrlsCancelled:
+    "Acesso a todos os sites não concedido. Você ainda pode clicar em Aceitar acima apenas para este site.",
+  sitePacksAllUrlsBannerDesc:
+    "Instale pacotes de site e domínios personalizados sem solicitações por site e evite que o navegador desative o Ophel quando atualizações adicionarem novos sites.",
+  sitePacksEnableAdvancedAccess: "Ativar agora",
+  sitePacksAuthorizeAllAction: "Ativar acesso avançado (Todos)",
   sitePacksInvalidFile: "Este arquivo JSON não é um SitePack válido.",
   sitePacksValidationErrorsTitle: "Detalhes da validação",
   sitePacksStoredIssuesTitle: "Problemas dos pacotes armazenados",
@@ -214,9 +223,10 @@ export const pt = {
     "Você pode alterar ou revogar o acesso em Sites → Ophel Atlas. Depois volte ao Ophel e clique em “Atualizar status”.",
   safariWebsiteAccessScopeHint:
     "Aqui é verificado apenas o acesso a todos os sites. Os sites permitidos individualmente continuam disponíveis mesmo sem acesso a todos os sites.",
+  permissionStronglyRecommended: "Altamente recomendado",
   permissionWebdavAccess: "Acesso a Recursos Avançados",
   permissionWebdavAccessDesc:
-    "Permitir que o Ophel acesse recursos entre sites para sincronização WebDAV, remoção de marcas d'água em imagens de IA, exportação de imagens e anexos das conversas e execução de Site Packs sem solicitações por site.",
+    "Permitir que o Ophel acesse recursos entre sites para sincronização WebDAV, remoção de marcas d'água, exportação de imagens e anexos, Site Packs sem solicitações por site e evitar a desativação automática quando atualizações adicionam novos sites.",
 
   // Required permissions
   permissionStorage: "Armazenamento",
@@ -1458,7 +1468,8 @@ export const pt = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "Acesso a Tudo",
-  permAllUrlsDesc: "Para WebDAV e remover marcas d'água.",
+  permAllUrlsDesc:
+    "Usado para sincronização WebDAV, remoção de marcas d'água, exportação de imagens/anexos, Site Packs sem solicitações por site e para evitar a desativação automática ao atualizar.",
   permWebdavTitle: "Acesso à Rede",
   permWebdavDesc: "Sincro WebDAV precisa ver seu servidor. Você poderá usar backups após aceitar.",
   permTabsTitle: "Abas",
@@ -1475,7 +1486,8 @@ export const pt = {
   permissionDenied: "Negado",
   revokeConfirmDefault: "Remover permissão? Algumas coisas vão parar de funcionar.",
   revokeConfirmNotifications: "Sem avisos? Desligará [Notificações].",
-  revokeConfirmWebdav: "Remover acesso avançado? Falharão [Marcas d'água] e [WebDAV].",
+  revokeConfirmWebdav:
+    "Remover acesso avançado? [Marcas d'água] e [WebDAV] serão desativados, e os Site Packs instalados poderão exigir autorização por site.",
   warning: "Aviso",
   windowClosing: "Fechando...",
   allow: "Aceitar",

@@ -125,6 +125,15 @@ export const en = {
   sitePacksPermissionDenied:
     'Site access for "{name}" was not granted, so the pack remains disabled.',
   sitePacksPermissionReviewTitle: "Reauthorize restored site packs",
+  sitePacksPermissionAllUrlsHint:
+    "Skip per-site prompts when installing Site Packs and prevent the browser from auto-disabling Ophel when updates add new sites.",
+  sitePacksPermissionAllowAll: "Grant access to all sites",
+  sitePacksPermissionAllUrlsCancelled:
+    "All-sites access was not granted. You can still click Allow above for this site only.",
+  sitePacksAllUrlsBannerDesc:
+    "Install Site Packs and custom origins without per-site prompts, and prevent the browser from auto-disabling Ophel when updates add new sites.",
+  sitePacksEnableAdvancedAccess: "Enable now",
+  sitePacksAuthorizeAllAction: "Enable Advanced Access (All)",
   sitePacksInvalidFile: "This JSON file is not a valid SitePack.",
   sitePacksValidationErrorsTitle: "Validation details",
   sitePacksStoredIssuesTitle: "Stored pack issues",
@@ -212,9 +221,10 @@ export const en = {
     "You can change or revoke access under Websites → Ophel Atlas. Then return to Ophel and click “Refresh Status”.",
   safariWebsiteAccessScopeHint:
     "This checks access to all websites only. Individually allowed websites remain available even without access to all websites.",
+  permissionStronglyRecommended: "Strongly Recommended",
   permissionWebdavAccess: "Advanced Features Access",
   permissionWebdavAccessDesc:
-    "Allow Ophel to access resources across sites for WebDAV sync, AI image watermark removal, exporting images and attachments from conversations, and running Site Packs without per-site prompts.",
+    "Allow Ophel to access resources across sites for WebDAV sync, AI image watermark removal, exporting images and attachments, running Site Packs without per-site prompts, and preventing browser auto-disabling when updates add new sites.",
 
   // Required permissions
   permissionStorage: "Storage",
@@ -1534,7 +1544,8 @@ export const en = {
 
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "All Sites Access Required",
-  permAllUrlsDesc: "Required for WebDAV sync and removing AI image watermarks.",
+  permAllUrlsDesc:
+    "Used for WebDAV sync, AI image watermark removal, exporting images/attachments, running Site Packs without per-site prompts, and avoiding browser auto-disabling when updates add new sites.",
   permWebdavTitle: "Network Access Required",
   permWebdavDesc:
     "WebDAV sync needs access to your server. Backup and restore will be available after authorization.",
@@ -1556,7 +1567,7 @@ export const en = {
   revokeConfirmNotifications:
     "Revoke notification permission?\n\nThe [Desktop Notification] feature will be automatically disabled. You will need to re-authorize to use it again.",
   revokeConfirmWebdav:
-    "Revoke advanced access permission?\n\n[Watermark Removal] and [WebDAV Sync] features will be automatically disabled. You will need to re-authorize to use them again.",
+    "Revoke advanced access permission?\n\n[Watermark Removal] and [WebDAV Sync] features will be automatically disabled, and installed Site Packs may require per-site reauthorization. You will need to re-authorize to use them again.",
   warning: "Warning",
   windowClosing: "Window closing...",
   allow: "Allow",

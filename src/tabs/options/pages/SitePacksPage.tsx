@@ -16,6 +16,7 @@ import type { SitePackManifest } from "~adapters/declarative/types"
 import { SITE_PACK_MAX_BYTES, type SitePackValidationError } from "~adapters/declarative/validate"
 import {
   CheckIcon,
+  ClearIcon,
   DeleteIcon,
   EditIcon,
   ExternalLinkIcon,
@@ -24,6 +25,7 @@ import {
   InfoIcon,
   PuzzleIcon,
   RefreshIcon,
+  ShieldCheckIcon,
   SitePacksIcon,
   SlidersHorizontalIcon,
 } from "~components/icons"
@@ -79,6 +81,7 @@ import { getBuiltinSiteEntryUrls } from "~tabs/options/builtin-sites-list"
 import { PageTitle, TabGroup } from "~tabs/options/components"
 import { formatDateTime } from "~utils/format"
 import { getCurrentLang, getCurrentLocale, subscribeI18nChanges, t } from "~utils/i18n"
+import { MSG_CHECK_PERMISSIONS, MSG_REQUEST_PERMISSIONS, sendToBackground } from "~utils/messaging"
 import { scrollWithinSettingsContent } from "~utils/settings-scroll"
 import { showToast } from "~utils/toast"
 
@@ -97,6 +100,7 @@ const getSitePackGuideUrl = (lang: string): string =>
   lang.startsWith("zh") ? SITE_PACK_GUIDE_URL_ZH : SITE_PACK_GUIDE_URL_EN
 
 const ERROR_TOAST_DURATION = 3500
+const SITE_PACKS_ALL_URLS_BANNER_DISMISSED_KEY = "ophel:sitepacks-all-urls-banner-dismissed"
 
 // 元信息行里可截断的匹配规则：Tooltip 触发层默认按全文撑宽，限制在行宽内省略号才会生效
 interface SiteEntry {
@@ -460,6 +464,21 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
   const configuredRegistrySource = settings.remoteConfig?.registrySourceUrl ?? ""
   const [registrySourceInput, setRegistrySourceInput] = useState(configuredRegistrySource)
   const [registrySourceError, setRegistrySourceError] = useState<string | null>(null)
+  const canRequestAllUrls =
+    platform.hasCapability("permissions") &&
+    !platform.hasCapability("browserManagedHostPermissions")
+  const isExtensionPage = typeof chrome !== "undefined" && typeof chrome.permissions !== "undefined"
+  const [hasAllUrlsPermission, setHasAllUrlsPermission] = useState<boolean | null>(null)
+  const [isRequestingAllUrls, setIsRequestingAllUrls] = useState(false)
+  const [isAllUrlsBannerDismissed, setIsAllUrlsBannerDismissed] = useState(() => {
+    try {
+      return window.sessionStorage.getItem(SITE_PACKS_ALL_URLS_BANNER_DISMISSED_KEY) === "1"
+    } catch {
+      return false
+    }
+  })
+  const allUrlsCheckIdRef = useRef(0)
+  const previousAllUrlsPermissionRef = useRef<boolean | null>(null)
 
   const beginBusy = useCallback((key: string): boolean => {
     const current = busyKeysRef.current
@@ -696,14 +715,117 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
     [syncRuntimeStatus],
   )
 
+  const checkAllUrlsPermission = useCallback(async (): Promise<boolean | null> => {
+    if (!canRequestAllUrls) {
+      setHasAllUrlsPermission(null)
+      return null
+    }
+    const checkId = ++allUrlsCheckIdRef.current
+    try {
+      let granted: boolean
+      if (isExtensionPage) {
+        granted = await chrome.permissions.contains({ origins: ["<all_urls>"] })
+      } else {
+        const response = await sendToBackground({
+          type: MSG_CHECK_PERMISSIONS,
+          origins: ["<all_urls>"],
+        })
+        if (!response.success || typeof response.hasPermission !== "boolean") {
+          return null
+        }
+        granted = response.hasPermission
+      }
+      if (checkId !== allUrlsCheckIdRef.current) return null
+      const wasMissing = previousAllUrlsPermissionRef.current === false
+      previousAllUrlsPermissionRef.current = granted
+      setHasAllUrlsPermission(granted)
+      if (wasMissing && granted) {
+        void Promise.all([loadInstalledPacks(), loadRuntimeStatus()])
+      }
+      return granted
+    } catch (error) {
+      console.warn("[Ophel] Failed to check all-sites permission in SitePacksPage:", error)
+      return null
+    }
+  }, [canRequestAllUrls, isExtensionPage, loadInstalledPacks, loadRuntimeStatus])
+
+  const handleEnableAllUrls = useCallback(async () => {
+    if (!canRequestAllUrls || isRequestingAllUrls) return
+    setIsRequestingAllUrls(true)
+    try {
+      if (isExtensionPage) {
+        const granted = await chrome.permissions.request({ origins: ["<all_urls>"] })
+        await checkAllUrlsPermission()
+        if (granted) {
+          await Promise.all([loadInstalledPacks(), loadRuntimeStatus()])
+          notify(t("permissionGranted"))
+        }
+      } else {
+        await sendToBackground({
+          type: MSG_REQUEST_PERMISSIONS,
+          permType: "allUrls",
+          origins: ["<all_urls>"],
+        })
+        notify(t("permissionRequestToast"))
+      }
+    } catch (error) {
+      console.warn("[Ophel] Failed to request all-sites permission from SitePacksPage:", error)
+      notifyError(t("operationFailed"))
+    } finally {
+      setIsRequestingAllUrls(false)
+    }
+  }, [
+    canRequestAllUrls,
+    checkAllUrlsPermission,
+    isExtensionPage,
+    isRequestingAllUrls,
+    loadInstalledPacks,
+    loadRuntimeStatus,
+  ])
+
+  const handleDismissAllUrlsBanner = () => {
+    setIsAllUrlsBannerDismissed(true)
+    try {
+      window.sessionStorage.setItem(SITE_PACKS_ALL_URLS_BANNER_DISMISSED_KEY, "1")
+    } catch {
+      // sessionStorage 不可用时仅在当前组件生命周期内隐藏
+    }
+  }
+
   useEffect(() => {
     void Promise.all([
       loadInstalledPacks(true),
       loadOriginBindings(true),
       loadRegistryState(true),
       loadRuntimeStatus(true),
+      checkAllUrlsPermission(),
     ])
-  }, [loadInstalledPacks, loadOriginBindings, loadRegistryState, loadRuntimeStatus])
+  }, [
+    checkAllUrlsPermission,
+    loadInstalledPacks,
+    loadOriginBindings,
+    loadRegistryState,
+    loadRuntimeStatus,
+  ])
+
+  useEffect(() => {
+    if (!canRequestAllUrls) return
+    const refresh = () => void checkAllUrlsPermission()
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refresh()
+    }
+    window.addEventListener("focus", refresh)
+    document.addEventListener("visibilitychange", onVisible)
+    const permissionEvents = (
+      isExtensionPage ? [chrome.permissions.onAdded, chrome.permissions.onRemoved] : []
+    ) as Array<typeof chrome.permissions.onAdded & { removeListener(listener: () => void): void }>
+    permissionEvents.forEach((event) => event.addListener(refresh))
+    return () => {
+      window.removeEventListener("focus", refresh)
+      document.removeEventListener("visibilitychange", onVisible)
+      permissionEvents.forEach((event) => event.removeListener(refresh))
+    }
+  }, [canRequestAllUrls, checkAllUrlsPermission, isExtensionPage])
 
   useEffect(() => {
     setRegistrySourceInput(configuredRegistrySource)
@@ -848,6 +970,7 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
         if (moveFrom) await packManager.removeOriginBinding(moveFrom)
         await syncRuntimeStatus()
         await loadOriginBindings()
+        void checkAllUrlsPermission()
       } catch (error) {
         if (!wroteNewBinding) throw error
         // 新绑定写入后的任何失败统一回滚：恢复原值（或删除）；迁移场景同时还原旧域名绑定
@@ -921,6 +1044,7 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
       try {
         await syncRuntimeStatus()
         await loadOriginBindings()
+        void checkAllUrlsPermission()
       } catch (error) {
         await rollbackOriginBinding(origin, previousBinding, error)
       }
@@ -966,6 +1090,7 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
           deniedPacks.push(pack)
         }
         await syncRuntimeStatus()
+        void checkAllUrlsPermission()
         return deniedPacks
       } catch (error) {
         await rollbackRuntimeActivation(
@@ -974,7 +1099,7 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
         )
       }
     },
-    [packManager, rollbackRuntimeActivation, syncRuntimeStatus],
+    [checkAllUrlsPermission, packManager, rollbackRuntimeActivation, syncRuntimeStatus],
   )
 
   const handleToggleEnabled = async (pack: InstalledSitePack) => {
@@ -1023,7 +1148,7 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
         reportPermissionDenied(pack)
         return
       }
-      await Promise.all([loadInstalledPacks(), syncRuntimeStatus()])
+      await Promise.all([loadInstalledPacks(), syncRuntimeStatus(), checkAllUrlsPermission()])
       notify(t("permissionGranted"))
     } catch (error) {
       await Promise.all([loadInstalledPacks(), loadRuntimeStatus()])
@@ -2042,16 +2167,65 @@ const SitePacksPage: React.FC<SitePacksPageProps> = ({ initialTab }) => {
                     type="button"
                     size="sm"
                     variant="primary"
-                    disabled={isPackBusy(pack.manifest.id)}
+                    disabled={isPackBusy(pack.manifest.id) || isRequestingAllUrls}
                     onClick={() => void handleReauthorizePack(pack)}>
                     {`${t("allow")}: ${name}`}
                   </Button>
                 )
               })}
+              {canRequestAllUrls && hasAllUrlsPermission === false && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={isRequestingAllUrls}
+                  onClick={() => void handleEnableAllUrls()}>
+                  {isRequestingAllUrls ? t("refreshing") : t("sitePacksAuthorizeAllAction")}
+                </Button>
+              )}
             </div>
           </div>
         </div>
       )}
+
+      {canRequestAllUrls &&
+        hasAllUrlsPermission === false &&
+        !isAllUrlsBannerDismissed &&
+        permissionReviewPacks.length === 0 &&
+        (activeTab === SITE_PACKS_TAB_IDS.UPDATES || activeTab === SITE_PACKS_TAB_IDS.ORIGINS) && (
+          <div
+            className="settings-pack-notice"
+            role="region"
+            aria-label={t("permissionWebdavAccess")}>
+            <ShieldCheckIcon size={16} />
+            <div className="settings-pack-notice-body">
+              <div className="settings-pack-notice-header">
+                <strong>{t("permissionWebdavAccess")}</strong>
+                <span className="settings-perm-recommended-badge">
+                  {t("permissionStronglyRecommended")}
+                </span>
+              </div>
+              <p className="settings-pack-notice-desc">{t("sitePacksAllUrlsBannerDesc")}</p>
+              <div className="settings-pack-notice-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={isRequestingAllUrls}
+                  onClick={() => void handleEnableAllUrls()}>
+                  {isRequestingAllUrls ? t("refreshing") : t("sitePacksEnableAdvancedAccess")}
+                </Button>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="settings-pack-notice-dismiss"
+              aria-label={t("close")}
+              onClick={handleDismissAllUrlsBanner}>
+              <ClearIcon size={14} />
+            </button>
+          </div>
+        )}
 
       {activeTab === SITE_PACKS_TAB_IDS.BUILTIN && (
         <section className="settings-card">

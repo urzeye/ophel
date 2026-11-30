@@ -125,6 +125,15 @@ export const it = {
   sitePacksPermissionDenied:
     'L\'accesso ai siti per "{name}" non è stato concesso, quindi il pacchetto rimane disattivato.',
   sitePacksPermissionReviewTitle: "Riautorizza i pacchetti ripristinati",
+  sitePacksPermissionAllUrlsHint:
+    "Evita richieste per singolo sito quando installi pacchetti e impedisce al browser di disattivare automaticamente Ophel quando gli aggiornamenti aggiungono nuovi siti.",
+  sitePacksPermissionAllowAll: "Consenti l'accesso a tutti i siti",
+  sitePacksPermissionAllUrlsCancelled:
+    "Accesso a tutti i siti non concesso. Puoi comunque cliccare Consenti sopra solo per questo sito.",
+  sitePacksAllUrlsBannerDesc:
+    "Installa Site Pack e siti personalizzati senza richieste per sito e impedisci al browser di disattivare Ophel quando gli aggiornamenti aggiungono nuovi siti.",
+  sitePacksEnableAdvancedAccess: "Attiva ora",
+  sitePacksAuthorizeAllAction: "Attiva accesso avanzato (Tutti)",
   sitePacksInvalidFile: "Questo file JSON non è un SitePack valido.",
   sitePacksValidationErrorsTitle: "Dettagli della convalida",
   sitePacksStoredIssuesTitle: "Problemi dei pacchetti salvati",
@@ -217,9 +226,10 @@ export const it = {
     "Puoi modificare o revocare l’accesso in Siti web → Ophel Atlas. Poi torna a Ophel e fai clic su “Aggiorna stato”.",
   safariWebsiteAccessScopeHint:
     "Qui viene verificato solo l’accesso a tutti i siti. I siti autorizzati singolarmente restano disponibili anche senza l’accesso a tutti i siti.",
+  permissionStronglyRecommended: "Altamente consigliato",
   permissionWebdavAccess: "Accesso alle funzionalità avanzate",
   permissionWebdavAccessDesc:
-    "Consenti a Ophel di accedere alle risorse tra siti per la sincronizzazione WebDAV, la rimozione della filigrana dalle immagini AI, l'esportazione di immagini e allegati dalle conversazioni e l'esecuzione dei Site Pack senza richieste per sito.",
+    "Consenti a Ophel di accedere alle risorse tra siti per la sincronizzazione WebDAV, la rimozione della filigrana, l'esportazione di immagini e allegati, i Site Pack senza richieste per sito e per evitare la disattivazione automatica agli aggiornamenti con nuovi siti.",
 
   // Required permissions
   permissionStorage: "Archiviazione",
@@ -1592,7 +1602,7 @@ export const it = {
   // ======== Permission Request Dialog ========
   permAllUrlsTitle: "È richiesto l'accesso a tutti i siti",
   permAllUrlsDesc:
-    "Richiesto per la sincronizzazione WebDAV e la rimozione delle filigrane delle immagini AI.",
+    "Utilizzato per la sincronizzazione WebDAV, la rimozione della filigrana, l'esportazione di immagini/allegati, i Site Pack senza richieste per sito e per evitare la disattivazione automatica dopo gli aggiornamenti.",
   permWebdavTitle: "Accesso alla rete richiesto",
   permWebdavDesc:
     "La sincronizzazione WebDAV richiede l'accesso al tuo server. Il backup e il ripristino saranno disponibili previa autorizzazione.",
@@ -1617,7 +1627,7 @@ export const it = {
   revokeConfirmNotifications:
     "Revocare l'autorizzazione alla notifica?\n\nLa funzione [Desktop Notification] verrà automaticamente disabilitata. Dovrai riautorizzarlo per utilizzarlo di nuovo.",
   revokeConfirmWebdav:
-    "Revocare il permesso di accesso avanzato?\n\nLe funzioni [Watermark Removal] e [WebDAV Sync] verranno automaticamente disabilitate. Dovrai autorizzare nuovamente per utilizzarli nuovamente.",
+    "Revocare il permesso di accesso avanzato?\n\nLe funzioni [Watermark Removal] e [WebDAV Sync] verranno automaticamente disabilitate e i Site Pack installati potrebbero richiedere la riautorizzazione per singolo sito.",
   warning: "Avvertimento",
   windowClosing: "Chiusura finestra...",
   allow: "Consenti",

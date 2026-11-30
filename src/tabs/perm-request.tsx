@@ -109,12 +109,15 @@ const readPermissionRequestConfig = (): PermissionRequestConfig => {
 const PermissionRequestPage: React.FC = () => {
   const [status, setStatus] = useState<"pending" | "granted" | "denied">("pending")
   const [config] = useState(readPermissionRequestConfig)
-  const [checking, setChecking] = useState(false)
+  const [requestingScope, setRequestingScope] = useState<"default" | "allUrls" | null>(null)
   const [checkFailed, setCheckFailed] = useState(false)
+  const [allUrlsDeclined, setAllUrlsDeclined] = useState(false)
+  const checking = requestingScope !== null
+  const browserManagedHostPermissions = platform.hasCapability("browserManagedHostPermissions")
   const browserManagedRequest =
-    platform.hasCapability("browserManagedHostPermissions") &&
-    (config.type === "allUrls" || config.type === "webdavOrigin")
+    browserManagedHostPermissions && (config.type === "allUrls" || config.type === "webdavOrigin")
   const showAllWebsitesDescription = browserManagedRequest && config.type === "allUrls"
+  const showSitePackAllUrlsOption = config.type === "sitePack" && !browserManagedHostPermissions
   const [_langReady, setLangReady] = useState(false)
   const { settings } = useSettingsStore()
   const isHydrated = useSettingsHydrated()
@@ -162,8 +165,9 @@ const PermissionRequestPage: React.FC = () => {
 
   // 请求权限
   const handleRequest = async () => {
-    setChecking(true)
+    setRequestingScope("default")
     setCheckFailed(false)
+    setAllUrlsDeclined(false)
     try {
       if (config.origins.length === 0 && config.permissions.length === 0) {
         throw new Error("Permission request contains no valid permissions")
@@ -207,7 +211,31 @@ const PermissionRequestPage: React.FC = () => {
         window.close()
       }, 1000)
     } finally {
-      setChecking(false)
+      setRequestingScope(null)
+    }
+  }
+
+  // 在单站点适配包授权弹窗中原地升级为全站权限：
+  // 授权成功后直接覆盖当前适配包并自动关闭；取消时留在当前弹窗，仍可仅允许当前站点。
+  const handleRequestAllUrls = async () => {
+    setRequestingScope("allUrls")
+    setAllUrlsDeclined(false)
+    try {
+      await chrome.permissions.request({ origins: ["<all_urls>"] })
+      const covered = await chrome.permissions.contains({ origins: config.origins })
+      if (covered) {
+        setStatus("granted")
+        setTimeout(() => {
+          window.close()
+        }, 1500)
+      } else {
+        setAllUrlsDeclined(true)
+      }
+    } catch (e) {
+      console.error("[PermRequest] All-sites permission request failed:", e)
+      setAllUrlsDeclined(true)
+    } finally {
+      setRequestingScope(null)
     }
   }
 
@@ -269,11 +297,43 @@ const PermissionRequestPage: React.FC = () => {
 
             {/* 按钮 */}
             <div className="perm-request-actions">
-              <Button onClick={handleCancel}>{t("cancel")}</Button>
+              <Button onClick={handleCancel} disabled={checking}>
+                {t("cancel")}
+              </Button>
               <Button variant="primary" onClick={handleRequest} disabled={checking}>
-                {t(checking ? "refreshing" : browserManagedRequest ? "refreshStatus" : "allow")}
+                {t(
+                  requestingScope === "default"
+                    ? "refreshing"
+                    : browserManagedRequest
+                      ? "refreshStatus"
+                      : "allow",
+                )}
               </Button>
             </div>
+
+            {showSitePackAllUrlsOption && (
+              <div className="perm-request-upgrade">
+                <div className="perm-request-upgrade-header">
+                  <span className="perm-request-upgrade-title">{t("permissionWebdavAccess")}</span>
+                  <span className="settings-perm-recommended-badge">
+                    {t("permissionStronglyRecommended")}
+                  </span>
+                </div>
+                <p className="perm-request-upgrade-desc">{t("sitePacksPermissionAllUrlsHint")}</p>
+                {allUrlsDeclined && (
+                  <p className="perm-request-upgrade-note" role="status">
+                    {t("sitePacksPermissionAllUrlsCancelled")}
+                  </p>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={handleRequestAllUrls}
+                  disabled={checking}>
+                  {t(requestingScope === "allUrls" ? "refreshing" : "sitePacksPermissionAllowAll")}
+                </Button>
+              </div>
+            )}
           </>
         )}
 

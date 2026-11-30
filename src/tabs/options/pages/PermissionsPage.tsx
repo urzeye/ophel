@@ -17,7 +17,7 @@ import {
 } from "~utils/messaging"
 import { showToast } from "~utils/toast"
 
-import { SettingCard, SettingRow } from "../components"
+import { SettingCard } from "../components"
 import { SafariWebsiteAccessGuide } from "../components/SafariWebsiteAccessGuide"
 
 interface OptionalPermission {
@@ -27,6 +27,7 @@ interface OptionalPermission {
   Icon: typeof CloudIcon
   permissions?: string[]
   origins?: string[]
+  recommended?: boolean
 }
 
 // 必需权限（在 manifest 中声明，无法动态修改）
@@ -67,6 +68,7 @@ const OPTIONAL_HOST_PERMISSIONS: OptionalPermission[] = [
     description: "permissionWebdavAccessDesc",
     Icon: CloudIcon,
     origins: ["<all_urls>"],
+    recommended: true,
   },
 ]
 
@@ -282,27 +284,35 @@ const PermissionsPage: React.FC = () => {
           const managedByBrowser = browserManagedHostPermissions && !!perm.origins?.length
           const status = optionalPermissionStatus[perm.id]
           return (
-            <SettingRow
+            <div
               key={perm.id}
-              label={
-                <span className="settings-perm-item-label">
-                  <span className="settings-perm-icon">
+              className="settings-perm-item"
+              data-setting-id={`permission-item-${perm.id}`}>
+              <div className="settings-perm-item-body">
+                <div className="settings-perm-item-label">
+                  <span className="settings-perm-icon" aria-hidden="true">
                     <perm.Icon size={16} color="currentColor" />
                   </span>
-                  <span>{t(managedByBrowser ? "safariWebsiteAccess" : perm.nameKey)}</span>
-                </span>
-              }
-              description={
-                managedByBrowser ? (
-                  <>
-                    {t("safariWebsiteAccessDesc")}
-                    <SafariWebsiteAccessGuide />
-                  </>
-                ) : (
-                  t(perm.description)
-                )
-              }
-              settingId={`permission-item-${perm.id}`}>
+                  <span className="settings-perm-item-title">
+                    {t(managedByBrowser ? "safariWebsiteAccess" : perm.nameKey)}
+                  </span>
+                  {perm.recommended && !managedByBrowser && (
+                    <span className="settings-perm-recommended-badge">
+                      {t("permissionStronglyRecommended")}
+                    </span>
+                  )}
+                </div>
+                <div className="settings-perm-item-desc">
+                  {managedByBrowser ? (
+                    <>
+                      {t("safariWebsiteAccessDesc")}
+                      <SafariWebsiteAccessGuide />
+                    </>
+                  ) : (
+                    t(perm.description)
+                  )}
+                </div>
+              </div>
               <div className="settings-perm-actions" aria-live="polite" aria-busy={loading}>
                 {loading || status == null ? (
                   <span className="settings-status-badge is-muted">
@@ -342,7 +352,7 @@ const PermissionsPage: React.FC = () => {
                   </>
                 )}
               </div>
-            </SettingRow>
+            </div>
           )
         })}
       </SettingCard>
@@ -353,20 +363,23 @@ const PermissionsPage: React.FC = () => {
         description={t("requiredPermissionsDesc")}
         settingId="permissions-required-card">
         {REQUIRED_PERMISSIONS.map((perm) => (
-          <SettingRow
+          <div
             key={perm.id}
-            label={
-              <span className="settings-perm-item-label">
-                <span className="settings-perm-icon">
+            className="settings-perm-item"
+            data-setting-id={`permission-item-${perm.id}`}>
+            <div className="settings-perm-item-body">
+              <div className="settings-perm-item-label">
+                <span className="settings-perm-icon" aria-hidden="true">
                   <perm.Icon size={16} color="currentColor" />
                 </span>
-                <span>{t(perm.nameKey)}</span>
-              </span>
-            }
-            description={t(perm.description)}
-            settingId={`permission-item-${perm.id}`}>
-            <span className="settings-status-badge is-muted">{t("required")}</span>
-          </SettingRow>
+                <span className="settings-perm-item-title">{t(perm.nameKey)}</span>
+              </div>
+              <div className="settings-perm-item-desc">{t(perm.description)}</div>
+            </div>
+            <div className="settings-perm-actions">
+              <span className="settings-status-badge is-muted">{t("required")}</span>
+            </div>
+          </div>
         ))}
       </SettingCard>
 
