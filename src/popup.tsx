@@ -556,7 +556,10 @@ function IndexPopup() {
               {displayPlatform && currentTabHost && (
                 <div className="popup-site-entry-anchor">
                   {siteEntryUrls.length > 1 ? (
-                    <Tooltip content={t("popupSwitchSiteEntry")} placement="top">
+                    <Tooltip
+                      content={t("popupSwitchSiteEntry")}
+                      placement="top"
+                      disabled={entryMenuSiteKey === currentSiteMenuKey}>
                       <button
                         className="popup-site-entry-pill switchable"
                         aria-label={t("popupSwitchSiteEntry")}
@@ -664,7 +667,9 @@ function IndexPopup() {
                     onDragEnd={clearSiteDrag}>
                     <Tooltip
                       content={quickAccessTooltip(site)}
-                      triggerStyle={{ width: "100%", display: "flex" }}
+                      disabled={draggedSiteKey !== null || entryMenuSiteKey !== null}
+                      showOnlyWhenTruncated={site.urls.length === 1}
+                      triggerStyle={{ width: "100%", display: "flex", minWidth: 0 }}
                       triggerClassName="popup-tooltip-trigger">
                       <button
                         className={`popup-site-link${site.urls.length === 0 ? " unbound" : ""}`}
@@ -683,6 +688,7 @@ function IndexPopup() {
                         <Tooltip
                           content={t("popupSwitchSiteEntry")}
                           placement="top"
+                          disabled={entryMenuSiteKey !== null || draggedSiteKey !== null}
                           triggerStyle={{ position: "absolute", top: 4, right: 4, zIndex: 2 }}>
                           <button
                             className="popup-site-entry-switch"

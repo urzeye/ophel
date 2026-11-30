@@ -9,6 +9,9 @@
   --popup-card-bg: #f9fafb;
   --popup-success: #10b981;
   --popup-warning: #f59e0b;
+  /* 桥接给 dom-tooltip.ts 注入的全局 Tooltip 样式，保证 Popup 深浅色模式自动反色高对比 */
+  --gh-bg: var(--popup-bg);
+  --gh-text: var(--popup-text);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -506,6 +509,7 @@ button.popup-site-entry-pill:focus-visible {
   justify-content: center;
   gap: 4px;
   padding: 8px 4px;
+  min-width: 0;
   background: var(--popup-card-bg);
   border: 1px solid transparent;
   border-radius: 12px;
@@ -861,36 +865,4 @@ button.popup-site-entry-pill:focus-visible {
 
 .popup-toast.show {
   opacity: 1;
-}
-
-/* ============= Tooltip Styles ============= */
-.ophel-tooltip {
-  /* Universal Dark Theme */
-  background-color: rgba(24, 24, 28, 0.94);
-  color: #ffffff;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.35;
-  /* Maximum z-index to escape any stacking context */
-  z-index: 2147483647;
-  pointer-events: none; /* Don't block mouse */
-  white-space: pre-wrap;
-  word-wrap: break-word;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(6px);
-  /* Animation */
-  animation: tooltip-fade-in 0.12s ease-out;
-}
-
-@keyframes tooltip-fade-in {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
 }

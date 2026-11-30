@@ -3,12 +3,23 @@
  * 包含：标签页、提醒、内容处理、大纲、对话、模型锁定、阅读历史
  * 使用顶部 Tab 切换
  */
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
 
 import { FeaturesIcon } from "~components/icons"
-import { Button, NumberInput, PlaceholderInput, SelectDropdown, Slider } from "~components/ui"
-import { resolveTooltipPortalContainer } from "~utils/dom-tooltip"
+import {
+  Button,
+  NumberInput,
+  PlaceholderInput,
+  SelectDropdown,
+  Slider,
+  Tooltip,
+} from "~components/ui"
+import {
+  addScrollListeners,
+  isScrollAffectingTrigger,
+  resolveTooltipPortalContainer,
+} from "~utils/dom-tooltip"
 import { FEATURES_TAB_IDS, NAV_IDS, NOTIFICATION_SOUND_PRESETS } from "~constants"
 import {
   DEFAULT_KEYBINDINGS,
@@ -115,7 +126,12 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
   const scrollRef = React.useRef<HTMLDivElement | null>(null)
   const wrapRef = React.useRef<HTMLDivElement | null>(null)
   const svgRef = React.useRef<SVGSVGElement | null>(null)
+  const chartTooltipRef = React.useRef<HTMLDivElement | null>(null)
   const [portalContainer, setPortalContainer] = useState<Element | DocumentFragment | null>(null)
+  const [chartTooltipPosition, setChartTooltipPosition] = useState<{
+    top: number
+    left: number
+  } | null>(null)
 
   const siteOptions = React.useMemo(
     () => [
@@ -168,12 +184,38 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
     }
   }, [])
 
-  // tooltip 用 fixed 定位渲染在文档流外，滚动时锚点会失效，直接隐藏
+  // 图表数据卡用 fixed 定位渲染在文档流外，仅在图表自身随滚动位移、缩放、失焦或按 Esc 时隐藏
+  // （避免站内设置弹窗打开时，后台 AI 流式输出触发宿主页滚动把数据卡闪退）
   useEffect(() => {
     if (hoveredIndex === null) return
-    const hideOnScroll = () => setHoveredIndex(null)
-    window.addEventListener("scroll", hideOnScroll, true)
-    return () => window.removeEventListener("scroll", hideOnScroll, true)
+    const anchorEl = svgRef.current ?? wrapRef.current
+    const initialRect = anchorEl?.getBoundingClientRect()
+    const origin = initialRect ? { top: initialRect.top, left: initialRect.left } : null
+    const hideTooltip = () => setHoveredIndex(null)
+    const handleScroll = (event: Event) => {
+      const currentEl = svgRef.current ?? wrapRef.current
+      if (!currentEl || !origin || isScrollAffectingTrigger(event, currentEl, origin)) {
+        hideTooltip()
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") hideTooltip()
+    }
+    const handleVisibilityChange = () => {
+      if (document.hidden) hideTooltip()
+    }
+    const removeScrollListeners = addScrollListeners(anchorEl, handleScroll)
+    window.addEventListener("resize", hideTooltip)
+    window.addEventListener("blur", hideTooltip)
+    window.addEventListener("keydown", handleKeyDown, true)
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+    return () => {
+      removeScrollListeners()
+      window.removeEventListener("resize", hideTooltip)
+      window.removeEventListener("blur", hideTooltip)
+      window.removeEventListener("keydown", handleKeyDown, true)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+    }
   }, [hoveredIndex])
 
   const values = buckets.map((bucket) => getUsageMetricValue(bucket, metric))
@@ -277,13 +319,62 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
       y: rect.top + hoveredPoint.y * scaleY,
     }
   })()
-  const tooltipLeft = hoveredAnchor
-    ? Math.min(
-        Math.max(hoveredAnchor.x, 8 + tooltipWidth / 2),
-        window.innerWidth - 8 - tooltipWidth / 2,
-      )
-    : 0
-  const tooltipAbove = hoveredAnchor ? hoveredAnchor.y > window.innerHeight / 2 : false
+  const hoveredAnchorX = hoveredAnchor?.x ?? null
+  const hoveredAnchorY = hoveredAnchor?.y ?? null
+
+  // 按实际渲染高度在视口内上下翻转并钳制，避免指标较多时数据卡在矮窗口被裁切
+  useLayoutEffect(() => {
+    if (
+      hoveredAnchorX === null ||
+      hoveredAnchorY === null ||
+      !hoveredBucket ||
+      !portalContainer ||
+      !chartTooltipRef.current
+    ) {
+      setChartTooltipPosition(null)
+      return
+    }
+
+    const viewportPadding = 8
+    const gap = 10
+    const cardRect = chartTooltipRef.current.getBoundingClientRect()
+    const cardWidth = cardRect.width > 0 ? cardRect.width : tooltipWidth
+    const cardHeight = cardRect.height
+
+    const left = Math.max(
+      viewportPadding,
+      Math.min(hoveredAnchorX - cardWidth / 2, window.innerWidth - cardWidth - viewportPadding),
+    )
+
+    const spaceAbove = hoveredAnchorY - viewportPadding
+    const spaceBelow = window.innerHeight - hoveredAnchorY - viewportPadding
+    const preferAbove = hoveredAnchorY > window.innerHeight / 2
+    const placeAbove = preferAbove
+      ? spaceAbove >= cardHeight + gap || spaceAbove >= spaceBelow
+      : spaceBelow < cardHeight + gap && spaceAbove > spaceBelow
+
+    const rawTop = placeAbove ? hoveredAnchorY - cardHeight - gap : hoveredAnchorY + gap
+    const top = Math.max(
+      viewportPadding,
+      Math.min(
+        rawTop,
+        Math.max(viewportPadding, window.innerHeight - cardHeight - viewportPadding),
+      ),
+    )
+
+    setChartTooltipPosition((prev) =>
+      prev && prev.top === top && prev.left === left ? prev : { top, left },
+    )
+  }, [
+    hoveredAnchorX,
+    hoveredAnchorY,
+    hoveredBucket,
+    hoveredIndex,
+    metric,
+    granularity,
+    portalContainer,
+  ])
+
   const chartColors = {
     grid: "var(--gh-border, #e5e7eb)",
     area: "var(--gh-user-query-bg, rgba(66, 133, 244, 0.08))",
@@ -295,7 +386,7 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
     secondaryBg: "var(--gh-bg-secondary, #f9fafb)",
     border: "var(--gh-border, #e5e7eb)",
     activeBorder: "var(--gh-border-active, #6366f1)",
-    shadow: "var(--gh-shadow-sm, 0 1px 3px rgba(0,0,0,0.1))",
+    shadow: "var(--gh-shadow, 0 10px 30px rgba(0, 0, 0, 0.16))",
   }
 
   return (
@@ -375,15 +466,18 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
                   ["loadedOutputTokens", t("usageMonitorChartMetricOutput")],
                 ] as Array<[UsageHistoryMetric, string]>
               ).map(([value, label]) => (
-                <button
-                  type="button"
+                <Tooltip
                   key={value}
-                  className="settings-segmented-item"
-                  aria-pressed={metric === value}
-                  title={value === "roundTripTokens" ? t("usageMonitorRoundTripDesc") : undefined}
-                  onClick={() => setMetric(value)}>
-                  {label}
-                </button>
+                  content={t("usageMonitorRoundTripDesc")}
+                  disabled={value !== "roundTripTokens"}>
+                  <button
+                    type="button"
+                    className="settings-segmented-item"
+                    aria-pressed={metric === value}
+                    onClick={() => setMetric(value)}>
+                    {label}
+                  </button>
+                </Tooltip>
               ))}
             </div>
           </div>
@@ -418,7 +512,9 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           position: "relative",
           marginTop: "4px",
         }}
-        onMouseLeave={() => setHoveredIndex(null)}>
+        onPointerLeave={(event) => {
+          if (event.pointerType !== "touch") setHoveredIndex(null)
+        }}>
         <div
           ref={scrollRef}
           style={{
@@ -503,8 +599,12 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
                     height={innerHeight}
                     fill="transparent"
                     pointerEvents="all"
-                    onMouseEnter={() => setHoveredIndex(index)}
-                    onMouseMove={() => setHoveredIndex(index)}
+                    onPointerEnter={(event) => {
+                      if (event.pointerType !== "touch") setHoveredIndex(index)
+                    }}
+                    onPointerMove={(event) => {
+                      if (event.pointerType !== "touch") setHoveredIndex(index)
+                    }}
                   />
                 )
               })}
@@ -552,13 +652,11 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           portalContainer &&
           createPortal(
             <div
+              ref={chartTooltipRef}
               style={{
                 position: "fixed",
-                left: `${tooltipLeft}px`,
-                top: `${hoveredAnchor.y}px`,
-                transform: tooltipAbove
-                  ? "translate(-50%, calc(-100% - 10px))"
-                  : "translate(-50%, 10px)",
+                left: `${chartTooltipPosition?.left ?? 0}px`,
+                top: `${chartTooltipPosition?.top ?? 0}px`,
                 width: `${tooltipWidth}px`,
                 borderRadius: "10px",
                 padding: "10px 12px",
@@ -567,6 +665,8 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
                 border: `1px solid ${chartColors.activeBorder}`,
                 boxShadow: chartColors.shadow,
                 pointerEvents: "none",
+                visibility: chartTooltipPosition ? "visible" : "hidden",
+                fontVariantNumeric: "tabular-nums",
                 // 与共享 Tooltip 一致，用最大层级逃出设置弹窗的堆叠上下文
                 zIndex: 2147483647,
               }}>
@@ -618,7 +718,7 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
                     ([label, value]) => (
                       <React.Fragment key={label}>
                         <span style={{ color: chartColors.axis }}>{label}</span>
-                        <strong>{value}</strong>
+                        <strong style={{ textAlign: "right" }}>{value}</strong>
                       </React.Fragment>
                     ),
                   )

@@ -1186,7 +1186,6 @@ export class GeminiAdapter extends SiteAdapter {
     button.type = "button"
     button.className = GEMINI_PANEL_MARKDOWN_ACTION_CLASS
     button.setAttribute("aria-label", this.getGeminiPanelMarkdownActionLabel(action))
-    button.title = this.getGeminiPanelMarkdownActionLabel(action)
     button.appendChild(
       action === "copy"
         ? createCopyIcon({ size: 18 })

@@ -28,7 +28,7 @@ export function SidebarCommunityLinks() {
 
   return (
     <div className="sidebar-community-links">
-      <Tooltip content={t("rateAndReviewAction")}>
+      <Tooltip content={t("rateAndReviewAction")} placement="top">
         <a
           href={storeInfo.url}
           target="_blank"
@@ -40,7 +40,7 @@ export function SidebarCommunityLinks() {
       </Tooltip>
 
       {showScriptCat && (
-        <Tooltip content={t("scriptCat")}>
+        <Tooltip content={t("scriptCat")} placement="top">
           <a
             href={STORE_LINKS.scriptCat}
             target="_blank"
@@ -52,7 +52,7 @@ export function SidebarCommunityLinks() {
         </Tooltip>
       )}
 
-      <Tooltip content={t("giveStar")}>
+      <Tooltip content={t("giveStar")} placement="top">
         <a
           href={GITHUB_REPO_URL}
           target="_blank"
@@ -63,7 +63,7 @@ export function SidebarCommunityLinks() {
         </a>
       </Tooltip>
 
-      <Tooltip content={t("kofiSupport")}>
+      <Tooltip content={t("kofiSupport")} placement="top">
         {donateChannels.kind === "zh-CN" ? (
           <button
             type="button"
@@ -84,7 +84,7 @@ export function SidebarCommunityLinks() {
         )}
       </Tooltip>
 
-      <Tooltip content={t("joinDiscordCommunity")}>
+      <Tooltip content={t("joinDiscordCommunity")} placement="top">
         <a
           href="https://discord.gg/rmPzb6Cx9u"
           target="_blank"

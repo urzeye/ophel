@@ -749,7 +749,7 @@ const OutlineNodeView: React.FC<{
         </span>
 
         {/* 复制按钮 (所有节点显示) */}
-        <Tooltip content={t("copy")}>
+        <Tooltip content={t("copy")} triggerClassName="outline-item-copy-anchor">
           <button
             type="button"
             className="outline-item-copy-btn"
@@ -2541,7 +2541,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
               const isActive = lvl <= sliderLevel
               return (
-                <Tooltip key={lvl} content={title}>
+                <Tooltip key={lvl} content={title} disabled={levelDragPreview !== null}>
                   <div
                     className={`outline-level-dot ${isActive ? "active" : ""} ${isSliderDisabled ? "disabled" : ""}`}
                     data-level={lvl}

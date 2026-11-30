@@ -1,9 +1,14 @@
 /* ==================== Queue Overlay ==================== */
 
-/* 折叠态胶囊 */
-.gh-queue-capsule {
+/* 折叠态胶囊定位锚点（移到 Tooltip 触发层，避免固定定位子元素让触发器塌成 0×0） */
+.gh-queue-capsule-anchor {
   position: fixed;
   z-index: 9998;
+}
+
+/* 折叠态胶囊 */
+.gh-queue-capsule {
+  position: relative;
   pointer-events: auto;
   display: flex;
   align-items: center;

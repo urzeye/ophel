@@ -986,7 +986,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             </div>
 
             {/* 置顶筛选 */}
-            <Tooltip content={t("conversationsFilterPinned")}>
+            <Tooltip content={t("conversationsFilterPinned")} disabled={showTagFilterMenu}>
               <button
                 type="button"
                 className={`conversations-pin-filter-btn gh-panel-search-action ${filterPinned ? "active" : ""}`}
@@ -998,7 +998,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             </Tooltip>
 
             {/* 标签筛选 */}
-            <Tooltip content={t("conversationsFilterByTags")}>
+            <Tooltip content={t("conversationsFilterByTags")} disabled={showTagFilterMenu}>
               <button
                 type="button"
                 ref={tagFilterBtnRef}
@@ -1062,7 +1062,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
             )}
 
             {/* 清除按钮 */}
-            <Tooltip content={t("conversationsClearAll")}>
+            <Tooltip
+              content={t("conversationsClearAll")}
+              disabled={!hasFilters || showTagFilterMenu}>
               <button
                 type="button"
                 className={`conversations-search-clear gh-panel-search-action ${!hasFilters ? "disabled" : ""}`}
@@ -1368,6 +1370,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                                 conv={conv}
                                 batchMode={batchMode}
                                 isSelected={selectedIds.has(conv.id)}
+                                isMenuOpen={
+                                  menu?.type === "conversation" && menu.conv.id === conv.id
+                                }
                                 isNarrowLayout={isNarrowLayout}
                                 searchQuery={searchQuery}
                                 searchResult={searchResult}
@@ -1736,6 +1741,7 @@ interface ConversationItemProps {
   conv: Conversation
   batchMode: boolean
   isSelected: boolean
+  isMenuOpen: boolean
   isNarrowLayout: boolean
   searchQuery: string
   searchResult: SearchResult | null
@@ -1753,6 +1759,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
     conv,
     batchMode,
     isSelected,
+    isMenuOpen,
     isNarrowLayout,
     searchQuery,
     searchResult,
@@ -1812,6 +1819,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
             <Tooltip
               content={conv.title}
               showOnlyWhenTruncated
+              disabled={isMenuOpen}
               triggerStyle={{
                 flex: 1,
                 minWidth: 0,
@@ -1862,6 +1870,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
                       </div>
                     }
                     delay={120}
+                    disabled={isMenuOpen}
                     triggerStyle={{ display: "inline-flex" }}>
                     <span className="conversations-tag conversations-tag-more">
                       +{hiddenTagCount}
@@ -1874,7 +1883,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
         </div>
 
         <div className="conversations-item-meta">
-          <Tooltip content={t("more")}>
+          <Tooltip content={t("more")} disabled={isMenuOpen}>
             <button
               className="conversations-item-menu-btn"
               onClick={(e) => {

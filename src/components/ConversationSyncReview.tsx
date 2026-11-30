@@ -21,7 +21,7 @@ import { t } from "~utils/i18n"
 import { showToast } from "~utils/toast"
 
 import { ClearIcon, ExternalLinkIcon, InfoIcon, PinIcon } from "./icons"
-import { DialogOverlay } from "./ui"
+import { DialogOverlay, Tooltip } from "./ui"
 import { ConversationCleanupUndoNotice } from "./ConversationCleanupUndoNotice"
 
 interface ReviewProps {
@@ -321,15 +321,16 @@ function ReviewDialog({
                     </span>
                   </label>
                   {url && (
-                    <a
-                      className="gh-sync-review-open"
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`${t("conversationsMissingOpen")}: ${conv.title}`}
-                      title={t("conversationsMissingOpen")}>
-                      <ExternalLinkIcon size={16} />
-                    </a>
+                    <Tooltip content={t("conversationsMissingOpen")}>
+                      <a
+                        className="gh-sync-review-open"
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${t("conversationsMissingOpen")}: ${conv.title}`}>
+                        <ExternalLinkIcon size={16} />
+                      </a>
+                    </Tooltip>
                   )}
                 </div>
               )

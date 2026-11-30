@@ -552,7 +552,8 @@ const ClaudeSettings: React.FC<ClaudeSettingsProps> = ({ siteId }) => {
                           : !isClaudeSite
                             ? t("claudeNotOnSiteHint")
                             : t("claudeKeyUse")
-                      }>
+                      }
+                      disabled={isClaudeSite && !isCurrent}>
                       <button
                         type="button"
                         className="settings-btn settings-btn-secondary settings-btn-sm"

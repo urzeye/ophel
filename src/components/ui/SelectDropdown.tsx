@@ -288,7 +288,7 @@ export const SelectDropdown: React.FC<SelectDropdownProps> = ({
       }}>
       <Tooltip
         content={buttonTitle === undefined ? selectedOption?.title ?? "" : buttonTitle || ""}
-        disabled={buttonTitle === undefined ? !selectedOption?.title : !buttonTitle}
+        disabled={open || (buttonTitle === undefined ? !selectedOption?.title : !buttonTitle)}
         triggerStyle={{ display: "flex", width: "100%" }}>
         <button
           ref={buttonRef}
@@ -418,6 +418,7 @@ export const SelectDropdown: React.FC<SelectDropdownProps> = ({
                 <Tooltip
                   key={option.value}
                   content={option.title ?? ""}
+                  placement="right"
                   disabled={!option.title}
                   triggerStyle={{ display: "flex", width: "100%" }}>
                   <button

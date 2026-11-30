@@ -419,7 +419,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         onClick={(e) => e.stopPropagation()}>
         {/* 窗口操作：关闭在上，最大化在下；窄屏已经全屏，不提供最大化 */}
         <div className="settings-modal-actions">
-          <Tooltip content={t("close")}>
+          <Tooltip content={t("close")} placement="left">
             <button
               type="button"
               className="settings-modal-action-btn close"
@@ -429,7 +429,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </Tooltip>
           {!isCompact && (
-            <Tooltip content={isMaximized ? t("restoreWindow") : t("maximize")}>
+            <Tooltip content={isMaximized ? t("restoreWindow") : t("maximize")} placement="left">
               <button
                 type="button"
                 className="settings-modal-action-btn"

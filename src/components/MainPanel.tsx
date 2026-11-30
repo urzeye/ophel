@@ -1701,7 +1701,8 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           <Tooltip
             content={t("scrollTop")}
             placement="top"
-            triggerStyle={{ flex: 1, maxWidth: "120px" }}>
+            showOnlyWhenTruncated
+            triggerStyle={{ flex: 1, maxWidth: "120px", minWidth: 0 }}>
             <button
               type="button"
               className="gh-interactive scroll-nav-btn gh-panel-footer-action"
@@ -1738,7 +1739,8 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           <Tooltip
             content={t("scrollBottom")}
             placement="top"
-            triggerStyle={{ flex: 1, maxWidth: "120px" }}>
+            showOnlyWhenTruncated
+            triggerStyle={{ flex: 1, maxWidth: "120px", minWidth: 0 }}>
             <button
               type="button"
               className="gh-interactive scroll-nav-btn gh-panel-footer-action"

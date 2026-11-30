@@ -223,7 +223,10 @@ export const GlobalSearchResultItemView = React.memo(
           <div className={`settings-search-item-meta ${showCodeOnMeta ? "" : "no-code"}`.trim()}>
             <div className="settings-search-item-meta-left">
               {showBreadcrumb ? (
-                <Tooltip content={item.breadcrumb} showOnlyWhenTruncated>
+                <Tooltip
+                  content={item.breadcrumb}
+                  showOnlyWhenTruncated
+                  triggerStyle={{ minWidth: 0, maxWidth: "100%" }}>
                   <span className="settings-search-item-breadcrumb">
                     {renderSearchHighlightedParts(
                       item.breadcrumb,

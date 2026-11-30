@@ -108,14 +108,14 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   }, [submitShortcut])
 
   const shortcutText = React.useMemo(() => {
-    if (queueBinding === null) return ""
+    if (shortcuts?.enabled === false || queueBinding === null) return ""
     const isMac = navigator.userAgent.toLowerCase().includes("mac")
     if (queueBinding) {
       const normalizedBinding = normalizeShortcutBinding(queueBinding)
       return normalizedBinding ? formatShortcut(normalizedBinding, isMac) : ""
     }
     return isMac ? "⌥J" : "Alt+J"
-  }, [queueBinding])
+  }, [shortcuts?.enabled, queueBinding])
 
   const filteredLibraryPrompts = React.useMemo(() => {
     const query = librarySearchQuery.trim().toLowerCase()
@@ -777,10 +777,14 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       activeCount > 0 ? t("queueInQueue", { count: String(activeCount) }) : t("queueQuickAsk")
 
     return createPortal(
-      <Tooltip content={shortcutText || t("queueQuickAsk")}>
+      <Tooltip
+        content={shortcutText || t("queueQuickAsk")}
+        placement="top"
+        disabled={!shortcutText && activeCount === 0}
+        triggerClassName="gh-queue-capsule-anchor"
+        triggerStyle={capsuleStyle}>
         <div
           className="gh-queue-capsule gh-interactive"
-          style={capsuleStyle}
           role="button"
           tabIndex={0}
           aria-label={capsuleLabel}
