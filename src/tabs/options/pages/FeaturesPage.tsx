@@ -15,7 +15,7 @@ import {
   Slider,
   Tooltip,
 } from "~components/ui"
-import { resolveTooltipPortalContainer } from "~utils/dom-tooltip"
+import { addScrollListeners, resolveTooltipPortalContainer } from "~utils/dom-tooltip"
 import { FEATURES_TAB_IDS, NAV_IDS, NOTIFICATION_SOUND_PRESETS } from "~constants"
 import {
   DEFAULT_KEYBINDINGS,
@@ -190,13 +190,13 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
     const handleVisibilityChange = () => {
       if (document.hidden) hideTooltip()
     }
-    window.addEventListener("scroll", hideTooltip, true)
+    const removeScrollListeners = addScrollListeners(wrapRef.current, hideTooltip)
     window.addEventListener("resize", hideTooltip)
     window.addEventListener("blur", hideTooltip)
     window.addEventListener("keydown", handleKeyDown)
     document.addEventListener("visibilitychange", handleVisibilityChange)
     return () => {
-      window.removeEventListener("scroll", hideTooltip, true)
+      removeScrollListeners()
       window.removeEventListener("resize", hideTooltip)
       window.removeEventListener("blur", hideTooltip)
       window.removeEventListener("keydown", handleKeyDown)

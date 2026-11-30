@@ -7,13 +7,17 @@ import {
   DEFAULT_TOOLTIP_MAX_WIDTH,
   FOCUSABLE_SELECTOR,
   addAriaDescribedBy,
+  addScrollListeners,
   calculateTooltipPosition,
   claimActiveTooltip,
+  clearSkipTooltipDelay,
   ensureGlobalTooltipStyles,
   hasTriggerMoved,
   hasTruncatedText,
   isFocusFromWindowRestoration,
+  isScrollAffectingTrigger,
   markTooltipHidden,
+  measureTooltipSize,
   releaseActiveTooltip,
   removeAriaDescribedBy,
   resolveTooltipPortalContainer,
@@ -75,6 +79,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const isVisibleRef = useRef(false)
   const openedInstantlyRef = useRef(false)
   const triggerOriginRef = useRef<TriggerOrigin | null>(null)
+  const scrollCleanupRef = useRef<(() => void) | null>(null)
   const tooltipId = useId()
 
   const hasContent =
@@ -85,28 +90,37 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   const dismissActiveRef = useRef<() => void>(() => {})
 
-  const dismissTooltip = useCallback((recordHiddenAt: boolean, clearHover = true) => {
-    if (clearHover) {
-      isHoveringRef.current = false
-    }
-    // 只在 tooltip 真实显示过且属于移开/失焦切出时记录关闭时间，避免点击/滚动/取消污染免延迟窗口
-    if (isVisibleRef.current) {
-      isVisibleRef.current = false
-      if (recordHiddenAt) {
-        markTooltipHidden()
-      }
-    }
-    if (timerRef.current) {
-      clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    triggerOriginRef.current = null
-    openedInstantlyRef.current = false
-    releaseActiveTooltip(dismissActiveRef.current)
-    setIsVisible(false)
-    setPosition(null)
-    setHasPendingTimer(false)
+  const detachScrollListeners = useCallback(() => {
+    scrollCleanupRef.current?.()
+    scrollCleanupRef.current = null
   }, [])
+
+  const dismissTooltip = useCallback(
+    (recordHiddenAt: boolean, clearHover = true) => {
+      if (clearHover) {
+        isHoveringRef.current = false
+      }
+      // 只在 tooltip 真实显示过且属于移开/失焦切出时记录关闭时间，避免点击/滚动/取消污染免延迟窗口
+      if (isVisibleRef.current) {
+        isVisibleRef.current = false
+        if (recordHiddenAt) {
+          markTooltipHidden()
+        }
+      }
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      detachScrollListeners()
+      triggerOriginRef.current = null
+      openedInstantlyRef.current = false
+      releaseActiveTooltip(dismissActiveRef.current)
+      setIsVisible(false)
+      setPosition(null)
+      setHasPendingTimer(false)
+    },
+    [detachScrollListeners],
+  )
 
   const dismissImmediately = useCallback(() => {
     dismissTooltip(false)
@@ -115,6 +129,14 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const hideWithSweepWindow = useCallback(() => {
     dismissTooltip(true)
   }, [dismissTooltip])
+
+  const hideTooltipFromPointerLeave = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === "touch") return
+      dismissTooltip(true)
+    },
+    [dismissTooltip],
+  )
 
   dismissActiveRef.current = dismissImmediately
 
@@ -132,6 +154,21 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }
     triggerOriginRef.current = { top: rect.top, left: rect.left }
     openedInstantlyRef.current = instant
+    // 同步挂上滚动监听（含 ShadowRoot 链），避免等 React 异步 effect 期间被同帧滚入鼠标下的新行抢先弹出
+    detachScrollListeners()
+    scrollCleanupRef.current = addScrollListeners(trigger, (event) => {
+      const currentTrigger = triggerRef.current
+      const origin = triggerOriginRef.current
+      const cancelPendingInstant = !isVisibleRef.current && openedInstantlyRef.current
+      if (
+        !currentTrigger ||
+        !origin ||
+        isScrollAffectingTrigger(event, currentTrigger, origin, cancelPendingInstant)
+      ) {
+        clearSkipTooltipDelay()
+        dismissImmediately()
+      }
+    })
     setHasPendingTimer(true)
     timerRef.current = setTimeout(() => {
       timerRef.current = null
@@ -141,6 +178,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       if (!document.hidden && isHoveringRef.current && currentTrigger?.isConnected) {
         const currentRect = currentTrigger.getBoundingClientRect()
         if (currentRect.width === 0 && currentRect.height === 0) {
+          detachScrollListeners()
           triggerOriginRef.current = null
           return
         }
@@ -148,9 +186,12 @@ export const Tooltip: React.FC<TooltipProps> = ({
         isVisibleRef.current = true
         setPosition(null)
         setIsVisible(true)
+      } else {
+        detachScrollListeners()
+        triggerOriginRef.current = null
       }
     }, effectiveDelay)
-  }, [delay])
+  }, [delay, detachScrollListeners, dismissImmediately])
 
   // 截断门控：文本完整可见时 tooltip 没有增量信息，不显示
   const passesTruncationGate = useCallback((): boolean => {
@@ -162,6 +203,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const showTooltip = useCallback(() => {
     isHoveringRef.current = true
     if (disabled || !hasContent) return
+    // 已显示或已在排队计时时不重置，避免 hover + focus 叠加触发闪隐或重播入场动画
+    if (isVisibleRef.current || timerRef.current) return
     if (!passesTruncationGate()) return
     scheduleShow()
   }, [disabled, hasContent, passesTruncationGate, scheduleShow])
@@ -211,7 +254,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
     // 先移回 (0, 0) 再测量，避免旧坐标贴近右边缘时气泡被提前挤压换行
     tooltip.style.top = "0px"
     tooltip.style.left = "0px"
-    const tooltipRect = tooltip.getBoundingClientRect()
+    const tooltipRect = measureTooltipSize(tooltip)
     const next = calculateTooltipPosition(triggerRect, tooltipRect, {
       preferredPlacement: placement,
     })
@@ -245,21 +288,15 @@ export const Tooltip: React.FC<TooltipProps> = ({
   useEffect(() => {
     if (!hasPendingTimer && !isTooltipRendered) return
 
-    const handleScroll = () => {
-      const trigger = triggerRef.current
-      const origin = triggerOriginRef.current
-      // 仅当触发器自身相对视口发生位移时隐藏（如滚动列表/页面）；
-      // 宿主页流式输出自动滚动时固定面板上的按钮未移动，不误关也不触发重绘
-      if (!trigger || !origin || hasTriggerMoved(trigger, origin)) {
-        dismissImmediately()
-      }
-    }
-
     const handleResize = () => {
       if (isTooltipRendered) {
         updatePosition()
       } else {
-        handleScroll()
+        const trigger = triggerRef.current
+        const origin = triggerOriginRef.current
+        if (!trigger || !origin || hasTriggerMoved(trigger, origin)) {
+          dismissImmediately()
+        }
       }
     }
 
@@ -275,14 +312,12 @@ export const Tooltip: React.FC<TooltipProps> = ({
       }
     }
 
-    window.addEventListener("scroll", handleScroll, true)
     window.addEventListener("resize", handleResize)
     window.addEventListener("blur", dismissImmediately)
     window.addEventListener("keydown", handleKeyDown)
     document.addEventListener("visibilitychange", handleVisibilityChange)
 
     return () => {
-      window.removeEventListener("scroll", handleScroll, true)
       window.removeEventListener("resize", handleResize)
       window.removeEventListener("blur", dismissImmediately)
       window.removeEventListener("keydown", handleKeyDown)
@@ -294,12 +329,13 @@ export const Tooltip: React.FC<TooltipProps> = ({
     const dismissOnUnmount = dismissActiveRef.current
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current)
+      detachScrollListeners()
       releaseActiveTooltip(dismissOnUnmount)
     }
-  }, [])
+  }, [detachScrollListeners])
 
   // 与 DOM tooltip 路径对齐：可见时把浮层 id 附加到实际可聚焦元素的 aria-describedby，
-  // 保留原有引用不覆盖；不可见时仅移除自身 id
+  // 保留原有引用不覆盖；若原引用已包含相同文本则跳过，避免读屏器重复播报
   useEffect(() => {
     const trigger = triggerRef.current
     if (!trigger || !isTooltipRendered) return
@@ -309,12 +345,29 @@ export const Tooltip: React.FC<TooltipProps> = ({
       : trigger.querySelector<HTMLElement>(FOCUSABLE_SELECTOR)
     const target = focusable ?? trigger
 
+    if (typeof content === "string") {
+      const existingIds = (target.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+      if (existingIds.length > 0) {
+        const rootNode = target.getRootNode?.()
+        const lookupRoot =
+          rootNode instanceof Document || rootNode instanceof ShadowRoot ? rootNode : document
+        const normalized = content.trim()
+        const alreadyDescribed = existingIds.some(
+          (id) =>
+            id !== tooltipId && lookupRoot.getElementById(id)?.textContent?.trim() === normalized,
+        )
+        if (alreadyDescribed) return
+      }
+    }
+
     addAriaDescribedBy(target, tooltipId)
 
     return () => {
       removeAriaDescribedBy(target, tooltipId)
     }
-  }, [isTooltipRendered, tooltipId])
+  }, [content, isTooltipRendered, tooltipId])
 
   useEffect(() => {
     if (disabled || !hasContent) {
@@ -329,7 +382,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       ref={triggerRef}
       className={`ophel-tooltip-trigger ${className} ${triggerClassName}`}
       onPointerEnter={showTooltipFromPointer}
-      onPointerLeave={hideWithSweepWindow}
+      onPointerLeave={hideTooltipFromPointerLeave}
       onFocus={showTooltipFromFocus}
       onBlur={hideWithSweepWindow}
       onClick={dismissImmediately}

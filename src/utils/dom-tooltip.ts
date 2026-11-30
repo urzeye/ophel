@@ -23,6 +23,10 @@ export function markTooltipHidden(): void {
   lastTooltipHiddenAt = Date.now()
 }
 
+export function clearSkipTooltipDelay(): void {
+  lastTooltipHiddenAt = 0
+}
+
 export function shouldSkipTooltipDelay(): boolean {
   return Date.now() - lastTooltipHiddenAt < SKIP_DELAY_WINDOW_MS
 }
@@ -80,6 +84,70 @@ export function hasTriggerMoved(trigger: HTMLElement, origin: TriggerOrigin): bo
     Math.abs(rect.top - origin.top) > TRIGGER_MOVE_THRESHOLD_PX ||
     Math.abs(rect.left - origin.left) > TRIGGER_MOVE_THRESHOLD_PX
   )
+}
+
+// 判断本次 scroll 事件是否作用于当前触发器：
+// 1. 触发器相对视口已位移（覆盖文档滚动与任意容器滚动）；
+// 2. 仅当触发器正处于免延迟瞬开排队（cancelOnAncestorScroll=true）且滚动源是其真实祖先元素时
+//    也视为受影响，用于拦截“滚出旧行触发 pointerleave → 同帧滚入新行误走 0ms 瞬开 → 同帧随后派发 scroll”
+//    的频闪，同时不误伤“先 scrollIntoView 再立即悬停”的正常交互。
+export function isScrollAffectingTrigger(
+  event: Event,
+  trigger: HTMLElement,
+  origin: TriggerOrigin,
+  cancelOnAncestorScroll = false,
+): boolean {
+  if (hasTriggerMoved(trigger, origin)) return true
+  if (!cancelOnAncestorScroll) return false
+  const target = event.target
+  return typeof Element !== "undefined" && target instanceof Element && target.contains(trigger)
+}
+
+// scroll 事件在元素上不冒泡也不穿透 Shadow DOM（composed: false），
+// 仅监听 window 捕获不到 Shadow DOM 内部列表（大纲/对话/提示词/设置弹窗等）的滚动。
+// 沿节点所在 ShadowRoot 链逐层注册 capture + passive 监听，并补齐 window。
+export function addScrollListeners(node: Node | null, listener: EventListener): () => void {
+  const targets: EventTarget[] = []
+  if (typeof window !== "undefined") {
+    targets.push(window)
+  }
+
+  let current: Node | null = node
+  while (current) {
+    const root = current.getRootNode?.()
+    if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
+      if (!targets.includes(root)) {
+        targets.push(root)
+      }
+      current = root.host
+    } else {
+      break
+    }
+  }
+
+  for (const target of targets) {
+    target.addEventListener("scroll", listener, { capture: true, passive: true })
+  }
+
+  return () => {
+    for (const target of targets) {
+      target.removeEventListener("scroll", listener, true)
+    }
+  }
+}
+
+// 可见态重算位置（如 resize 或内容动态更新）可能落在入场 scale(0.97) 动画期间，
+// 此时优先取不受 CSS transform 影响的布局尺寸；首次隐藏态测量仍取 getBoundingClientRect 以保留亚像素精度。
+export function measureTooltipSize(tooltipEl: HTMLElement): Pick<DOMRect, "width" | "height"> {
+  if (
+    tooltipEl.hasAttribute("data-visible") &&
+    tooltipEl.offsetWidth > 0 &&
+    tooltipEl.offsetHeight > 0
+  ) {
+    return { width: tooltipEl.offsetWidth, height: tooltipEl.offsetHeight }
+  }
+  const rect = tooltipEl.getBoundingClientRect()
+  return { width: rect.width, height: rect.height }
 }
 
 // 切换标签页/窗口回来时浏览器会自动恢复焦点到上次聚焦的元素，
@@ -234,7 +302,12 @@ export interface DomTooltipOptions extends TooltipPositionOptions {
 export function hasTruncatedText(root: HTMLElement): boolean {
   const isClipped = (el: Element): boolean => {
     const style = window.getComputedStyle(el)
-    const lineClamp = style.webkitLineClamp
+    const rawLineClamp =
+      style.webkitLineClamp ||
+      (style as CSSStyleDeclaration & { lineClamp?: string }).lineClamp ||
+      style.getPropertyValue?.("-webkit-line-clamp") ||
+      ""
+    const lineClamp = rawLineClamp.trim()
     const hasLineClamp = lineClamp !== "" && lineClamp !== "none"
     if (hasLineClamp) {
       return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1
@@ -425,14 +498,16 @@ class DomTooltipManager {
   private triggerOrigin: TriggerOrigin | null = null
   private positionOptions: TooltipPositionOptions = {}
   private openedInstantly = false
+  private removeScrollListeners: (() => void) | null = null
 
   private readonly dismissActive = () => {
     this.hide(undefined, false)
   }
 
-  private readonly handleScroll = () => {
+  private readonly handleScroll = (event: Event) => {
     if (!this.activeTrigger || !this.triggerOrigin) return
-    if (hasTriggerMoved(this.activeTrigger, this.triggerOrigin)) {
+    if (isScrollAffectingTrigger(event, this.activeTrigger, this.triggerOrigin)) {
+      clearSkipTooltipDelay()
       this.hide(undefined, false)
     }
   }
@@ -459,6 +534,10 @@ class DomTooltipManager {
 
   shouldSkipDelay(): boolean {
     return shouldSkipTooltipDelay()
+  }
+
+  isActiveTrigger(trigger: HTMLElement): boolean {
+    return this.activeTrigger === trigger && Boolean(this.tooltipEl?.isConnected)
   }
 
   show(
@@ -504,7 +583,7 @@ class DomTooltipManager {
     tooltipEl.style.maxWidth = typeof maxWidth === "number" ? `${maxWidth}px` : maxWidth
 
     addAriaDescribedBy(trigger, tooltipEl.id)
-    this.attachGlobalListeners()
+    this.attachGlobalListeners(trigger)
     this.positionTooltip(true)
   }
 
@@ -575,7 +654,10 @@ class DomTooltipManager {
       return
     }
 
-    const tooltipRect = this.tooltipEl.getBoundingClientRect()
+    // 重算前先移回 (0, 0)，避免视口 resize 缩窄时旧 left 把气泡挤压折行
+    this.tooltipEl.style.top = "0px"
+    this.tooltipEl.style.left = "0px"
+    const tooltipRect = measureTooltipSize(this.tooltipEl)
     const { top, left, placement } = calculateTooltipPosition(
       triggerRect,
       tooltipRect,
@@ -596,8 +678,9 @@ class DomTooltipManager {
     }
   }
 
-  private attachGlobalListeners(): void {
-    window.addEventListener("scroll", this.handleScroll, true)
+  private attachGlobalListeners(trigger: HTMLElement): void {
+    this.removeScrollListeners?.()
+    this.removeScrollListeners = addScrollListeners(trigger, this.handleScroll)
     window.addEventListener("resize", this.handleResize)
     window.addEventListener("blur", this.handleWindowBlur)
     window.addEventListener("keydown", this.handleKeyDown)
@@ -605,7 +688,8 @@ class DomTooltipManager {
   }
 
   private detachGlobalListeners(): void {
-    window.removeEventListener("scroll", this.handleScroll, true)
+    this.removeScrollListeners?.()
+    this.removeScrollListeners = null
     window.removeEventListener("resize", this.handleResize)
     window.removeEventListener("blur", this.handleWindowBlur)
     window.removeEventListener("keydown", this.handleKeyDown)
@@ -621,9 +705,12 @@ export function bindDomTooltip(
 ): DomTooltipBinding {
   let timerId: ReturnType<typeof setTimeout> | null = null
   let pendingOrigin: TriggerOrigin | null = null
+  let pendingInstant = false
+  let removePendingScroll: (() => void) | null = null
 
   const detachPendingListeners = () => {
-    window.removeEventListener("scroll", handlePendingScroll, true)
+    removePendingScroll?.()
+    removePendingScroll = null
     window.removeEventListener("keydown", handlePendingKeyDown)
     window.removeEventListener("blur", cancelPending)
     document.removeEventListener("visibilitychange", handlePendingVisibilityChange)
@@ -635,6 +722,7 @@ export function bindDomTooltip(
       timerId = null
     }
     pendingOrigin = null
+    pendingInstant = false
     detachPendingListeners()
   }
 
@@ -642,8 +730,9 @@ export function bindDomTooltip(
     clearTimer()
   }
 
-  const handlePendingScroll = () => {
-    if (pendingOrigin && hasTriggerMoved(trigger, pendingOrigin)) {
+  const handlePendingScroll = (event: Event) => {
+    if (pendingOrigin && isScrollAffectingTrigger(event, trigger, pendingOrigin, pendingInstant)) {
+      clearSkipTooltipDelay()
       clearTimer()
     }
   }
@@ -669,13 +758,22 @@ export function bindDomTooltip(
     hide(true)
   }
 
+  const hideFromPointerLeave = (event: PointerEvent) => {
+    if (event.pointerType === "touch") return
+    hide(true)
+  }
+
   const hideImmediately = () => {
     hide(false)
   }
 
   const show = () => {
-    clearTimer()
-    if (resolveDisabled(options.disabled)) return
+    if (resolveDisabled(options.disabled)) {
+      clearTimer()
+      return
+    }
+    // 同一触发器已显示或已在排队计时时不重置，避免 hover + focus 叠加触发重播入场动画
+    if (domTooltipManager.isActiveTrigger(trigger) || timerId !== null) return
 
     const rect = trigger.getBoundingClientRect()
     if (rect.width === 0 && rect.height === 0) return
@@ -684,7 +782,8 @@ export function bindDomTooltip(
     const effectiveDelay = instant ? 0 : options.delay ?? DEFAULT_TOOLTIP_DELAY_MS
 
     pendingOrigin = { top: rect.top, left: rect.left }
-    window.addEventListener("scroll", handlePendingScroll, true)
+    pendingInstant = instant
+    removePendingScroll = addScrollListeners(trigger, handlePendingScroll)
     window.addEventListener("keydown", handlePendingKeyDown)
     window.addEventListener("blur", cancelPending)
     document.addEventListener("visibilitychange", handlePendingVisibilityChange)
@@ -717,7 +816,7 @@ export function bindDomTooltip(
   }
 
   trigger.addEventListener("pointerenter", showFromPointer)
-  trigger.addEventListener("pointerleave", hideWithSweepWindow)
+  trigger.addEventListener("pointerleave", hideFromPointerLeave)
   trigger.addEventListener("focus", showFromFocus)
   trigger.addEventListener("blur", hideWithSweepWindow)
   trigger.addEventListener("pointerdown", hideImmediately)
@@ -727,7 +826,7 @@ export function bindDomTooltip(
     hide: hideImmediately,
     destroy: () => {
       trigger.removeEventListener("pointerenter", showFromPointer)
-      trigger.removeEventListener("pointerleave", hideWithSweepWindow)
+      trigger.removeEventListener("pointerleave", hideFromPointerLeave)
       trigger.removeEventListener("focus", showFromFocus)
       trigger.removeEventListener("blur", hideWithSweepWindow)
       trigger.removeEventListener("pointerdown", hideImmediately)

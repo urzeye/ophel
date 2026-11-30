@@ -105,7 +105,7 @@ export function ConversationCleanupUndoNotice({
         triggerStyle={{ flex: 1, minWidth: 0, display: "block" }}>
         <span className="gh-cleanup-undo-message">{message}</span>
       </Tooltip>
-      <Tooltip content={hint} triggerStyle={{ flexShrink: 0 }}>
+      <Tooltip content={hint} disabled={disabled} triggerStyle={{ flexShrink: 0 }}>
         <button
           type="button"
           className="gh-cleanup-undo-action"
