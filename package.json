@@ -29,6 +29,8 @@
     "registry:build:signed": "tsx registry/scripts/build-dist.mjs",
     "registry:serve": "tsx registry/scripts/serve-local.mjs",
     "check:bundle-encoding": "tsx scripts/check-bundle-encoding.ts",
+    "bench:outline": "node scripts/bench-outline.mjs",
+    "bench:outline:run": "node scripts/bench-outline-run.mjs",
     "build": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build && pnpm check:bundle-encoding",
     "build:firefox": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build --target=firefox-mv3 && pnpm check:bundle-encoding",
     "build:safari": "pnpm prepare:mermaid-assets && pnpm prepare:locale-assets && plasmo build --target=safari-mv3 && node scripts/strip-manifest-key.mjs build/safari-mv3-prod && pnpm check:bundle-encoding && node scripts/verify-safari-build.mjs build/safari-mv3-prod",
