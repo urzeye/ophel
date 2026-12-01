@@ -620,8 +620,13 @@ async function init() {
   }
 
   await mountUserscriptApp()
-  window.addEventListener("unload", cleanupMountWatchers)
-  window.addEventListener("unload", cleanupUserscriptObjectUrls)
+  // 用 pagehide 替代 unload：部分站点通过 Permissions-Policy 禁用 unload；
+  // persisted 表示页面进入 bfcache，JS 上下文仍存活，不清理
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return
+    cleanupMountWatchers()
+    cleanupUserscriptObjectUrls()
+  })
 
   // 等待 Zustand hydration 完成后初始化核心模块
   const { useSettingsStore, getSettingsState, claimLegacySiteSettings, subscribeSettings } =
@@ -817,7 +822,8 @@ async function init() {
   window.addEventListener(EVENT_PAGE_URL_CHANGE, () => {
     void initializeUserscriptModules()
   })
-  window.addEventListener("unload", () => {
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return
     stopBroadcaster()
     activeModulesCleanup?.()
   })

@@ -727,8 +727,17 @@ async function bootstrapOphel() {
   window.addEventListener(EVENT_PAGE_URL_CHANGE, () => {
     initializeOphel()
   })
-  // 页面卸载时释放广播器引用计数，避免引用计数单例泄漏
-  window.addEventListener("unload", () => stopBroadcaster(), { once: true })
+  // 页面卸载时释放广播器引用计数，避免引用计数单例泄漏。
+  // 用 pagehide 替代 unload：部分站点通过 Permissions-Policy 禁用 unload；
+  // persisted 表示页面进入 bfcache，JS 上下文仍存活，不清理
+  window.addEventListener(
+    "pagehide",
+    (event) => {
+      if (event.persisted) return
+      stopBroadcaster()
+    },
+    { once: true },
+  )
 }
 
 void bootstrapOphel().catch((error) => {
