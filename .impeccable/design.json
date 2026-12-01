@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-28T02:22:00+08:00",
+  "generatedAt": "2026-12-01T23:26:00+08:00",
   "title": "Design System: Ophel Atlas",
   "extensions": {
     "colorMeta": {
@@ -94,6 +94,36 @@
           "oklch(100% 0 0)"
         ]
       },
+      "bg-secondary": {
+        "role": "neutral",
+        "displayName": "次背景（浅灰蓝）",
+        "canonical": "#f9fafb",
+        "tonalRamp": [
+          "oklch(25% 0.008 260)",
+          "oklch(35% 0.008 260)",
+          "oklch(45% 0.007 258)",
+          "oklch(55% 0.006 258)",
+          "oklch(65% 0.005 256)",
+          "oklch(75% 0.004 254)",
+          "oklch(85% 0.003 252)",
+          "oklch(98.5% 0.002 248)"
+        ]
+      },
+      "bg-tertiary": {
+        "role": "neutral",
+        "displayName": "第三层背景（浅灰）",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "oklch(24% 0.01 262)",
+          "oklch(34% 0.01 262)",
+          "oklch(44% 0.009 262)",
+          "oklch(54% 0.008 262)",
+          "oklch(64% 0.007 262)",
+          "oklch(74% 0.006 262)",
+          "oklch(85% 0.004 263)",
+          "oklch(96.7% 0.003 264)"
+        ]
+      },
       "text": {
         "role": "neutral",
         "displayName": "主文字（冷灰黑）",
@@ -109,6 +139,51 @@
           "oklch(94% 0.005 255)"
         ]
       },
+      "text-secondary": {
+        "role": "neutral",
+        "displayName": "次级文字（中灰）",
+        "canonical": "#6b7280",
+        "tonalRamp": [
+          "oklch(18% 0.018 264)",
+          "oklch(28% 0.02 264)",
+          "oklch(38% 0.022 264)",
+          "oklch(46% 0.023 264)",
+          "oklch(55.1% 0.023 264)",
+          "oklch(66% 0.018 264)",
+          "oklch(78% 0.012 262)",
+          "oklch(90% 0.006 260)"
+        ]
+      },
+      "text-tertiary": {
+        "role": "neutral",
+        "displayName": "弱化文字（浅灰）",
+        "canonical": "#8d94a1",
+        "tonalRamp": [
+          "oklch(20% 0.016 263)",
+          "oklch(30% 0.018 263)",
+          "oklch(40% 0.02 263)",
+          "oklch(50% 0.021 263)",
+          "oklch(58% 0.021 263)",
+          "oklch(66.5% 0.021 263)",
+          "oklch(78% 0.014 261)",
+          "oklch(90% 0.007 258)"
+        ]
+      },
+      "text-on-primary": {
+        "role": "neutral",
+        "displayName": "主色上的文字（白）",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(28% 0.005 260)",
+          "oklch(40% 0.005 260)",
+          "oklch(52% 0.004 260)",
+          "oklch(62% 0.004 258)",
+          "oklch(72% 0.003 256)",
+          "oklch(82% 0.002 254)",
+          "oklch(91% 0.001 252)",
+          "oklch(100% 0 0)"
+        ]
+      },
       "border": {
         "role": "neutral",
         "displayName": "分隔边框（浅灰）",
@@ -122,6 +197,81 @@
           "oklch(80% 0.007 255)",
           "oklch(92% 0.01 250)",
           "oklch(97% 0.005 250)"
+        ]
+      },
+      "input-bg": {
+        "role": "neutral",
+        "displayName": "输入框底色（白）",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(28% 0.005 260)",
+          "oklch(40% 0.005 260)",
+          "oklch(52% 0.004 260)",
+          "oklch(62% 0.004 258)",
+          "oklch(72% 0.003 256)",
+          "oklch(82% 0.002 254)",
+          "oklch(91% 0.001 252)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "input-border": {
+        "role": "neutral",
+        "displayName": "输入框边框（中浅灰）",
+        "canonical": "#d1d5db",
+        "tonalRamp": [
+          "oklch(22% 0.014 258)",
+          "oklch(32% 0.014 258)",
+          "oklch(42% 0.013 258)",
+          "oklch(52% 0.012 258)",
+          "oklch(62% 0.011 258)",
+          "oklch(72% 0.01 258)",
+          "oklch(80% 0.009 258)",
+          "oklch(87.2% 0.009 258)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "悬停底色（浅灰）",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "oklch(24% 0.01 262)",
+          "oklch(34% 0.01 262)",
+          "oklch(44% 0.009 262)",
+          "oklch(54% 0.008 262)",
+          "oklch(64% 0.007 262)",
+          "oklch(74% 0.006 262)",
+          "oklch(85% 0.004 263)",
+          "oklch(96.7% 0.003 264)"
+        ]
+      },
+      "card-bg": {
+        "role": "neutral",
+        "displayName": "卡片底色（白）",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(28% 0.005 260)",
+          "oklch(40% 0.005 260)",
+          "oklch(52% 0.004 260)",
+          "oklch(62% 0.004 258)",
+          "oklch(72% 0.003 256)",
+          "oklch(82% 0.002 254)",
+          "oklch(91% 0.001 252)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "overlay": {
+        "role": "neutral",
+        "displayName": "模态遮罩（半透明黑）",
+        "canonical": "rgba(0, 0, 0, 0.5)",
+        "tonalRamp": [
+          "rgba(0, 0, 0, 0.85)",
+          "rgba(0, 0, 0, 0.72)",
+          "rgba(0, 0, 0, 0.6)",
+          "rgba(0, 0, 0, 0.5)",
+          "rgba(0, 0, 0, 0.4)",
+          "rgba(0, 0, 0, 0.28)",
+          "rgba(0, 0, 0, 0.16)",
+          "rgba(0, 0, 0, 0.06)"
         ]
       }
     },
