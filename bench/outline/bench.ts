@@ -34,6 +34,8 @@ interface Scenario {
   turns: number
   wordCount: boolean
   freshAdapterPerRun: boolean
+  /** 每次计时前向最后一条助手回复追加一段文本，模拟流式生成（配合持久适配器验证增量缓存路径） */
+  streamAppendPerRun?: boolean
 }
 
 interface ScenarioResult {
@@ -41,6 +43,7 @@ interface ScenarioResult {
   turns: number
   wordCount: boolean
   freshAdapterPerRun: boolean
+  streamAppendPerRun?: boolean
   outlineItems: number
   totalWordCount: number
   runsMs: number[]
@@ -60,7 +63,53 @@ const SCENARIOS: Scenario[] = [
   { name: "wc-on 变化 50轮", turns: 50, wordCount: true, freshAdapterPerRun: true },
   { name: "wc-off 200轮", turns: 200, wordCount: false, freshAdapterPerRun: false },
   { name: "wc-on 变化 200轮", turns: 200, wordCount: true, freshAdapterPerRun: true },
+  {
+    name: "wc-on 流式追加 100轮",
+    turns: 100,
+    wordCount: true,
+    freshAdapterPerRun: false,
+    streamAppendPerRun: true,
+  },
+  {
+    name: "wc-on 流式追加 200轮",
+    turns: 200,
+    wordCount: true,
+    freshAdapterPerRun: false,
+    streamAppendPerRun: true,
+  },
 ]
+
+/** 向最后一条助手回复追加一段确定性文本，模拟流式生成期间的内容增长 */
+function appendStreamingParagraph(fixture: HTMLElement, runIndex: number): void {
+  const assistants = fixture.querySelectorAll('[data-message-author-role="assistant"]')
+  const markdown = assistants[assistants.length - 1]?.querySelector(".markdown")
+  if (!markdown) throw new Error("fixture 缺少助手回复的 markdown 容器")
+  const p = document.createElement("p")
+  p.textContent = `流式追加 ${runIndex}：${"增量文本块".repeat(10 + runIndex)}。`
+  markdown.appendChild(p)
+}
+
+/**
+ * 在标准 fixture 上叠加两类边界结构（只用于流式场景，不影响既有场景的基线对照）：
+ * - 第一条提问后紧跟两条助手回复（一条提问对应多条回复）
+ * - 末尾追加一条没有助手回复的用户提问（空桶）
+ * 配合持久/全新适配器结果一致性校验，覆盖分桶逻辑的边界语义。
+ */
+function decorateBoundaryStructures(fixture: HTMLElement): void {
+  const firstAssistant = fixture.querySelector('[data-message-author-role="assistant"]')
+  if (!firstAssistant) throw new Error("fixture 缺少助手回复")
+  const clone = firstAssistant.cloneNode(true)
+  firstAssistant.parentNode?.insertBefore(clone, firstAssistant.nextSibling)
+
+  const trailingQuery = document.createElement("article")
+  trailingQuery.setAttribute("data-testid", "conversation-turn-trailing")
+  trailingQuery.innerHTML = `
+    <div data-message-author-role="user" data-message-id="u-trailing">
+      <span class="sr-only">你说：</span>
+      <div class="whitespace-pre-wrap">这条提问还没有收到回复</div>
+    </div>`
+  fixture.appendChild(trailingQuery)
+}
 
 function percentile(sorted: number[], p: number): number {
   const idx = (sorted.length - 1) * p
@@ -98,6 +147,7 @@ async function settle(ms: number): Promise<void> {
 
 async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   const fixture = buildChatGPTConversationFixture({ turns: scenario.turns })
+  if (scenario.streamAppendPerRun) decorateBoundaryStructures(fixture)
   // 布局尺寸需 > 0 以走 isResponseContainerVisible 的可见路径；移出视口避免渲染噪音
   fixture.style.cssText = "position:absolute;left:-100000px;top:0;visibility:hidden;"
   document.body.appendChild(fixture)
@@ -116,11 +166,26 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       if (scenario.freshAdapterPerRun) {
         adapter = new ChatGPTAdapter()
       }
+      if (scenario.streamAppendPerRun && i > 0) {
+        appendStreamingParagraph(fixture, i)
+      }
       const start = performance.now()
       const outline = adapter.extractOutline(6, true, scenario.wordCount)
       runsMs.push(performance.now() - start)
       outlineItems = outline.length
       totalWordCount = outline.reduce((sum, item) => sum + (item.wordCount ?? 0), 0)
+    }
+    // 流式场景自检：增量缓存路径的最终结果必须与全量重算（全新适配器）完全一致，
+    // 以此验证缓存签名既不过度失效（性能）也不失效不足（正确性）
+    if (scenario.streamAppendPerRun) {
+      const reference = new ChatGPTAdapter().extractOutline(6, true, scenario.wordCount)
+      const referenceWordCount = reference.reduce((sum, item) => sum + (item.wordCount ?? 0), 0)
+      if (reference.length !== outlineItems || referenceWordCount !== totalWordCount) {
+        throw new Error(
+          `${scenario.name} 结果不一致：增量缓存路径 ${outlineItems} 条/${totalWordCount} 字，` +
+            `全量重算 ${reference.length} 条/${referenceWordCount} 字`,
+        )
+      }
     }
     return summarize(scenario, runsMs, outlineItems, totalWordCount)
   } finally {

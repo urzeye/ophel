@@ -2933,6 +2933,41 @@ export class ChatGPTAdapter extends SiteAdapter {
     const allAssistants = showWordCount
       ? Array.from(container.querySelectorAll(this.config.selectors.assistantResponse))
       : []
+    // 双指针合并：allUserQueries 与 allAssistants 均按文档序排列（querySelectorAll 保证），
+    // 一次扫描把每条助手回复分配到“位于其前的最近一条用户提问”的桶。
+    // 语义等价于“对每条提问遍历全部回复做 compareDocumentPosition”，复杂度 O(提问数 + 回复数)。
+    const assistantsByUserQuery = new Map<Element, Element[]>()
+    if (showWordCount) {
+      let assistantIndex = 0
+      for (let qi = 0; qi < allUserQueries.length; qi++) {
+        const queryEl = allUserQueries[qi]
+        const nextQueryEl = allUserQueries[qi + 1] ?? null
+        // 游标单调前移：跳过不在当前提问之后的回复（先于或包含提问的回复）
+        while (
+          assistantIndex < allAssistants.length &&
+          !(
+            queryEl.compareDocumentPosition(allAssistants[assistantIndex]) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+          )
+        ) {
+          assistantIndex += 1
+        }
+        const bucket: Element[] = []
+        let cursor = assistantIndex
+        while (cursor < allAssistants.length) {
+          const assistant = allAssistants[cursor]
+          if (
+            nextQueryEl &&
+            !(nextQueryEl.compareDocumentPosition(assistant) & Node.DOCUMENT_POSITION_PRECEDING)
+          ) {
+            break
+          }
+          bucket.push(assistant)
+          cursor += 1
+        }
+        assistantsByUserQuery.set(queryEl, bucket)
+      }
+    }
     const textSignatureCache = new WeakMap<Element, string>()
     const getTextSignature = (element: Element | null): string => {
       if (!element) return "none"
@@ -2943,19 +2978,41 @@ export class ChatGPTAdapter extends SiteAdapter {
       return signature
     }
 
+    // 字数缓存签名的作用域：任一条目的计数区间都落在“上一条用户提问 → 下一条用户提问”
+    // 之间的对话片段内（区间以提问为绝对边界），因此用该片段内全部助手回复的文本哈希
+    // 做签名，替代整容器哈希——流式生成只改变最后一个片段，稳定片段的条目继续命中缓存。
+    // Codex 任务页或片段内无助手回复时回退到容器级签名，保持原有行为。
+    const useContainerScope = showWordCount && this.isCodexTaskPage()
+    const gapScopeCache = new Map<Element | null, string>()
+    const getGapScopeSignature = (gapUserQuery: Element | null): string => {
+      const cached = gapScopeCache.get(gapUserQuery)
+      if (cached) return cached
+      const bucket = gapUserQuery ? assistantsByUserQuery.get(gapUserQuery) ?? [] : []
+      const scope =
+        useContainerScope || bucket.length === 0
+          ? getTextSignature(container)
+          : bucket.map(getTextSignature).join("+")
+      gapScopeCache.set(gapUserQuery, scope)
+      return scope
+    }
+
     // container 参数用于处理最后一个元素（没有 nextEl 时）
     // isUserQuery 参数用于用户提问的特殊处理（直接获取 AI 回复内容，跳过标签）
     const calculateWordCount = (
       startEl: Element,
       nextEl: Element | null,
       isUserQueryItem: boolean,
+      // 条目所属对话片段的锚点：用户提问条目为自身，标题条目为最近的前一条用户提问
+      gapUserQuery: Element | null,
+      // startEl 之后的第一条用户提问（调用方按文档序下标 O(1) 提供），无则为 null
+      followingUserQuery: Element | null,
     ): number => {
       if (!startEl) return 0
       const signature = [
         isUserQueryItem ? "user" : "heading",
         getTextSignature(startEl),
         getTextSignature(nextEl),
-        getTextSignature(container),
+        getGapScopeSignature(gapUserQuery),
       ].join("|")
       const cached = this.outlineWordCountCache.get(startEl)
       if (cached?.signature === signature) return cached.count
@@ -2964,23 +3021,11 @@ export class ChatGPTAdapter extends SiteAdapter {
         // 对于用户提问，直接获取后续 AI 回复的 markdown 内容
         // 这样可以跳过 "ChatGPT 说：" 等标签
         if (isUserQueryItem) {
-          // 查找 startEl 与 nextEl 之间的所有 AI 回复内容容器
+          // 取双指针预分桶的回复集合（位于本提问与下一提问之间的全部 AI 回复），
+          // 语义同原先的全量 compareDocumentPosition 过滤，但无需逐对比较
           let totalText = ""
 
-          for (const assistant of allAssistants) {
-            // 检查这个 AI 回复是否在 startEl 之后
-            const positionToStart = startEl.compareDocumentPosition(assistant)
-            const isAfterStart = positionToStart & Node.DOCUMENT_POSITION_FOLLOWING
-
-            if (!isAfterStart) continue
-
-            // 检查是否在 nextEl 之前（如果有 nextEl）
-            if (nextEl) {
-              const positionToEnd = nextEl.compareDocumentPosition(assistant)
-              const isBeforeEnd = positionToEnd & Node.DOCUMENT_POSITION_PRECEDING
-              if (!isBeforeEnd) continue
-            }
-
+          for (const assistant of assistantsByUserQuery.get(startEl) ?? []) {
             // 获取 markdown 内容容器
             const markdownContent = assistant.querySelector(
               this.config.sitePrivateSelectors.assistantMarkdown,
@@ -3023,13 +3068,9 @@ export class ChatGPTAdapter extends SiteAdapter {
         }
 
         // 如果没有下一个边界元素，需要找到正确的终点
-        // 策略：从 startEl 在 DOM 中向后遍历，找到下一个用户提问元素
-        // startEl 是 AI 回复内的标题，与用户提问元素不存在相等/包含关系，
-        // 必须按文档顺序找第一个位于 startEl 之后的用户提问
-        const nextUserQuery =
-          allUserQueries.find((uq) =>
-            Boolean(startEl.compareDocumentPosition(uq) & Node.DOCUMENT_POSITION_FOLLOWING),
-          ) || null
+        // 策略：以 startEl 之后的第一条用户提问为终点（调用方按文档序下标提供；
+        // 当前边界扫描保证能走到这里时它必为 null，保留分支作为该不变量的防线）
+        const nextUserQuery = followingUserQuery
 
         if (nextUserQuery) {
           // 找到了下一个用户提问，使用它作为边界
@@ -3063,6 +3104,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     // 获取所有潜在的节点（按文档顺序）
     const allElements = Array.from(container.querySelectorAll(combinedSelector))
 
+    // 已见用户提问数：allElements 与 allUserQueries 同为文档序且提问集合一致，
+    // 用该下标 O(1) 取“最近的前一条/下一条用户提问”，替代逐个 compareDocumentPosition
+    let seenUserQueries = 0
     allElements.forEach((element, index) => {
       const tagName = element.tagName.toLowerCase()
       const isUserQuery = element.matches(userQuerySelector)
@@ -3149,11 +3193,22 @@ export class ChatGPTAdapter extends SiteAdapter {
           }
 
           // 计算
-          item.wordCount = calculateWordCount(element, nextBoundaryEl, isUserQuery)
+          const gapUserQuery = isUserQuery ? element : allUserQueries[seenUserQueries - 1] ?? null
+          const followingUserQuery =
+            allUserQueries[isUserQuery ? seenUserQueries + 1 : seenUserQueries] ?? null
+          item.wordCount = calculateWordCount(
+            element,
+            nextBoundaryEl,
+            isUserQuery,
+            gapUserQuery,
+            followingUserQuery,
+          )
         }
 
         outline.push(item)
       }
+
+      if (isUserQuery) seenUserQueries += 1
     })
 
     return outline

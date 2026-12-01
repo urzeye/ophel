@@ -190,8 +190,8 @@ async function main() {
     const debugPort = await waitForDevToolsPort(profileDir)
     const cdp = await connectCdp(debugPort)
 
-    // 直接按 bench.ts 的场景表跑（0..6）；名字从各次结果中取
-    const SCENARIO_INDEXES = [0, 1, 2, 3, 4, 5, 6]
+    // 直接按 bench.ts 的场景表跑（0..8）；名字从各次结果中取
+    const SCENARIO_INDEXES = [0, 1, 2, 3, 4, 5, 6, 7, 8]
     const collected = new Map() // name -> { passes: ScenarioResult[] , meta }
     let meta = null
 
