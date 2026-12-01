@@ -183,7 +183,7 @@ export const ru = {
 
   pageContentPageDesc: "Настройка макета страницы и отображения контента",
   backupPageDesc: "Управление резервным копированием, облачной синхронизацией и разрешениями",
-  aboutPageDesc: "Преимущества ИИ под рукой.",
+  aboutPageDesc: "Каждый промпт прокладывает путь",
   tsPlasmoDesc: "Фреймворк для браузерных расширений",
   tsReactDesc: "Библиотека интерфейса",
   tsTypescriptDesc: "Типизированный JavaScript",

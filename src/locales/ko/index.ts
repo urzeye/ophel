@@ -180,7 +180,7 @@ export const ko = {
 
   pageContentPageDesc: "페이지 레이아웃 및 콘텐츠 표시 조정",
   backupPageDesc: "데이터 백업, 클라우드 동기화 및 확장 권한 관리",
-  aboutPageDesc: "AI의 혜택을 더 가까이.",
+  aboutPageDesc: "모든 질문에 발자취를",
   tsPlasmoDesc: "브라우저 확장 프로그램 프레임워크",
   tsReactDesc: "사용자 인터페이스 라이브러리",
   tsTypescriptDesc: "타입이 지정된 JavaScript",

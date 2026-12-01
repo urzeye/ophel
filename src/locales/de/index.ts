@@ -185,7 +185,7 @@ export const de = {
 
   pageContentPageDesc: "Seitenlayout und Inhaltsanzeige anpassen",
   backupPageDesc: "Datensicherung, Cloud-Synchronisierung und Berechtigungen verwalten",
-  aboutPageDesc: "KI-Vorteile, greifbar nah.",
+  aboutPageDesc: "Jeder Prompt hinterlässt eine Spur",
   tsPlasmoDesc: "Framework für Browser-Erweiterungen",
   tsReactDesc: "UI-Bibliothek",
   tsTypescriptDesc: "Typsicheres JavaScript",

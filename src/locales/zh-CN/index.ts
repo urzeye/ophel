@@ -167,7 +167,7 @@ export const zhCN = {
 
   pageContentPageDesc: "调整页面布局和内容显示样式",
   backupPageDesc: "管理数据备份、云端同步和扩展权限",
-  aboutPageDesc: "AI 之益，触手可及",
+  aboutPageDesc: "凡所问，皆有迹",
   tsPlasmoDesc: "浏览器扩展框架",
   tsReactDesc: "用户界面库",
   tsTypescriptDesc: "强类型 JavaScript",

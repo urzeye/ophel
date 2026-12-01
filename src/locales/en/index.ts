@@ -182,7 +182,7 @@ export const en = {
 
   pageContentPageDesc: "Adjust page layout and content display",
   backupPageDesc: "Manage data backup, cloud sync, and extension permissions",
-  aboutPageDesc: "AI's Benefit, Within Reach.",
+  aboutPageDesc: "Every prompt leaves a trail",
   tsPlasmoDesc: "Browser Extension Framework",
   tsReactDesc: "User Interface Library",
   tsTypescriptDesc: "Typed JavaScript",

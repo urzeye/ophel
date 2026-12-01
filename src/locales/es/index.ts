@@ -185,7 +185,7 @@ export const es = {
 
   pageContentPageDesc: "Ajustar diseño de página y visualización",
   backupPageDesc: "Gestionar copias de seguridad, sincronización y permisos",
-  aboutPageDesc: "La IA a su alcance.",
+  aboutPageDesc: "Cada pregunta traza un camino",
   tsPlasmoDesc: "Framework de extensiones de navegador",
   tsReactDesc: "Biblioteca de interfaz de usuario",
   tsTypescriptDesc: "JavaScript con tipado",
