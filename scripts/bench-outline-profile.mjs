@@ -195,11 +195,7 @@ async function waitForBenchResults(cdp, sessionId, timeoutMs = 120000) {
 }
 
 async function evaluateJson(cdp, sessionId, expression) {
-  const result = await cdp.send(
-    "Runtime.evaluate",
-    { expression, returnByValue: true },
-    sessionId,
-  )
+  const result = await cdp.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId)
   return result.result?.value ?? null
 }
 
