@@ -16,6 +16,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Advanced Features Access and Site Pack authorization** — Added a "Strongly Recommended" badge and clearer description to Advanced Features Access, with one-click setup in Site Packs and per-site prompts to avoid repeated site grants and update auto-disabling. (#1096)
 - **Tooltip interactions and positioning** — Tooltips now hide when scrolling lists or opening menus, show only one at a time without lingering on touch taps, open away from neighboring controls, and fix dark popup contrast plus misplaced or redundant hints. (#885, #1097)
 
+### 🐛 Bug Fixes
+
+- **Console warning on some sites** — Fixed an "unload is not allowed" permissions policy warning logged on sites that restrict unload handlers. (#1100)
+
 ---
 
 ## [1.3.7][1.3.7] - 2026-11-28

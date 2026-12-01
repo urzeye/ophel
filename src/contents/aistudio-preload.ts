@@ -223,6 +223,10 @@ function waitForButtonAndClick(selector: string) {
     initialize()
   }
 
-  // 页面卸载时清理
-  window.addEventListener("unload", cleanup)
+  // 页面卸载时清理。用 pagehide 替代 unload（部分站点禁用 unload）；
+  // persisted 表示进入 bfcache，页面还会恢复，不清理
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return
+    cleanup()
+  })
 }
