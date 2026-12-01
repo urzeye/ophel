@@ -1,0 +1,1646 @@
+{
+  "meta": {
+    "date": "2026-12-01T17:10:59.744Z",
+    "samplingIntervalUs": 100,
+    "heapSamplingIntervalBytes": 16384,
+    "chromeVersion": "Google Chrome 158.0.8127.88",
+    "cpu": "Apple M3 Max",
+    "node": "v26.13.1",
+    "gitHead": "d168fea9"
+  },
+  "scenarios": [
+    {
+      "index": 0,
+      "name": "wc-off(默认) 100轮",
+      "medianMs": 0.6,
+      "cpu": {
+        "outlineCallCount": 1,
+        "outlineTotalMs": 12.08,
+        "outlineGcMs": 0,
+        "profileTotalMs": 501.98,
+        "bySelfInOutline": [
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 3.11,
+            "pctOfOutline": 25.8
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.34,
+            "pctOfOutline": 19.3
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 2.04,
+            "pctOfOutline": 16.9
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.92,
+            "pctOfOutline": 7.6
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 0.77,
+            "pctOfOutline": 6.4
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.66,
+            "pctOfOutline": 5.5
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 0.52,
+            "pctOfOutline": 4.3
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.42,
+            "pctOfOutline": 3.4
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.4,
+            "pctOfOutline": 3.3
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.39,
+            "pctOfOutline": 3.2
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.26,
+            "pctOfOutline": 2.2
+          },
+          {
+            "fn": "isCodexTaskPage @L23794",
+            "selfMs": 0.13,
+            "pctOfOutline": 1
+          },
+          {
+            "fn": "isResponseContainerVisible @L23818",
+            "selfMs": 0.13,
+            "pctOfOutline": 1.1
+          },
+          {
+            "fn": "getOutlineExtractionContainer @L23832",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "getCodexTaskOutlineContainer @L23797",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "(anonymous) @L23816",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          }
+        ],
+        "byTotalInOutline": [
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 3.11,
+            "pctOfOutline": 25.8
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.34,
+            "pctOfOutline": 19.3
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 2.04,
+            "pctOfOutline": 16.9
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.92,
+            "pctOfOutline": 7.6
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 0.77,
+            "pctOfOutline": 6.4
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.66,
+            "pctOfOutline": 5.5
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.42,
+            "pctOfOutline": 3.4
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.4,
+            "pctOfOutline": 3.3
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.39,
+            "pctOfOutline": 3.2
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 0.26,
+            "pctOfOutline": 2.1
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.26,
+            "pctOfOutline": 2.2
+          },
+          {
+            "fn": "isCodexTaskPage @L23794",
+            "selfMs": 0.13,
+            "pctOfOutline": 1
+          },
+          {
+            "fn": "isResponseContainerVisible @L23818",
+            "selfMs": 0.13,
+            "pctOfOutline": 1.1
+          },
+          {
+            "fn": "getOutlineExtractionContainer @L23832",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "getCodexTaskOutlineContainer @L23797",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "(anonymous) @L23816",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          }
+        ],
+        "globalTopSelf": [
+          {
+            "fn": "(idle) @L0",
+            "selfMs": 383.67,
+            "pctOfOutline": 76.4
+          },
+          {
+            "fn": "(program) @L0",
+            "selfMs": 92.71,
+            "pctOfOutline": 18.5
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 3.11,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.34,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 2.04,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "buildChatGPTConversationFixture @L25381",
+            "selfMs": 1.98,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "(garbage collector) @L0",
+            "selfMs": 1.38,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "registerLanguage @L3823",
+            "selfMs": 1.36,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "(anonymous) @L1",
+            "selfMs": 1.22,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "runScenario @L25446",
+            "selfMs": 1.16,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.92,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "__copyProps @L18",
+            "selfMs": 0.91,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "__init @L8",
+            "selfMs": 0.89,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 0.77,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "main @L25499",
+            "selfMs": 0.68,
+            "pctOfOutline": 0.1
+          }
+        ]
+      },
+      "counters": {
+        "compareDocumentPositionCalls": 0,
+        "createRangeCalls": 0,
+        "rangeToStringCalls": 0,
+        "rangeToStringChars": 0,
+        "textContentReads": 16632,
+        "textContentChars": 376560,
+        "querySelectorCalls": 1800,
+        "querySelectorAllCalls": 36
+      },
+      "heap": null
+    },
+    {
+      "index": 1,
+      "name": "wc-on 未变 100轮",
+      "medianMs": 1.3,
+      "cpu": {
+        "outlineCallCount": 1,
+        "outlineTotalMs": 33.67,
+        "outlineGcMs": 0,
+        "profileTotalMs": 501.55,
+        "bySelfInOutline": [
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 10.29,
+            "pctOfOutline": 30.6
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 4.79,
+            "pctOfOutline": 14.2
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 4.79,
+            "pctOfOutline": 14.2
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 2.71,
+            "pctOfOutline": 8.1
+          },
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 2.7,
+            "pctOfOutline": 8
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.36,
+            "pctOfOutline": 7
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 1.42,
+            "pctOfOutline": 4.2
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 1.07,
+            "pctOfOutline": 3.2
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 0.65,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.53,
+            "pctOfOutline": 1.6
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.53,
+            "pctOfOutline": 1.6
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.5
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 0.29,
+            "pctOfOutline": 0.9
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0.24,
+            "pctOfOutline": 0.7
+          },
+          {
+            "fn": "isCodexTaskPage @L23794",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "getOutlineExtractionContainer @L23832",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "getCodexTaskOutlineContainer @L23797",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          }
+        ],
+        "byTotalInOutline": [
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 10.29,
+            "pctOfOutline": 30.6
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 4.79,
+            "pctOfOutline": 14.2
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 4.79,
+            "pctOfOutline": 14.2
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 2.71,
+            "pctOfOutline": 8.1
+          },
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 2.7,
+            "pctOfOutline": 8
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.36,
+            "pctOfOutline": 7
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 1.42,
+            "pctOfOutline": 4.2
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 1.07,
+            "pctOfOutline": 3.2
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 0.65,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.53,
+            "pctOfOutline": 1.6
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.53,
+            "pctOfOutline": 1.6
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.5
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 0.29,
+            "pctOfOutline": 0.9
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0.24,
+            "pctOfOutline": 0.7
+          },
+          {
+            "fn": "isCodexTaskPage @L23794",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "getOutlineExtractionContainer @L23832",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          },
+          {
+            "fn": "getCodexTaskOutlineContainer @L23797",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          }
+        ],
+        "globalTopSelf": [
+          {
+            "fn": "(idle) @L0",
+            "selfMs": 403.74,
+            "pctOfOutline": 80.5
+          },
+          {
+            "fn": "(program) @L0",
+            "selfMs": 50.67,
+            "pctOfOutline": 10.1
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 10.29,
+            "pctOfOutline": 2.1
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 4.79,
+            "pctOfOutline": 1
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 4.79,
+            "pctOfOutline": 1
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 2.71,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 2.7,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.36,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "buildChatGPTConversationFixture @L25381",
+            "selfMs": 2.32,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "(garbage collector) @L0",
+            "selfMs": 1.84,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "(anonymous) @L1",
+            "selfMs": 1.56,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 1.42,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 1.07,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "runScenario @L25446",
+            "selfMs": 1.04,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "__copyProps @L18",
+            "selfMs": 0.79,
+            "pctOfOutline": 0.2
+          }
+        ]
+      },
+      "counters": {
+        "compareDocumentPositionCalls": 15659,
+        "createRangeCalls": 412,
+        "rangeToStringCalls": 412,
+        "rangeToStringChars": 288987,
+        "textContentReads": 25966,
+        "textContentChars": 4056943,
+        "querySelectorCalls": 1900,
+        "querySelectorAllCalls": 72
+      },
+      "heap": {
+        "totalKb": 1044,
+        "top": [
+          {
+            "fn": "__init @L8",
+            "kb": 316,
+            "pct": 30.3
+          },
+          {
+            "fn": "(V8 API) @L0",
+            "kb": 196,
+            "pct": 18.7
+          },
+          {
+            "fn": "main @L25499",
+            "kb": 113,
+            "pct": 10.8
+          },
+          {
+            "fn": "__require @L11",
+            "kb": 64,
+            "pct": 6.1
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "kb": 64,
+            "pct": 6.1
+          },
+          {
+            "fn": "registerLanguage @L3823",
+            "kb": 48,
+            "pct": 4.6
+          },
+          {
+            "fn": "runScenario @L25446",
+            "kb": 48,
+            "pct": 4.6
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "kb": 48,
+            "pct": 4.6
+          },
+          {
+            "fn": "(anonymous) @L25478",
+            "kb": 48,
+            "pct": 4.6
+          },
+          {
+            "fn": "getBrowserLang @L2387",
+            "kb": 17,
+            "pct": 1.6
+          },
+          {
+            "fn": "test @L0",
+            "kb": 17,
+            "pct": 1.6
+          },
+          {
+            "fn": "(anonymous) @L1",
+            "kb": 16,
+            "pct": 1.5
+          },
+          {
+            "fn": "javascript @L9572",
+            "kb": 16,
+            "pct": 1.5
+          },
+          {
+            "fn": "(anonymous) @L11490",
+            "kb": 16,
+            "pct": 1.5
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "kb": 16,
+            "pct": 1.5
+          }
+        ]
+      }
+    },
+    {
+      "index": 2,
+      "name": "wc-on 变化 100轮",
+      "medianMs": 5.4,
+      "cpu": {
+        "outlineCallCount": 1,
+        "outlineTotalMs": 94.5,
+        "outlineGcMs": 0,
+        "profileTotalMs": 666.91,
+        "bySelfInOutline": [
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 43.97,
+            "pctOfOutline": 46.5
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 9.7,
+            "pctOfOutline": 10.3
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 7.67,
+            "pctOfOutline": 8.1
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 6.46,
+            "pctOfOutline": 6.8
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 5.84,
+            "pctOfOutline": 6.2
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 5.43,
+            "pctOfOutline": 5.7
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 3.46,
+            "pctOfOutline": 3.7
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.38,
+            "pctOfOutline": 2.5
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 2.23,
+            "pctOfOutline": 2.4
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 1.59,
+            "pctOfOutline": 1.7
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 1.48,
+            "pctOfOutline": 1.6
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.79,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.78,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0.54,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.54,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.4,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "isCodexTaskPage @L23794",
+            "selfMs": 0.27,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "contains @L0",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.19,
+            "pctOfOutline": 0.2
+          }
+        ],
+        "byTotalInOutline": [
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 43.97,
+            "pctOfOutline": 46.5
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 9.7,
+            "pctOfOutline": 10.3
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 7.67,
+            "pctOfOutline": 8.1
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 6.46,
+            "pctOfOutline": 6.8
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 5.84,
+            "pctOfOutline": 6.2
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 5.43,
+            "pctOfOutline": 5.7
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 3.46,
+            "pctOfOutline": 3.7
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.38,
+            "pctOfOutline": 2.5
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 2.23,
+            "pctOfOutline": 2.4
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 1.59,
+            "pctOfOutline": 1.7
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 1.21,
+            "pctOfOutline": 1.3
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.79,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.78,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0.54,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.54,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.4,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "isCodexTaskPage @L23794",
+            "selfMs": 0.27,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "contains @L0",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.19,
+            "pctOfOutline": 0.2
+          }
+        ],
+        "globalTopSelf": [
+          {
+            "fn": "(idle) @L0",
+            "selfMs": 497.92,
+            "pctOfOutline": 74.7
+          },
+          {
+            "fn": "(program) @L0",
+            "selfMs": 58.56,
+            "pctOfOutline": 8.8
+          },
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 43.97,
+            "pctOfOutline": 6.6
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 9.7,
+            "pctOfOutline": 1.5
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 7.67,
+            "pctOfOutline": 1.1
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 6.46,
+            "pctOfOutline": 1
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 5.84,
+            "pctOfOutline": 0.9
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 5.43,
+            "pctOfOutline": 0.8
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 3.46,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "(garbage collector) @L0",
+            "selfMs": 2.65,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 2.38,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 2.23,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "buildChatGPTConversationFixture @L25381",
+            "selfMs": 1.67,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 1.59,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 1.48,
+            "pctOfOutline": 0.2
+          }
+        ]
+      },
+      "counters": {
+        "compareDocumentPositionCalls": 250544,
+        "createRangeCalls": 6592,
+        "rangeToStringCalls": 6592,
+        "rangeToStringChars": 4623792,
+        "textContentReads": 27466,
+        "textContentChars": 6393178,
+        "querySelectorCalls": 3400,
+        "querySelectorAllCalls": 72
+      },
+      "heap": null
+    },
+    {
+      "index": 4,
+      "name": "wc-on 变化 50轮",
+      "medianMs": 1.4,
+      "cpu": {
+        "outlineCallCount": 1,
+        "outlineTotalMs": 27.41,
+        "outlineGcMs": 0,
+        "profileTotalMs": 501.56,
+        "bySelfInOutline": [
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 7.13,
+            "pctOfOutline": 26
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 4.99,
+            "pctOfOutline": 18.2
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 3.36,
+            "pctOfOutline": 12.3
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 2.45,
+            "pctOfOutline": 8.9
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 1.79,
+            "pctOfOutline": 6.5
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 1.75,
+            "pctOfOutline": 6.4
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 1.21,
+            "pctOfOutline": 4.4
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 0.96,
+            "pctOfOutline": 3.5
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 0.81,
+            "pctOfOutline": 3
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 0.51,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.37,
+            "pctOfOutline": 1.3
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.14,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "getOutlineExtractionContainer @L23832",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "(anonymous) @L23815",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          }
+        ],
+        "byTotalInOutline": [
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 7.13,
+            "pctOfOutline": 26
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 4.99,
+            "pctOfOutline": 18.2
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 3.36,
+            "pctOfOutline": 12.3
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 2.45,
+            "pctOfOutline": 8.9
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 1.79,
+            "pctOfOutline": 6.5
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 1.75,
+            "pctOfOutline": 6.4
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 1.21,
+            "pctOfOutline": 4.4
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 0.96,
+            "pctOfOutline": 3.5
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 0.81,
+            "pctOfOutline": 3
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.52,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 0.51,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.37,
+            "pctOfOutline": 1.3
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 0.14,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "getOutlineExtractionContainer @L23832",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "(anonymous) @L23815",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.13,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0,
+            "pctOfOutline": 0
+          }
+        ],
+        "globalTopSelf": [
+          {
+            "fn": "(idle) @L0",
+            "selfMs": 414.1,
+            "pctOfOutline": 82.6
+          },
+          {
+            "fn": "(program) @L0",
+            "selfMs": 47.57,
+            "pctOfOutline": 9.5
+          },
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 7.13,
+            "pctOfOutline": 1.4
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 4.99,
+            "pctOfOutline": 1
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 3.36,
+            "pctOfOutline": 0.7
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 2.45,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 1.79,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 1.75,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "(garbage collector) @L0",
+            "selfMs": 1.66,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "buildChatGPTConversationFixture @L25381",
+            "selfMs": 1.29,
+            "pctOfOutline": 0.3
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 1.21,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "(anonymous) @L1",
+            "selfMs": 1.18,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 0.96,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "runScenario @L25446",
+            "selfMs": 0.91,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "__init @L8",
+            "selfMs": 0.9,
+            "pctOfOutline": 0.2
+          }
+        ]
+      },
+      "counters": {
+        "compareDocumentPositionCalls": 65264,
+        "createRangeCalls": 3312,
+        "rangeToStringCalls": 3312,
+        "rangeToStringChars": 2161216,
+        "textContentReads": 13796,
+        "textContentChars": 3043898,
+        "querySelectorCalls": 1700,
+        "querySelectorAllCalls": 72
+      },
+      "heap": null
+    },
+    {
+      "index": 6,
+      "name": "wc-on 变化 200轮",
+      "medianMs": 25.8,
+      "cpu": {
+        "outlineCallCount": 1,
+        "outlineTotalMs": 422.93,
+        "outlineGcMs": 0,
+        "profileTotalMs": 864.71,
+        "bySelfInOutline": [
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 316.31,
+            "pctOfOutline": 74.8
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 16.35,
+            "pctOfOutline": 3.9
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 16.31,
+            "pctOfOutline": 3.9
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 15.95,
+            "pctOfOutline": 3.8
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 12.09,
+            "pctOfOutline": 2.9
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 11.59,
+            "pctOfOutline": 2.7
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 10.11,
+            "pctOfOutline": 2.4
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 5.16,
+            "pctOfOutline": 1.2
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 4.91,
+            "pctOfOutline": 1.2
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 3.64,
+            "pctOfOutline": 0.9
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 2.37,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 2.23,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 2,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.91,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.65,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.53,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.52,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0.4,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "isResponseContainerVisible @L23818",
+            "selfMs": 0.27,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "RegExp: ^h[1-6]$ @L0",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.1
+          }
+        ],
+        "byTotalInOutline": [
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 316.31,
+            "pctOfOutline": 74.8
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 16.35,
+            "pctOfOutline": 3.9
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 16.31,
+            "pctOfOutline": 3.9
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 15.95,
+            "pctOfOutline": 3.8
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 12.09,
+            "pctOfOutline": 2.9
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 11.59,
+            "pctOfOutline": 2.7
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 10.11,
+            "pctOfOutline": 2.4
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 5.16,
+            "pctOfOutline": 1.2
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 4.91,
+            "pctOfOutline": 1.2
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 3.07,
+            "pctOfOutline": 0.7
+          },
+          {
+            "fn": "createRange @L0",
+            "selfMs": 2.37,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "getChatGPTMessageId @L24866",
+            "selfMs": 2.23,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "extractTextWithLineBreaks @L23901",
+            "selfMs": 2,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "isInRenderedMarkdownContainer @L21401",
+            "selfMs": 0.91,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "shouldSkipElement @L23895",
+            "selfMs": 0.65,
+            "pctOfOutline": 0.2
+          },
+          {
+            "fn": "RegExp: \\n{3,} @L0",
+            "selfMs": 0.53,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "extractUserQueryText @L23835",
+            "selfMs": 0.52,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "findCurrentResponseContainer @L23812",
+            "selfMs": 0.4,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "isResponseContainerVisible @L23818",
+            "selfMs": 0.27,
+            "pctOfOutline": 0.1
+          },
+          {
+            "fn": "RegExp: ^h[1-6]$ @L0",
+            "selfMs": 0.26,
+            "pctOfOutline": 0.1
+          }
+        ],
+        "globalTopSelf": [
+          {
+            "fn": "(idle) @L0",
+            "selfMs": 339.27,
+            "pctOfOutline": 39.2
+          },
+          {
+            "fn": "compareDocumentPosition @L0",
+            "selfMs": 316.31,
+            "pctOfOutline": 36.6
+          },
+          {
+            "fn": "(program) @L0",
+            "selfMs": 78.99,
+            "pctOfOutline": 9.1
+          },
+          {
+            "fn": "hashTextForCache @L18992",
+            "selfMs": 16.35,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "calculateRangeWordCount @L21329",
+            "selfMs": 16.31,
+            "pctOfOutline": 1.9
+          },
+          {
+            "fn": "calculateWordCount @L24909",
+            "selfMs": 15.95,
+            "pctOfOutline": 1.8
+          },
+          {
+            "fn": "getTextSignature @L24901",
+            "selfMs": 12.22,
+            "pctOfOutline": 1.4
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "selfMs": 11.59,
+            "pctOfOutline": 1.3
+          },
+          {
+            "fn": "extractOutline @L24883",
+            "selfMs": 10.11,
+            "pctOfOutline": 1.2
+          },
+          {
+            "fn": "generateHeaderId @L24888",
+            "selfMs": 5.16,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "(garbage collector) @L0",
+            "selfMs": 4.99,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "querySelectorAll @L0",
+            "selfMs": 4.91,
+            "pctOfOutline": 0.6
+          },
+          {
+            "fn": "buildChatGPTConversationFixture @L25381",
+            "selfMs": 3.9,
+            "pctOfOutline": 0.5
+          },
+          {
+            "fn": "walk @L23919",
+            "selfMs": 3.64,
+            "pctOfOutline": 0.4
+          },
+          {
+            "fn": "runScenario @L25446",
+            "selfMs": 3.33,
+            "pctOfOutline": 0.4
+          }
+        ]
+      },
+      "counters": {
+        "compareDocumentPositionCalls": 980768,
+        "createRangeCalls": 12816,
+        "rangeToStringCalls": 12816,
+        "rangeToStringChars": 8810272,
+        "textContentReads": 53672,
+        "textContentChars": 12356384,
+        "querySelectorCalls": 6800,
+        "querySelectorAllCalls": 72
+      },
+      "heap": {
+        "totalKb": 722,
+        "top": [
+          {
+            "fn": "(V8 API) @L0",
+            "kb": 112,
+            "pct": 15.5
+          },
+          {
+            "fn": "__init @L8",
+            "kb": 112,
+            "pct": 15.5
+          },
+          {
+            "fn": "main @L25499",
+            "kb": 97,
+            "pct": 13.5
+          },
+          {
+            "fn": "buildChatGPTConversationFixture @L25381",
+            "kb": 64,
+            "pct": 8.9
+          },
+          {
+            "fn": "registerLanguage @L3823",
+            "kb": 48,
+            "pct": 6.7
+          },
+          {
+            "fn": "(anonymous) @L25478",
+            "kb": 48,
+            "pct": 6.6
+          },
+          {
+            "fn": "__require @L11",
+            "kb": 32,
+            "pct": 4.4
+          },
+          {
+            "fn": "(anonymous) @L24988",
+            "kb": 32,
+            "pct": 4.4
+          },
+          {
+            "fn": "next @L0",
+            "kb": 32,
+            "pct": 4.4
+          },
+          {
+            "fn": "from @L0",
+            "kb": 32,
+            "pct": 4.4
+          },
+          {
+            "fn": "(anonymous) @L1",
+            "kb": 16,
+            "pct": 2.2
+          },
+          {
+            "fn": "getBrowserLang @L2387",
+            "kb": 16,
+            "pct": 2.2
+          },
+          {
+            "fn": "typescript @L12230",
+            "kb": 16,
+            "pct": 2.2
+          },
+          {
+            "fn": "runScenario @L25446",
+            "kb": 16,
+            "pct": 2.2
+          },
+          {
+            "fn": "isResponseContainerVisible @L23818",
+            "kb": 16,
+            "pct": 2.2
+          }
+        ]
+      }
+    }
+  ]
+}
