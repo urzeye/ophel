@@ -182,7 +182,7 @@ export const ja = {
 
   pageContentPageDesc: "ページレイアウトと表示設定の調整",
   backupPageDesc: "データのバックアップ、クラウド同期、拡張機能の権限を管理",
-  aboutPageDesc: "AIの恩恵を、もっと身近に。",
+  aboutPageDesc: "すべての問いに、確かな軌跡を",
   tsPlasmoDesc: "ブラウザ拡張機能フレームワーク",
   tsReactDesc: "ユーザーインターフェースライブラリ",
   tsTypescriptDesc: "型定義付きJavaScript",

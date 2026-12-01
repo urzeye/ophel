@@ -185,7 +185,7 @@ export const it = {
 
   pageContentPageDesc: "Modifica il layout della pagina e la visualizzazione dei contenuti",
   backupPageDesc: "Gestisci backup dei dati, sincronizzazione cloud e autorizzazioni",
-  aboutPageDesc: "I vantaggi dell'intelligenza artificiale, a portata di mano.",
+  aboutPageDesc: "Ogni domanda traccia un percorso",
   tsPlasmoDesc: "Framework di estensione del browser",
   tsReactDesc: "Libreria dell'interfaccia utente",
   tsTypescriptDesc: "JavaScript digitato",

@@ -170,7 +170,7 @@ export const zhTW = {
 
   pageContentPageDesc: "調整頁面排版和內容顯示樣式",
   backupPageDesc: "管理資料備份、雲端同步和擴充功能權限",
-  aboutPageDesc: "AI 之益，觸手可及",
+  aboutPageDesc: "凡所問，皆有跡",
   tsPlasmoDesc: "瀏覽器擴充功能框架",
   tsReactDesc: "使用者介面函式庫",
   tsTypescriptDesc: "強型別 JavaScript",

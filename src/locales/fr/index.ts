@@ -187,7 +187,7 @@ export const fr = {
 
   pageContentPageDesc: "Ajuster la mise en page et l'affichage du contenu",
   backupPageDesc: "Gérer la sauvegarde, la synchronisation cloud et les permissions",
-  aboutPageDesc: "L'IA à votre portée.",
+  aboutPageDesc: "Chaque question trace un chemin",
   tsPlasmoDesc: "Framework d'extensions de navigateur",
   tsReactDesc: "Bibliothèque d'interface utilisateur",
   tsTypescriptDesc: "JavaScript avec typage",
