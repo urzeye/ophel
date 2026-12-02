@@ -196,6 +196,15 @@ export interface RequestPermissionsMessage extends RequestPermissionsPayload {
   type: typeof MSG_REQUEST_PERMISSIONS
 }
 
+// 权限请求页回传结果（供单窗口浏览器结束等待，不依赖 windows.onRemoved）
+export const MSG_PERMISSION_REQUEST_RESULT = "PERMISSION_REQUEST_RESULT"
+
+export interface PermissionRequestResultMessage {
+  type: typeof MSG_PERMISSION_REQUEST_RESULT
+  requestId: string
+  granted: boolean
+}
+
 export interface BasicBackgroundResponse {
   success: boolean
   error?: string
@@ -366,6 +375,7 @@ export type ExtensionMessage =
   | CheckPermissionMessage
   | CheckPermissionsMessage
   | RequestPermissionsMessage
+  | PermissionRequestResultMessage
   | EnsureSitePackOriginsMessage
   | EnsureSitePackBindingOriginMessage
   | ReconcileSitePackRegistrationsMessage
@@ -425,6 +435,7 @@ interface BackgroundResponseMap {
   [MSG_CHECK_PERMISSION]: PermissionCheckResponse
   [MSG_CHECK_PERMISSIONS]: PermissionCheckResponse
   [MSG_REQUEST_PERMISSIONS]: BasicBackgroundResponse
+  [MSG_PERMISSION_REQUEST_RESULT]: BasicBackgroundResponse
   [MSG_ENSURE_SITE_PACK_ORIGINS]: EnsureSitePackOriginsResponse
   [MSG_ENSURE_SITE_PACK_BINDING_ORIGIN]: EnsureSitePackBindingOriginResponse
   [MSG_RECONCILE_SITE_PACK_REGISTRATIONS]: ReconcileSitePackRegistrationsResponse

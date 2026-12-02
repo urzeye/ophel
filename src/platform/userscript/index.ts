@@ -214,6 +214,7 @@ export const platform: Platform = {
       permissions: false,
       browserManagedHostPermissions: false,
       tabs: false,
+      popupWindows: false,
       declarativeNetRequest: false,
       commands: false,
       watermarkRemoval: true,

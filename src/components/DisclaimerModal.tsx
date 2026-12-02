@@ -92,6 +92,9 @@ export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) 
           left: 0;
           right: 0;
           bottom: 0;
+          padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+            max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+          box-sizing: border-box;
           background-color: rgba(0, 0, 0, 0.6);
           backdrop-filter: blur(4px);
           display: flex;
@@ -105,8 +108,11 @@ export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) 
         .disclaimer-modal {
           background: var(--gh-bg, #ffffff);
           border-radius: 16px;
-          width: 90%;
+          width: 100%;
           max-width: 600px;
+          max-height: 100%;
+          display: flex;
+          flex-direction: column;
           box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
           overflow: hidden;
           color: var(--gh-text, #1f2937);
@@ -115,6 +121,7 @@ export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) 
         }
 
         .disclaimer-header {
+          flex-shrink: 0;
           padding: 24px 24px 0;
           text-align: center;
         }
@@ -167,6 +174,10 @@ export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) 
         }
 
         .disclaimer-content {
+          flex: 1 1 auto;
+          min-height: 0;
+          overflow-y: auto;
+          overscroll-behavior: contain;
           padding: 24px;
         }
 
@@ -292,11 +303,13 @@ export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) 
         }
 
         .disclaimer-footer {
-          padding: 0 24px 24px;
+          flex-shrink: 0;
+          padding: 12px 24px 24px;
         }
 
         .disclaimer-agree-btn {
           width: 100%;
+          min-height: 44px;
           padding: 12px;
           background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
           color: white;
