@@ -46,6 +46,8 @@ interface ScenarioResult {
   streamAppendPerRun?: boolean
   outlineItems: number
   totalWordCount: number
+  /** 本页 extractOutline 实际调用次数（预热 + 计时 + 流式校验的参考调用），供剖析器对照 */
+  extractOutlineCalls: number
   runsMs: number[]
   minMs: number
   p25Ms: number
@@ -124,6 +126,7 @@ function summarize(
   runsMs: number[],
   outlineItems: number,
   totalWordCount: number,
+  extractOutlineCalls: number,
 ): ScenarioResult {
   const sorted = [...runsMs].sort((a, b) => a - b)
   const mean = runsMs.reduce((a, b) => a + b, 0) / runsMs.length
@@ -131,6 +134,7 @@ function summarize(
     ...scenario,
     outlineItems,
     totalWordCount,
+    extractOutlineCalls,
     runsMs: runsMs.map((v) => Math.round(v * 100) / 100),
     minMs: Math.round(sorted[0] * 100) / 100,
     p25Ms: Math.round(percentile(sorted, 0.25) * 100) / 100,
@@ -154,9 +158,11 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
   await settle(SCENARIO_SETTLE_MS)
 
   try {
+    let extractOutlineCalls = 0
     let adapter = new ChatGPTAdapter()
     for (let i = 0; i < WARMUP_ITERATIONS; i += 1) {
       adapter.extractOutline(6, true, scenario.wordCount)
+      extractOutlineCalls += 1
     }
 
     const runsMs: number[] = []
@@ -171,6 +177,7 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       }
       const start = performance.now()
       const outline = adapter.extractOutline(6, true, scenario.wordCount)
+      extractOutlineCalls += 1
       runsMs.push(performance.now() - start)
       outlineItems = outline.length
       totalWordCount = outline.reduce((sum, item) => sum + (item.wordCount ?? 0), 0)
@@ -179,6 +186,7 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
     // 以此验证缓存签名既不过度失效（性能）也不失效不足（正确性）
     if (scenario.streamAppendPerRun) {
       const reference = new ChatGPTAdapter().extractOutline(6, true, scenario.wordCount)
+      extractOutlineCalls += 1
       const referenceWordCount = reference.reduce((sum, item) => sum + (item.wordCount ?? 0), 0)
       if (reference.length !== outlineItems || referenceWordCount !== totalWordCount) {
         throw new Error(
@@ -187,7 +195,7 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
         )
       }
     }
-    return summarize(scenario, runsMs, outlineItems, totalWordCount)
+    return summarize(scenario, runsMs, outlineItems, totalWordCount, extractOutlineCalls)
   } finally {
     fixture.remove()
   }

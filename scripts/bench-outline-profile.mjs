@@ -311,8 +311,10 @@ function frameKey(callFrame) {
 /**
  * CPU profile 聚合：
  * - 每个节点的 self time = 其样本的 timeDeltas 之和（µs）
- * - extractOutline 每次调用是一个子树；在子树内按函数聚合 self/total
- *   （total 用递归路径去重，避免递归调用重复计）
+ * - V8 会把同一调用点的重复调用合并成一个 profile 节点，因此 extractOutline
+ *   子树根的数量不等于真实调用次数；真实次数由 bench 页统计（extractOutlineCalls）
+ * - 子树内按函数聚合 self / total：total 为 inclusive time，把每个节点的 self
+ *   计入其路径上的每个不同函数（递归路径去重，避免递归调用重复计）
  */
 function analyzeCpuProfile(profile) {
   const nodes = new Map(profile.nodes.map((n) => [n.id, n]))
@@ -327,7 +329,7 @@ function analyzeCpuProfile(profile) {
   const totalUsByFn = new Map()
   let outlineTotalUs = 0
   let outlineGcUs = 0
-  let outlineCallCount = 0
+  let outlineSubtreeRoots = 0
 
   const walk = (nodeId, activeKeys) => {
     const node = nodes.get(nodeId)
@@ -337,19 +339,22 @@ function analyzeCpuProfile(profile) {
     const key = frameKey(node.callFrame)
     if (node.callFrame.functionName === "(garbage collector)") outlineGcUs += selfUs
     selfUsByFn.set(key, (selfUsByFn.get(key) ?? 0) + selfUs)
-    if (activeKeys.has(key)) {
-      for (const child of node.children ?? []) walk(child, activeKeys)
-      return
+    // inclusive time：本节点 self 计入路径上所有祖先函数（递归帧只计一次）
+    for (const activeKey of activeKeys) {
+      totalUsByFn.set(activeKey, (totalUsByFn.get(activeKey) ?? 0) + selfUs)
     }
-    totalUsByFn.set(key, (totalUsByFn.get(key) ?? 0) + selfUs)
-    activeKeys.add(key)
+    const alreadyActive = activeKeys.has(key)
+    if (!alreadyActive) {
+      totalUsByFn.set(key, (totalUsByFn.get(key) ?? 0) + selfUs)
+      activeKeys.add(key)
+    }
     for (const child of node.children ?? []) walk(child, activeKeys)
-    activeKeys.delete(key)
+    if (!alreadyActive) activeKeys.delete(key)
   }
 
   for (const node of profile.nodes) {
     if (node.callFrame.functionName === "extractOutline") {
-      outlineCallCount += 1
+      outlineSubtreeRoots += 1
       walk(node.id, new Set())
     }
   }
@@ -374,7 +379,7 @@ function analyzeCpuProfile(profile) {
       .sort((a, b) => b.selfMs - a.selfMs)
 
   return {
-    outlineCallCount,
+    outlineSubtreeRoots,
     outlineTotalMs: Math.round((outlineTotalUs / 1000) * 100) / 100,
     outlineGcMs: Math.round((outlineGcUs / 1000) * 100) / 100,
     profileTotalMs: Math.round((profileTotalUs / 1000) * 100) / 100,
@@ -467,8 +472,10 @@ async function main() {
       const cpuAnalysis = analyzeCpuProfile(cpu.profile)
       const scenarioName = cpu.bench?.results?.[0]?.name ?? `scenario ${index}`
       const medianMs = cpu.bench?.results?.[0]?.medianMs ?? null
+      // 真实调用次数由 bench 页统计；profile 节点数因 V8 合并同位调用不等于调用次数
+      const outlineCallCount = cpu.bench?.results?.[0]?.extractOutlineCalls ?? null
       console.log(
-        `scenario=${index} cpu  ${scenarioName}: extractOutline 采样 ${cpuAnalysis.outlineTotalMs}ms / ${cpuAnalysis.outlineCallCount} 次调用（bench median ${medianMs}ms）`,
+        `scenario=${index} cpu  ${scenarioName}: extractOutline 采样 ${cpuAnalysis.outlineTotalMs}ms / ${outlineCallCount ?? "?"} 次调用（bench median ${medianMs}ms）`,
       )
 
       const countersPass = await profileCountersPass(cdp, url)
@@ -488,6 +495,7 @@ async function main() {
         index,
         name: scenarioName,
         medianMs,
+        outlineCallCount,
         cpu: cpuAnalysis,
         counters,
         heap,
