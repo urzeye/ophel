@@ -1355,6 +1355,12 @@ export class DeclarativeAdapter extends SiteAdapter {
     return Boolean(this.manifest.themeSync)
   }
 
+  getHostThemeCookieName(): string | null {
+    return this.manifest.themeSync?.storageType === "cookie"
+      ? this.manifest.themeSync.storageKey
+      : null
+  }
+
   /**
    * 按 themeSync 的写侧语义读回宿主页主题偏好。
    * 未声明 themeSync、值无法读取或无法被 values 识别时返回 null，

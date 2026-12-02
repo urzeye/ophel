@@ -3552,6 +3552,10 @@ export class ChatGPTAdapter extends SiteAdapter {
     return true
   }
 
+  getHostThemeCookieName(): string {
+    return CHATGPT_THEME_COOKIE_NAME
+  }
+
   detectHostThemePreference(): "light" | "dark" | "system" | null {
     try {
       const storedTheme = this.getCookieValue(CHATGPT_THEME_COOKIE_NAME)
