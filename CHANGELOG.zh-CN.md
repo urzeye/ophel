@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.8][1.3.8] - 2026-12-02
+
 ### ✨ 功能优化
 
 - **对话与面板运行性能** — 减少 AI 流式回复时的页面重算和大纲刷新，面板收起或未打开全局搜索时不再后台计算，缓解长对话与多图表页面的卡顿。 (#1094)
@@ -1792,6 +1796,7 @@
 
 ---
 
+[1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
 [1.3.7]: https://github.com/urzeye/ophel/releases/tag/v1.3.7
 [1.3.6]: https://github.com/urzeye/ophel/releases/tag/v1.3.6
 [1.3.5]: https://github.com/urzeye/ophel/releases/tag/v1.3.5

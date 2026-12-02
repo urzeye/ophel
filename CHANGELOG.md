@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.8][1.3.8] - 2026-12-02
+
 ### ✨ Improvements
 
 - **Chat and panel performance** — Reduced repeated page and outline updates during AI replies and stopped background work while the panel is collapsed or Global Search is closed, easing lag in long chats and diagram-heavy pages. (#1094)
@@ -1791,6 +1795,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
 [1.3.7]: https://github.com/urzeye/ophel/releases/tag/v1.3.7
 [1.3.6]: https://github.com/urzeye/ophel/releases/tag/v1.3.6
 [1.3.5]: https://github.com/urzeye/ophel/releases/tag/v1.3.5
