@@ -10,6 +10,9 @@
 pnpm bench:outline:run
 ```
 
+环境要求：Node.js ≥ 22（运行器使用内置 fetch/WebSocket）与本机 Chrome/Chromium；
+非标准安装路径用 `CHROME_PATH` 环境变量指定浏览器可执行文件。
+
 该命令会：
 
 1. 用 esbuild 把 `bench/outline/bench.ts`（含真实适配器代码）打包为

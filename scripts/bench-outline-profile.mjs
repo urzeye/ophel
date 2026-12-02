@@ -22,7 +22,57 @@ import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
-const CHROME_PATH = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+/**
+ * 解析 Chrome/Chromium 可执行文件路径：
+ * CHROME_PATH 环境变量优先，其次各平台常见安装位置，最后在 PATH 中查找。
+ * 与 bench-outline-run.mjs 同款。
+ */
+function resolveChromePath() {
+  if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) {
+    return process.env.CHROME_PATH
+  }
+
+  const candidates = []
+  if (process.platform === "darwin") {
+    candidates.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+  } else if (process.platform === "win32") {
+    const roots = [
+      process.env.PROGRAMFILES,
+      process.env["PROGRAMFILES(X86)"],
+      process.env.LOCALAPPDATA,
+    ]
+    for (const root of roots) {
+      if (root) candidates.push(path.join(root, "Google/Chrome/Application/chrome.exe"))
+    }
+  } else {
+    candidates.push(
+      "/usr/bin/google-chrome",
+      "/usr/bin/google-chrome-stable",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      "/snap/bin/chromium",
+    )
+  }
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate
+  }
+
+  // 包管理器安装位置不固定，最后在 PATH 里找
+  const names =
+    process.platform === "win32"
+      ? ["chrome.exe"]
+      : ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
+  for (const name of names) {
+    for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+      const candidate = path.join(dir, name)
+      if (fs.existsSync(candidate)) return candidate
+    }
+  }
+
+  throw new Error("未找到 Chrome/Chromium：请安装，或设置 CHROME_PATH 环境变量指向可执行文件")
+}
+
 const SAMPLING_INTERVAL_US = 100
 /** 堆分配采样间隔（字节），越小越精确、开销越大 */
 const HEAP_SAMPLING_INTERVAL_BYTES = 16384
@@ -371,9 +421,11 @@ function makeFrameDescriber() {
 }
 
 async function main() {
-  if (!fs.existsSync(CHROME_PATH)) {
-    throw new Error(`未找到 Chrome：${CHROME_PATH}`)
+  // 内置 WebSocket 自 Node.js 22 起默认可用，低版本尽早给出可读错误
+  if (typeof WebSocket !== "function") {
+    throw new Error(`剖析器需要 Node.js ≥ 22（内置 WebSocket），当前版本 ${process.version}`)
   }
+  const chromePath = resolveChromePath()
 
   console.log("== 构建基准 bundle ==")
   const build = spawnSync(process.execPath, [path.join(repoRoot, "scripts/bench-outline.mjs")], {
@@ -386,7 +438,7 @@ async function main() {
   const { server, port } = await serveRepoRoot()
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "ophel-profile-chrome-"))
   const chrome = spawn(
-    CHROME_PATH,
+    chromePath,
     [
       "--headless",
       "--remote-debugging-port=0",
@@ -453,7 +505,7 @@ async function main() {
         date: new Date().toISOString(),
         samplingIntervalUs: SAMPLING_INTERVAL_US,
         heapSamplingIntervalBytes: HEAP_SAMPLING_INTERVAL_BYTES,
-        chromeVersion: spawnSync(CHROME_PATH, ["--version"]).stdout.toString().trim(),
+        chromeVersion: spawnSync(chromePath, ["--version"]).stdout.toString().trim(),
         cpu: os.cpus()[0]?.model ?? "unknown",
         node: process.version,
         gitHead,
