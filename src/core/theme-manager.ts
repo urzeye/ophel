@@ -660,6 +660,9 @@ export class ThemeManager {
    * 设置当前站点适配器，并同步站点声明的主题覆盖 CSS。
    */
   setAdapter(adapter: SiteAdapter | null) {
+    if (this.adapter && this.adapter !== adapter) {
+      this.adapter.cleanupHostThemeSync?.()
+    }
     this.adapter = adapter
     this.syncNativeThemeOverrideCssState()
 
@@ -667,6 +670,13 @@ export class ThemeManager {
       this.stopThemeMonitoring()
       this.syncPluginUiTheme(this.mode)
     }
+  }
+
+  /**
+   * 清理当前适配器挂接的宿主页主题同步守卫（站点停用/卸载时由外部显式调用）。
+   */
+  cleanupHostThemeSync() {
+    this.adapter?.cleanupHostThemeSync?.()
   }
 
   /**
@@ -1338,6 +1348,8 @@ ${cssVars}
       }
       cookieStore.addEventListener("change", this.cookieStoreListener)
     }
+
+    this.adapter?.resumeHostThemeSync?.()
   }
 
   /**
@@ -1361,6 +1373,7 @@ ${cssVars}
       this.cookieStoreListener = null
       this.observedThemeCookieName = null
     }
+    this.adapter?.cleanupHostThemeSync?.()
   }
 
   private findFallbackThemeButton(): HTMLElement | null {

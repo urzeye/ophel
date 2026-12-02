@@ -4,7 +4,9 @@
 import { SITE_IDS } from "~constants"
 import {
   applyChatGPTThemeMode,
+  disconnectChatGPTNestedThemeObserver,
   getChatgptNativeThemeCss,
+  resumeChatGPTNestedThemeObserver,
 } from "~styles/native-theme-adapters/chatgpt"
 import {
   createExportAssetCollector,
@@ -3554,6 +3556,14 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   getHostThemeCookieName(): string {
     return CHATGPT_THEME_COOKIE_NAME
+  }
+
+  cleanupHostThemeSync(): void {
+    disconnectChatGPTNestedThemeObserver()
+  }
+
+  resumeHostThemeSync(): void {
+    resumeChatGPTNestedThemeObserver()
   }
 
   detectHostThemePreference(): "light" | "dark" | "system" | null {

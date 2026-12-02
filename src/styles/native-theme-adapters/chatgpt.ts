@@ -176,6 +176,22 @@ const ensureChatGPTNestedThemeObserver = (): void => {
   })
 }
 
+export const disconnectChatGPTNestedThemeObserver = (): void => {
+  nestedThemeObserver?.disconnect()
+  nestedThemeObserver = null
+  observedNestedThemeBody = null
+}
+
+/** 若本页曾由 Ophel 注入过主题开关补丁（如从隐藏路径恢复），重新对齐内层节点并恢复监听。 */
+export const resumeChatGPTNestedThemeObserver = (): void => {
+  if (typeof document === "undefined" || !document.body) return
+  if (!document.getElementById(CHATGPT_THEME_TOGGLE_STYLE_ID)) return
+  const rootMode = document.documentElement.getAttribute("data-theme")
+  if (rootMode !== "light" && rootMode !== "dark") return
+  syncNestedThemeSubtree(document.body, rootMode)
+  ensureChatGPTNestedThemeObserver()
+}
+
 /** 幂等注入主题开关补丁样式。 */
 const ensureChatGPTThemeToggleStyle = (): void => {
   if (document.getElementById(CHATGPT_THEME_TOGGLE_STYLE_ID)) return
