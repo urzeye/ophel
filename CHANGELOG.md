@@ -20,6 +20,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **Console warning on some sites** — Fixed an "unload is not allowed" permissions policy warning logged on sites that restrict unload handlers. (#1100)
+- **ChatGPT theme switching** — Fixed an issue where light, dark, and system theme changes on ChatGPT failed to persist across reloads or stay in sync with the page. (#1104)
 
 ---
 
