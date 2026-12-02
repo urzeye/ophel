@@ -983,6 +983,7 @@ export function destroyCoreModules(): void {
   modules.scrollLockManager?.stop()
   modules.userQueryMarkdownRenderer?.destroy()
   modules.usageCounterManager?.destroy()
+  modules.themeManager?.cleanupHostThemeSync()
 
   modules = {
     assistantMermaidRenderer: null,

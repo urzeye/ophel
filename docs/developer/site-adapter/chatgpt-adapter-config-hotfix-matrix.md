@@ -26,7 +26,7 @@ ChatGPT 是 P3-07 大站批次的第一个配置化站点，当前 `configVersio
 - 原生 TOC 文本兼容、hover/PointerEvent、缓存签名、异步刷新、用户问题绑定和跳转等待逻辑。
 - Turn/Message ID 解析、大纲缓存与稳定排序、字数计算、动态 heading/属性 selector 和 Ophel 自身 `.gh-*` 排除规则。
 - 模型 slug/显示名解析、本地化信号缓存、重复进入冷却、菜单点击编排、PointerEvent 兼容和锁定结果判断。
-- 主题 `localStorage`、`html.className` 与 `StorageEvent` 编排，Canvas/库文件避让的 CSS 属性、默认宽度、间距和安全阈值。
+- 主题 `codex_appearance_theme` Cookie 与 `html` 主题属性/类名编排，Canvas/库文件避让的 CSS 属性、默认宽度、间距和安全阈值。
 - 通用 `button/div/img/a/span/nav/h1-h6` DOM 原语、动态 href/属性 selector、删除理由、语言集合和非 selector 常量。
 
 修改内置默认配置时必须递增 `CHATGPT_CONFIG_VERSION`，使旧 `baseConfigVersion` patch 自动失效。真实站点回归完成前，P3-07 继续保持“进行中”。

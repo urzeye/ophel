@@ -872,6 +872,28 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 宿主页持久化主题偏好所使用的 Cookie 名称（如 ChatGPT 的 codex_appearance_theme、
+   * Perplexity 的 colorScheme）。返回 null 表示不使用 Cookie 存储主题偏好。
+   */
+  getHostThemeCookieName(): string | null {
+    return null
+  }
+
+  /**
+   * 清理站点适配器为宿主页主题同步挂接的额外观察器或守卫（停用、切换适配器或卸载时调用）。
+   */
+  cleanupHostThemeSync(): void {
+    // 默认无额外资源需要清理
+  }
+
+  /**
+   * 恢复宿主页主题监听时按需重连站点的额外主题守卫（如从隐藏路径返回）。
+   */
+  resumeHostThemeSync(): void {
+    // 默认无额外守卫需要恢复
+  }
+
+  /**
    * 宿主页主题切换的视觉同步策略：
    * - "sync"：toggleTheme() 调用返回前已同步完成宿主页 DOM 换肤（默认）
    * - "event"：依赖 StorageEvent 等由宿主在当前帧/微任务异步更新 DOM（如 Yuanbao）

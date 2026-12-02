@@ -7,7 +7,6 @@
 
 import type { SiteAdapter } from "~adapters/base"
 import { SITE_IDS } from "~constants/defaults"
-import { applyChatGPTThemeMode } from "~styles/native-theme-adapters/chatgpt"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import type { CustomStyle } from "~utils/storage"
 import {
@@ -93,7 +92,37 @@ const DEFAULT_LIGHT_PRESET_ID = "google-gradient"
 const DEFAULT_DARK_PRESET_ID = "classic-dark"
 const HOST_THEME_OVERRIDE_STYLE_ID = "ophel-native-adaptive-style"
 const SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
+const HTML_THEME_OBSERVER_ATTRIBUTES = [
+  "class",
+  "data-theme",
+  "data-appearance-mode",
+  "data-appearance-theme",
+  "yb-theme-mode",
+]
 const THEME_TRANSITION_DURATION_MS = 380
+
+interface CookieStoreChangeEventLike {
+  readonly changed?: ReadonlyArray<{ readonly name?: string }>
+  readonly deleted?: ReadonlyArray<{ readonly name?: string }>
+}
+
+interface CookieStoreLike {
+  addEventListener(type: "change", listener: (event: CookieStoreChangeEventLike) => void): void
+  removeEventListener(type: "change", listener: (event: CookieStoreChangeEventLike) => void): void
+}
+
+function getWindowCookieStore(): CookieStoreLike | null {
+  if (typeof window === "undefined") return null
+  const candidate = (window as Window & { cookieStore?: CookieStoreLike }).cookieStore
+  if (
+    candidate &&
+    typeof candidate.addEventListener === "function" &&
+    typeof candidate.removeEventListener === "function"
+  ) {
+    return candidate
+  }
+  return null
+}
 // 浅->深（expand）与深->浅（shrink）均采用指数减速曲线，点击后立刻响应并轻柔落位
 const THEME_TRANSITION_EXPAND_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
 const THEME_TRANSITION_SHRINK_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
@@ -119,6 +148,8 @@ export class ThemeManager {
   private darkPresetId: string
   private hostThemeObserver: MutationObserver | null = null
   private storageListener: ((event: StorageEvent) => void) | null = null
+  private cookieStoreListener: ((event: CookieStoreChangeEventLike) => void) | null = null
+  private observedThemeCookieName: string | null = null
   private onModeChange?: ThemeModeChangeCallback
   private adapter?: SiteAdapter | null
   private nativeThemeOverrideEnabled: boolean
@@ -149,6 +180,30 @@ export class ThemeManager {
   }
   private handleSystemChange = (event: MediaQueryListEvent) => {
     if (this.preference !== "system") return
+    // Cookie 存储主题偏好的站点在系统同色下切为显式亮/暗时不会改动 DOM，
+    // 在无 cookieStore 的浏览器里需先核对最新 Cookie，避免反写覆盖用户的显式选择。
+    if (this.isHostThemeSyncActive() && this.adapter?.getHostThemeCookieName?.()) {
+      const hostPreference = this.adapter.detectHostThemePreference()
+      if (hostPreference === "light" || hostPreference === "dark") {
+        if (this.inFlightTargetMode !== null || this.isTransitioning()) {
+          this.modeRequestId++
+          this.clearPendingModeChange()
+          this.abortInFlightTransition(false)
+          this.skipNextDetection = true
+          this.startThemeMonitoring()
+        }
+        this.preference = hostPreference
+        if (this.mode !== hostPreference) {
+          this.mode = hostPreference
+          this.syncPluginUiTheme(hostPreference)
+        }
+        this.emitChange()
+        if (this.onModeChange) {
+          this.onModeChange(this.mode, this.preference)
+        }
+        return
+      }
+    }
     const nextMode: ThemeMode = event.matches ? "dark" : "light"
     if (this.inFlightTargetMode !== null || this.isTransitioning()) {
       if (this.inFlightTargetMode === nextMode) return
@@ -259,7 +314,7 @@ export class ThemeManager {
         this.adapter &&
         typeof this.adapter.toggleTheme === "function"
       ) {
-        // 声明支持 system 语义的适配器（声明式 themeSync）直接传 "system"，
+        // 声明支持 system 语义的适配器（如声明式 themeSync、内置支持 system 的站点）直接传 "system"，
         // 其余适配器只接受已解析的 light/dark，传解析值避免回归。
         if (this.adapter.acceptsSystemThemePreference()) {
           pendingAdapterToggle = (
@@ -297,20 +352,6 @@ export class ThemeManager {
     const siteId = this.adapter.getSiteId()
     try {
       switch (siteId) {
-        case SITE_IDS.CHATGPT: {
-          localStorage.setItem("theme", "system")
-          applyChatGPTThemeMode(targetMode)
-          runAfterThemeTransition(() => {
-            window.dispatchEvent(
-              new StorageEvent("storage", {
-                key: "theme",
-                newValue: "system",
-                storageArea: localStorage,
-              }),
-            )
-          }, "storage:theme")
-          return { handled: true }
-        }
         case SITE_IDS.ZAI: {
           localStorage.setItem("theme", "system")
           document.documentElement.classList.remove("light", "dark")
@@ -619,6 +660,9 @@ export class ThemeManager {
    * 设置当前站点适配器，并同步站点声明的主题覆盖 CSS。
    */
   setAdapter(adapter: SiteAdapter | null) {
+    if (this.adapter && this.adapter !== adapter) {
+      this.adapter.cleanupHostThemeSync?.()
+    }
     this.adapter = adapter
     this.syncNativeThemeOverrideCssState()
 
@@ -626,6 +670,13 @@ export class ThemeManager {
       this.stopThemeMonitoring()
       this.syncPluginUiTheme(this.mode)
     }
+  }
+
+  /**
+   * 清理当前适配器挂接的宿主页主题同步守卫（站点停用/卸载时由外部显式调用）。
+   */
+  cleanupHostThemeSync() {
+    this.adapter?.cleanupHostThemeSync?.()
   }
 
   /**
@@ -751,7 +802,6 @@ export class ThemeManager {
     const siteId = this.adapter.getSiteId()
     try {
       switch (siteId) {
-        case SITE_IDS.CHATGPT:
         case SITE_IDS.GROK:
         case SITE_IDS.ZAI:
         case SITE_IDS.QWENAI: {
@@ -1089,11 +1139,11 @@ ${cssVars}
           attributeFilter: ["class", "data-theme", "style"],
         })
       }
-      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
+      // 同时监听 html 元素的 class、data-theme、data-appearance-mode、data-appearance-theme、yb-theme-mode 属性
       // yb-theme-mode 是元宝新版使用的自定义主题属性
       this.hostThemeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+        attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
       })
     }
   }
@@ -1252,11 +1302,11 @@ ${cssVars}
         })
       }
 
-      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
+      // 同时监听 html 元素的 class、data-theme、data-appearance-mode、data-appearance-theme、yb-theme-mode 属性
       // yb-theme-mode 是元宝新版使用的自定义主题属性
       this.hostThemeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+        attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
       })
     }
 
@@ -1275,6 +1325,31 @@ ${cssVars}
       }
       window.addEventListener("storage", this.storageListener)
     }
+
+    // Cookie 存储主题偏好的站点（如 ChatGPT 的 codex_appearance_theme、Perplexity 的 colorScheme）
+    // 在同色下切换 system <-> explicit 时不一定会改 DOM；若环境支持 CookieStore，监听该 Cookie 变更实时对齐。
+    const themeCookieName = this.adapter?.getHostThemeCookieName?.() ?? null
+    const cookieStore = themeCookieName ? getWindowCookieStore() : null
+    if (this.cookieStoreListener && this.observedThemeCookieName !== themeCookieName) {
+      getWindowCookieStore()?.removeEventListener("change", this.cookieStoreListener)
+      this.cookieStoreListener = null
+      this.observedThemeCookieName = null
+    }
+    if (!this.cookieStoreListener && themeCookieName && cookieStore) {
+      this.observedThemeCookieName = themeCookieName
+      this.cookieStoreListener = (event: CookieStoreChangeEventLike) => {
+        if (this.inFlightTargetMode !== null || this.isTransitioning()) return
+        const matched =
+          event.changed?.some((item) => item.name === themeCookieName) ||
+          event.deleted?.some((item) => item.name === themeCookieName)
+        if (matched) {
+          reconcileObservedTheme()
+        }
+      }
+      cookieStore.addEventListener("change", this.cookieStoreListener)
+    }
+
+    this.adapter?.resumeHostThemeSync?.()
   }
 
   /**
@@ -1293,6 +1368,12 @@ ${cssVars}
       window.removeEventListener("storage", this.storageListener)
       this.storageListener = null
     }
+    if (this.cookieStoreListener) {
+      getWindowCookieStore()?.removeEventListener("change", this.cookieStoreListener)
+      this.cookieStoreListener = null
+      this.observedThemeCookieName = null
+    }
+    this.adapter?.cleanupHostThemeSync?.()
   }
 
   private findFallbackThemeButton(): HTMLElement | null {
@@ -1499,7 +1580,7 @@ ${cssVars}
         })
         observer.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+          attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
         })
         if (document.body) {
           observer.observe(document.body, {
@@ -1536,7 +1617,9 @@ ${cssVars}
       return
     }
 
-    const wasMonitoring = Boolean(this.hostThemeObserver || this.storageListener)
+    const wasMonitoring = Boolean(
+      this.hostThemeObserver || this.storageListener || this.cookieStoreListener,
+    )
     if (wasMonitoring) {
       this.stopThemeMonitoring()
     }
