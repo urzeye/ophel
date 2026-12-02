@@ -68,7 +68,7 @@ export class InlineBookmarkManager {
   private iconPayloads = new WeakMap<HTMLElement, InlineBookmarkIconPayload>()
   private activeIcons = new Set<HTMLElement>()
   private activeContainers = new Set<Element>()
-  private injectedRoots = new WeakSet<Node>()
+  private injectedStyles = new WeakMap<Node, { style: HTMLStyleElement; css: string }>()
   private trackedContextSiblings = new WeakSet<Element>()
   private hasTrackedContextSiblings = false
   private cachedSelectorPathname = ""
@@ -202,21 +202,21 @@ export class InlineBookmarkManager {
    * 2. 注入 Scoped CSS (Into Shadow Root or Document)
    * 包含具体的布局和交互样式，使用全局变量
    */
-  private injectScopedStyles(root: Node) {
-    if (this.injectedRoots.has(root)) return
-
-    const css = this.buildScopedStylesCss()
+  private injectScopedStyles(root: Node, css: string) {
+    const cached = this.injectedStyles.get(root)
+    if (cached && cached.style.isConnected && cached.css === css) return
 
     // 如果是 Document，检查主文档是否已存在样式；如果是 ShadowRoot，检查内部是否已存在
-    const existingStyle =
+    const existingStyle = (
       root instanceof Document
         ? document.getElementById(SCOPED_STYLE_ID)
         : (root as ParentNode).querySelector(`#${SCOPED_STYLE_ID}`)
+    ) as HTMLStyleElement | null
     if (existingStyle) {
       if (existingStyle.textContent !== css) {
         existingStyle.textContent = css
       }
-      this.injectedRoots.add(root)
+      this.injectedStyles.set(root, { style: existingStyle, css })
       return
     }
 
@@ -231,7 +231,7 @@ export class InlineBookmarkManager {
       ;(root as ShadowRoot).appendChild(style)
     }
 
-    this.injectedRoots.add(root)
+    this.injectedStyles.set(root, { style, css })
   }
 
   /**
@@ -379,6 +379,7 @@ export class InlineBookmarkManager {
       ? this.adapter.getSiteId()
       : undefined
     const sessionIdCache = new Map<string, string>()
+    const scopedCss = this.buildScopedStylesCss()
 
     for (let idx = 0; idx < validCandidates.length; idx++) {
       const { item, sourceId } = validCandidates[idx]
@@ -393,7 +394,7 @@ export class InlineBookmarkManager {
       // 1. 确保该元素所在的 Root (Document 或 ShadowRoot) 注入了 Scoped CSS
       const root = element.getRootNode()
       if (root) {
-        this.injectScopedStyles(root)
+        this.injectScopedStyles(root, scopedCss)
       }
 
       // 生成签名和检查是否已收藏
@@ -1029,7 +1030,7 @@ export class InlineBookmarkManager {
     this.iconPayloads = new WeakMap()
     this.activeIcons.clear()
     this.activeContainers.clear()
-    this.injectedRoots = new WeakSet()
+    this.injectedStyles = new WeakMap()
     this.trackedContextSiblings = new WeakSet()
     this.hasTrackedContextSiblings = false
     this.lastDynamicSourcesSignature = ""
