@@ -11,6 +11,9 @@
 /tests/
 /docs/plans/
 
+# benchmark build output
+/bench/outline/dist/
+
 # misc
 .DS_Store
 *.pem

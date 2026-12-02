@@ -1,0 +1,141 @@
+{
+  "meta": {
+    "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "hardwareConcurrency": 16,
+    "deviceMemory": 32,
+    "platform": "MacIntel",
+    "date": "2026-12-01T16:43:15.937Z",
+    "warmupIterations": 3,
+    "timedIterations": 15,
+    "fixtureSeed": 20261202,
+    "passes": 3,
+    "chromeVersion": "Google Chrome 158.0.8127.88",
+    "cpu": "Apple M3 Max",
+    "cores": 16,
+    "memoryGB": 64,
+    "os": "Darwin 25.6.0 (arm64)",
+    "node": "v26.13.1",
+    "gitHead": "8d5853b0"
+  },
+  "scenarios": [
+    {
+      "name": "wc-off(默认) 100轮",
+      "turns": 100,
+      "wordCount": false,
+      "freshAdapterPerRun": false,
+      "outlineItems": 512,
+      "totalWordCount": 0,
+      "passMediansMs": [
+        0.9,
+        1.2,
+        1
+      ],
+      "medianMs": 1,
+      "minMs": 0.4,
+      "maxMs": 2,
+      "runCount": 45
+    },
+    {
+      "name": "wc-on 未变 100轮",
+      "turns": 100,
+      "wordCount": true,
+      "freshAdapterPerRun": false,
+      "outlineItems": 512,
+      "totalWordCount": 441326,
+      "passMediansMs": [
+        1.6,
+        1.7,
+        1.6
+      ],
+      "medianMs": 1.7,
+      "minMs": 1.4,
+      "maxMs": 2.3,
+      "runCount": 45
+    },
+    {
+      "name": "wc-on 变化 100轮",
+      "turns": 100,
+      "wordCount": true,
+      "freshAdapterPerRun": true,
+      "outlineItems": 512,
+      "totalWordCount": 441326,
+      "passMediansMs": [
+        4.8,
+        4.9,
+        4.8
+      ],
+      "medianMs": 4.8,
+      "minMs": 4,
+      "maxMs": 7.4,
+      "runCount": 45
+    },
+    {
+      "name": "wc-off 50轮",
+      "turns": 50,
+      "wordCount": false,
+      "freshAdapterPerRun": false,
+      "outlineItems": 257,
+      "totalWordCount": 0,
+      "passMediansMs": [
+        0.5,
+        0.6,
+        0.5
+      ],
+      "medianMs": 0.6,
+      "minMs": 0.4,
+      "maxMs": 1.6,
+      "runCount": 45
+    },
+    {
+      "name": "wc-on 变化 50轮",
+      "turns": 50,
+      "wordCount": true,
+      "freshAdapterPerRun": true,
+      "outlineItems": 257,
+      "totalWordCount": 206650,
+      "passMediansMs": [
+        1.8,
+        1.9,
+        1.9
+      ],
+      "medianMs": 1.9,
+      "minMs": 1.5,
+      "maxMs": 3,
+      "runCount": 45
+    },
+    {
+      "name": "wc-off 200轮",
+      "turns": 200,
+      "wordCount": false,
+      "freshAdapterPerRun": false,
+      "outlineItems": 1001,
+      "totalWordCount": 0,
+      "passMediansMs": [
+        1.6,
+        1.5,
+        1.5
+      ],
+      "medianMs": 1.5,
+      "minMs": 1.3,
+      "maxMs": 2.6,
+      "runCount": 45
+    },
+    {
+      "name": "wc-on 变化 200轮",
+      "turns": 200,
+      "wordCount": true,
+      "freshAdapterPerRun": true,
+      "outlineItems": 1001,
+      "totalWordCount": 841783,
+      "passMediansMs": [
+        21,
+        21,
+        21.1
+      ],
+      "medianMs": 21,
+      "minMs": 20.8,
+      "maxMs": 24.9,
+      "runCount": 45
+    }
+  ]
+}

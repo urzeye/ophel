@@ -27,6 +27,9 @@ CLAUDE.md
 docs/
 .all-contributorsrc
 
+# 基准测试生成产物
+bench/outline/results/
+
 .prettierrc.mjs
 vite.userscript.config.ts
 commitlint.config.mjs

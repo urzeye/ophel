@@ -15,6 +15,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Theme switching smoothness** — Shortened theme transitions and paused competing page updates during switching, while applying cross-mode preset changes in one step without stutter or double flashes. (#1095)
 - **Advanced Features Access and Site Pack authorization** — Added a "Strongly Recommended" badge and clearer description to Advanced Features Access, with one-click setup in Site Packs and per-site prompts to avoid repeated site grants and update auto-disabling. (#1096)
 - **Tooltip interactions and positioning** — Tooltips now hide when scrolling lists or opening menus, show only one at a time without lingering on touch taps, open away from neighboring controls, and fix dark popup contrast plus misplaced or redundant hints. (#885, #1097)
+- **ChatGPT outline performance in long chats** — With "Show Word Count" on, refreshing the outline during streaming replies no longer recounts the whole conversation, easing lag in long chats. (#1103)
 
 ### 🐛 Bug Fixes
 
