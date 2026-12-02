@@ -42,6 +42,7 @@ type GrokPrivateSelectors = SitePrivateSelectors & {
   actionIconNodes: string
   conversationTitle: string
   messageBubble: string
+  userMessageActions: string
   responseMarkdown: string
   responseRoot: string
   exportDecoration: string
@@ -71,7 +72,7 @@ export interface GrokSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const GROK_CONFIG_VERSION = 8
+export const GROK_CONFIG_VERSION = 9
 
 const createGrokConfig = (): GrokSiteConfig => {
   const sidebarScrollContainer =
@@ -185,6 +186,7 @@ const createGrokConfig = (): GrokSiteConfig => {
       // 新版会话标题在 data-testid="conversation-title" 容器内；旧类名留作兼容
       conversationTitle: '[data-testid="conversation-title"], .conversation-title',
       messageBubble,
+      userMessageActions: '[data-testid="user-message-actions"]',
       responseMarkdown,
       responseRoot: '[id^="response-"]',
       exportDecoration: 'button, [role="button"], svg, [aria-hidden="true"]',

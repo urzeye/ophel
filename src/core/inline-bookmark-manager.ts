@@ -153,30 +153,9 @@ export class InlineBookmarkManager {
     document.head.appendChild(style)
   }
 
-  /**
-   * 2. 注入 Scoped CSS (Into Shadow Root or Document)
-   * 包含具体的布局和交互样式，使用全局变量
-   */
-  private injectScopedStyles(root: Node) {
-    if (this.injectedRoots.has(root)) return
-
-    // 如果是 Document，检查主文档是否已存在样式；如果是 ShadowRoot，检查内部是否已存在
-    if (root instanceof Document) {
-      if (document.getElementById(SCOPED_STYLE_ID)) {
-        this.injectedRoots.add(root)
-        return
-      }
-    } else {
-      // Check inside shadow root
-      if ((root as ParentNode).querySelector(`#${SCOPED_STYLE_ID}`)) {
-        this.injectedRoots.add(root)
-        return
-      }
-    }
-
-    const style = document.createElement("style")
-    style.id = SCOPED_STYLE_ID
-    style.textContent = `
+  private buildScopedStylesCss(): string {
+    const adapterStyles = this.adapter.getInlineBookmarkStyles()?.trim()
+    return `
       .${ICON_CLASS} {
         position: absolute;
         left: var(--gh-icon-left, -24px); /* 支持通过 CSS 变量调整位置 */
@@ -215,7 +194,35 @@ export class InlineBookmarkManager {
       [${MARKER_ATTRIBUTE}] {
         position: relative !important;
       }
+      ${adapterStyles ? `\n${adapterStyles}` : ""}
     `
+  }
+
+  /**
+   * 2. 注入 Scoped CSS (Into Shadow Root or Document)
+   * 包含具体的布局和交互样式，使用全局变量
+   */
+  private injectScopedStyles(root: Node) {
+    if (this.injectedRoots.has(root)) return
+
+    const css = this.buildScopedStylesCss()
+
+    // 如果是 Document，检查主文档是否已存在样式；如果是 ShadowRoot，检查内部是否已存在
+    const existingStyle =
+      root instanceof Document
+        ? document.getElementById(SCOPED_STYLE_ID)
+        : (root as ParentNode).querySelector(`#${SCOPED_STYLE_ID}`)
+    if (existingStyle) {
+      if (existingStyle.textContent !== css) {
+        existingStyle.textContent = css
+      }
+      this.injectedRoots.add(root)
+      return
+    }
+
+    const style = document.createElement("style")
+    style.id = SCOPED_STYLE_ID
+    style.textContent = css
 
     // Append to appropriate place
     if (root instanceof Document) {

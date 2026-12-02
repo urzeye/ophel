@@ -1364,6 +1364,23 @@ export class GrokAdapter extends SiteAdapter {
     return this.config.selectors.userQuery
   }
 
+  getInlineBookmarkStyles(): string | null {
+    const userQuery = this.config.selectors.userQuery.trim()
+    const userMessageActions = this.config.sitePrivateSelectors.userMessageActions.trim()
+    if (!userQuery || !userMessageActions) {
+      return null
+    }
+
+    // 新版 Grok 把用户消息的编辑/复制操作栏绝对定位在气泡左侧垂直居中（right: 100%; top: 50%），
+    // 与页内收藏星标（left: -24px; width: 20px）在同一水平线上重叠；
+    // 仅在气泡已注入页内收藏标记时将操作栏左移让位，使星标紧贴气泡且两者互不遮挡。
+    return `
+      :is(${userQuery})[data-gh-inline-bookmark] :is(${userMessageActions}) {
+        margin-right: 28px !important;
+      }
+    `
+  }
+
   private cloneUserQuerySource(element: Element): HTMLElement | null {
     const markdownContainer = element.querySelector(
       this.config.sitePrivateSelectors.responseMarkdown,

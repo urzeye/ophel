@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **Grok bookmark and copy button overlap** — Fixed an issue where the inline bookmark icon overlapped the native copy button next to user messages on Grok. (#1106, #1107)
+
 ---
 
 ## [1.3.8][1.3.8] - 2026-12-02

@@ -1612,6 +1612,15 @@ export abstract class SiteAdapter {
     return this.extractOutline(6, true, false).filter((item) => item.element?.isConnected)
   }
 
+  /**
+   * 返回页内收藏图标的站点级补充样式（可选）。
+   * 用于处理单站布局冲突（如避让站点原生悬浮操作栏），
+   * 由 InlineBookmarkManager 随 scoped 样式一并注入与清理。
+   */
+  getInlineBookmarkStyles(): string | null {
+    return null
+  }
+
   supportsOutlineBookmarks(): boolean {
     return true
   }
