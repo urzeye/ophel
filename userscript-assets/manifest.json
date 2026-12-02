@@ -1,22 +1,22 @@
 {
-  "generatedAt": "2026-11-28T09:23:57.301Z",
-  "version": "1.3.7",
+  "generatedAt": "2026-12-02T05:42:13.154Z",
+  "version": "1.3.8",
   "resources": {
     "ophelSettingsData": {
-      "fileName": "ophel.settings-data.1397962efee2.json",
-      "relativePath": "userscript-assets/ophel.settings-data.1397962efee2.json"
+      "fileName": "ophel.settings-data.6c0d5672ce5a.json",
+      "relativePath": "userscript-assets/ophel.settings-data.6c0d5672ce5a.json"
     },
     "ophelSvgPaths": {
       "fileName": "ophel.svg-paths.551c64e4f672.json",
       "relativePath": "userscript-assets/ophel.svg-paths.551c64e4f672.json"
     },
     "ophelInlineStyles": {
-      "fileName": "ophel.inline-styles.3f87380ead8f.json",
-      "relativePath": "userscript-assets/ophel.inline-styles.3f87380ead8f.json"
+      "fileName": "ophel.inline-styles.17eedb784e9f.json",
+      "relativePath": "userscript-assets/ophel.inline-styles.17eedb784e9f.json"
     },
     "ophelHostStyles": {
-      "fileName": "ophel.host-styles.ceba0ec84f86.css",
-      "relativePath": "userscript-assets/ophel.host-styles.ceba0ec84f86.css"
+      "fileName": "ophel.host-styles.fa000faf6cb2.css",
+      "relativePath": "userscript-assets/ophel.host-styles.fa000faf6cb2.css"
     },
     "ophelCustomStyleTemplate": {
       "fileName": "ophel.custom-style-template.3b1c4ce0cde8.css",
@@ -27,8 +27,8 @@
       "relativePath": "userscript-assets/ophel.theme-presets.4febe4d5f5a0.json"
     },
     "ophelStyles": {
-      "fileName": "ophel.user.46b18d3dd77f.css",
-      "relativePath": "userscript-assets/ophel.user.46b18d3dd77f.css"
+      "fileName": "ophel.user.7a714e2954de.css",
+      "relativePath": "userscript-assets/ophel.user.7a714e2954de.css"
     },
     "ophelMarkdownPreviewStyles": {
       "fileName": "ophel.markdown-preview.a99d491d0b81.css",
@@ -43,8 +43,8 @@
       "relativePath": "userscript-assets/ophel-icon.193ed41c2441.png"
     },
     "ophelSiteIcons": {
-      "fileName": "ophel.site-icons.d37f427e0983.json",
-      "relativePath": "userscript-assets/ophel.site-icons.d37f427e0983.json"
+      "fileName": "ophel.site-icons.cf75ec7fa623.json",
+      "relativePath": "userscript-assets/ophel.site-icons.cf75ec7fa623.json"
     },
     "ophelNotificationDefault": {
       "fileName": "ophel-sound-default.15d3cda1ee80.mp3",
@@ -79,68 +79,68 @@
       "relativePath": "userscript-assets/ophel-alipay.befaae712a6a.png"
     },
     "ophelLocaleZhCN": {
-      "fileName": "ophel.locale.zh-CN.c799aa1c8e87.json",
-      "relativePath": "userscript-assets/ophel.locale.zh-CN.c799aa1c8e87.json"
+      "fileName": "ophel.locale.zh-CN.667d022484eb.json",
+      "relativePath": "userscript-assets/ophel.locale.zh-CN.667d022484eb.json"
     },
     "ophelLocaleZhTW": {
-      "fileName": "ophel.locale.zh-TW.68f405c02b49.json",
-      "relativePath": "userscript-assets/ophel.locale.zh-TW.68f405c02b49.json"
+      "fileName": "ophel.locale.zh-TW.f24884d8c2d4.json",
+      "relativePath": "userscript-assets/ophel.locale.zh-TW.f24884d8c2d4.json"
     },
     "ophelLocaleEn": {
-      "fileName": "ophel.locale.en.bddc498958c5.json",
-      "relativePath": "userscript-assets/ophel.locale.en.bddc498958c5.json"
+      "fileName": "ophel.locale.en.5149c62f6113.json",
+      "relativePath": "userscript-assets/ophel.locale.en.5149c62f6113.json"
     },
     "ophelLocaleJa": {
-      "fileName": "ophel.locale.ja.c2fca68cb2e1.json",
-      "relativePath": "userscript-assets/ophel.locale.ja.c2fca68cb2e1.json"
+      "fileName": "ophel.locale.ja.a5ddb69ccb6f.json",
+      "relativePath": "userscript-assets/ophel.locale.ja.a5ddb69ccb6f.json"
     },
     "ophelLocaleKo": {
-      "fileName": "ophel.locale.ko.8cbc7c604ba8.json",
-      "relativePath": "userscript-assets/ophel.locale.ko.8cbc7c604ba8.json"
+      "fileName": "ophel.locale.ko.915be7e9f48a.json",
+      "relativePath": "userscript-assets/ophel.locale.ko.915be7e9f48a.json"
     },
     "ophelLocaleIt": {
-      "fileName": "ophel.locale.it.f551b565967c.json",
-      "relativePath": "userscript-assets/ophel.locale.it.f551b565967c.json"
+      "fileName": "ophel.locale.it.3578c289f742.json",
+      "relativePath": "userscript-assets/ophel.locale.it.3578c289f742.json"
     },
     "ophelLocaleFr": {
-      "fileName": "ophel.locale.fr.83467e0a0c47.json",
-      "relativePath": "userscript-assets/ophel.locale.fr.83467e0a0c47.json"
+      "fileName": "ophel.locale.fr.294d3b591b6a.json",
+      "relativePath": "userscript-assets/ophel.locale.fr.294d3b591b6a.json"
     },
     "ophelLocaleDe": {
-      "fileName": "ophel.locale.de.3fe7d878ad52.json",
-      "relativePath": "userscript-assets/ophel.locale.de.3fe7d878ad52.json"
+      "fileName": "ophel.locale.de.04f57116ac14.json",
+      "relativePath": "userscript-assets/ophel.locale.de.04f57116ac14.json"
     },
     "ophelLocaleRu": {
-      "fileName": "ophel.locale.ru.b596a22d0f14.json",
-      "relativePath": "userscript-assets/ophel.locale.ru.b596a22d0f14.json"
+      "fileName": "ophel.locale.ru.14b5b9638d56.json",
+      "relativePath": "userscript-assets/ophel.locale.ru.14b5b9638d56.json"
     },
     "ophelLocaleEs": {
-      "fileName": "ophel.locale.es.81e494c1a9b3.json",
-      "relativePath": "userscript-assets/ophel.locale.es.81e494c1a9b3.json"
+      "fileName": "ophel.locale.es.cdc71a0ebc92.json",
+      "relativePath": "userscript-assets/ophel.locale.es.cdc71a0ebc92.json"
     },
     "ophelLocalePt": {
-      "fileName": "ophel.locale.pt.40ed7e41a058.json",
-      "relativePath": "userscript-assets/ophel.locale.pt.40ed7e41a058.json"
+      "fileName": "ophel.locale.pt.58641f041043.json",
+      "relativePath": "userscript-assets/ophel.locale.pt.58641f041043.json"
     }
   },
   "requires": {
     "geminiWatermarkRemover": {
-      "fileName": "ophel-gemini-watermark-remover-1.0.17-ophel-1.3.7.js",
-      "relativePath": "userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.7.js",
+      "fileName": "ophel-gemini-watermark-remover-1.0.17-ophel-1.3.8.js",
+      "relativePath": "userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.8.js",
       "version": "1.0.17"
     },
     "markdownVendor": {
-      "fileName": "ophel-markdown-vendor-ophel-1.3.7.js",
-      "relativePath": "userscript-assets/ophel-markdown-vendor-ophel-1.3.7.js"
+      "fileName": "ophel-markdown-vendor-ophel-1.3.8.js",
+      "relativePath": "userscript-assets/ophel-markdown-vendor-ophel-1.3.8.js"
     },
     "adaptersVendor": {
-      "fileName": "ophel-adapters-vendor-ophel-1.3.7.js",
-      "relativePath": "userscript-assets/ophel-adapters-vendor-ophel-1.3.7.js"
+      "fileName": "ophel-adapters-vendor-ophel-1.3.8.js",
+      "relativePath": "userscript-assets/ophel-adapters-vendor-ophel-1.3.8.js"
     }
   },
   "requireUrls": {
-    "geminiWatermarkRemover": "https://cdn.jsdelivr.net/gh/urzeye/ophel@507b898b3d42f5d6ca94e967a176985793b964f2/userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.7.js",
-    "markdownVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@507b898b3d42f5d6ca94e967a176985793b964f2/userscript-assets/ophel-markdown-vendor-ophel-1.3.7.js",
-    "adaptersVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@507b898b3d42f5d6ca94e967a176985793b964f2/userscript-assets/ophel-adapters-vendor-ophel-1.3.7.js"
+    "geminiWatermarkRemover": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.8.js",
+    "markdownVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-markdown-vendor-ophel-1.3.8.js",
+    "adaptersVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-adapters-vendor-ophel-1.3.8.js"
   }
 }
