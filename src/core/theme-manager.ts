@@ -7,7 +7,6 @@
 
 import type { SiteAdapter } from "~adapters/base"
 import { SITE_IDS } from "~constants/defaults"
-import { applyChatGPTThemeMode } from "~styles/native-theme-adapters/chatgpt"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import type { CustomStyle } from "~utils/storage"
 import {
@@ -93,6 +92,12 @@ const DEFAULT_LIGHT_PRESET_ID = "google-gradient"
 const DEFAULT_DARK_PRESET_ID = "classic-dark"
 const HOST_THEME_OVERRIDE_STYLE_ID = "ophel-native-adaptive-style"
 const SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
+const HTML_THEME_OBSERVER_ATTRIBUTES = [
+  "class",
+  "data-theme",
+  "data-appearance-mode",
+  "yb-theme-mode",
+]
 const THEME_TRANSITION_DURATION_MS = 380
 // 浅->深（expand）与深->浅（shrink）均采用指数减速曲线，点击后立刻响应并轻柔落位
 const THEME_TRANSITION_EXPAND_EASING = "cubic-bezier(0.22, 1, 0.36, 1)"
@@ -259,7 +264,7 @@ export class ThemeManager {
         this.adapter &&
         typeof this.adapter.toggleTheme === "function"
       ) {
-        // 声明支持 system 语义的适配器（声明式 themeSync）直接传 "system"，
+        // 声明支持 system 语义的适配器（如声明式 themeSync、内置支持 system 的站点）直接传 "system"，
         // 其余适配器只接受已解析的 light/dark，传解析值避免回归。
         if (this.adapter.acceptsSystemThemePreference()) {
           pendingAdapterToggle = (
@@ -297,20 +302,6 @@ export class ThemeManager {
     const siteId = this.adapter.getSiteId()
     try {
       switch (siteId) {
-        case SITE_IDS.CHATGPT: {
-          localStorage.setItem("theme", "system")
-          applyChatGPTThemeMode(targetMode)
-          runAfterThemeTransition(() => {
-            window.dispatchEvent(
-              new StorageEvent("storage", {
-                key: "theme",
-                newValue: "system",
-                storageArea: localStorage,
-              }),
-            )
-          }, "storage:theme")
-          return { handled: true }
-        }
         case SITE_IDS.ZAI: {
           localStorage.setItem("theme", "system")
           document.documentElement.classList.remove("light", "dark")
@@ -751,7 +742,6 @@ export class ThemeManager {
     const siteId = this.adapter.getSiteId()
     try {
       switch (siteId) {
-        case SITE_IDS.CHATGPT:
         case SITE_IDS.GROK:
         case SITE_IDS.ZAI:
         case SITE_IDS.QWENAI: {
@@ -1089,11 +1079,11 @@ ${cssVars}
           attributeFilter: ["class", "data-theme", "style"],
         })
       }
-      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
+      // 同时监听 html 元素的 class、data-theme、data-appearance-mode、yb-theme-mode 属性
       // yb-theme-mode 是元宝新版使用的自定义主题属性
       this.hostThemeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+        attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
       })
     }
   }
@@ -1252,11 +1242,11 @@ ${cssVars}
         })
       }
 
-      // 同时监听 html 元素的 class、data-theme、yb-theme-mode 属性
+      // 同时监听 html 元素的 class、data-theme、data-appearance-mode、yb-theme-mode 属性
       // yb-theme-mode 是元宝新版使用的自定义主题属性
       this.hostThemeObserver.observe(document.documentElement, {
         attributes: true,
-        attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+        attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
       })
     }
 
@@ -1499,7 +1489,7 @@ ${cssVars}
         })
         observer.observe(document.documentElement, {
           attributes: true,
-          attributeFilter: ["class", "data-theme", "yb-theme-mode"],
+          attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
         })
         if (document.body) {
           observer.observe(document.body, {

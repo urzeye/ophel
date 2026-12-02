@@ -17,7 +17,6 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { hashTextForCache } from "~utils/text-hash"
-import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -55,6 +54,10 @@ const DEFAULT_TITLE = "ChatGPT"
 
 // 账号/空间隔离标识：JSON 数组，[0] 为空间 ID（个人/团队/不同账号互不相同），[1] 为登录用户 ID
 const CID_STORAGE_KEY = "precise_location_identity"
+
+// ChatGPT 主题偏好 Cookie（值为 "system" | "dark" | "light"）
+const CHATGPT_THEME_COOKIE_NAME = "codex_appearance_theme"
+const CHATGPT_THEME_COOKIE_MAX_AGE = 31536000
 
 // Firefox insertText 修复：把纯文本按行转为 ProseMirror 可解析的段落 HTML
 const escapeHtmlForInsert = (value: string): string =>
@@ -620,15 +623,52 @@ export class ChatGPTAdapter extends SiteAdapter {
     return fallback
   }
 
-  private getCookieValue(name: string): string | null {
-    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const match = document.cookie.match(new RegExp(`(?:^|; )${escaped}=([^;]*)`))
-    if (!match) return null
-    try {
-      return decodeURIComponent(match[1])
-    } catch {
-      return match[1]
+  private getCookieValues(name: string): string[] {
+    if (typeof document === "undefined" || !document.cookie) return []
+    const prefix = `${name}=`
+    const values: string[] = []
+    for (const part of document.cookie.split(";")) {
+      const trimmed = part.trim()
+      if (!trimmed.startsWith(prefix)) continue
+      const raw = trimmed.slice(prefix.length)
+      try {
+        values.push(decodeURIComponent(raw))
+      } catch {
+        values.push(raw)
+      }
     }
+    return values
+  }
+
+  private getCookieValue(name: string): string | null {
+    return this.getCookieValues(name)[0] ?? null
+  }
+
+  private writeThemeCookie(preference: "light" | "dark" | "system"): void {
+    const secureAttr =
+      typeof window !== "undefined" && window.location?.protocol === "https:" ? "; Secure" : ""
+    const baseAttrs = `path=/; SameSite=Lax${secureAttr}`
+    const encoded = encodeURIComponent(preference)
+
+    document.cookie = `${CHATGPT_THEME_COOKIE_NAME}=${encoded}; ${baseAttrs}; max-age=${CHATGPT_THEME_COOKIE_MAX_AGE}`
+
+    // 若站点原先以 domain=.chatgpt.com 写入同名 cookie，host-only 写入会产生两个同名 cookie，
+    // 且旧 domain cookie 按创建顺序排在前面覆盖新值；检测到重复时清掉 host-only 并原地更新 domain cookie。
+    if (this.getCookieValues(CHATGPT_THEME_COOKIE_NAME).length > 1) {
+      const hostname = typeof window !== "undefined" ? window.location?.hostname || "" : ""
+      if (hostname === "chatgpt.com" || hostname.endsWith(".chatgpt.com")) {
+        document.cookie = `${CHATGPT_THEME_COOKIE_NAME}=; ${baseAttrs}; max-age=0`
+        document.cookie = `${CHATGPT_THEME_COOKIE_NAME}=${encoded}; domain=.chatgpt.com; ${baseAttrs}; max-age=${CHATGPT_THEME_COOKIE_MAX_AGE}`
+      }
+    }
+  }
+
+  private resolveSystemThemeMode(): "light" | "dark" {
+    return typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light"
   }
 
   private getChatgptAccountId(): string | null {
@@ -3508,30 +3548,55 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
   // ==================== 主题切换 ====================
 
+  acceptsSystemThemePreference(): boolean {
+    return true
+  }
+
+  detectHostThemePreference(): "light" | "dark" | "system" | null {
+    try {
+      const storedTheme = this.getCookieValue(CHATGPT_THEME_COOKIE_NAME)
+      if (storedTheme === "light" || storedTheme === "dark" || storedTheme === "system") {
+        return storedTheme
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  detectHostThemeMode(): "light" | "dark" | null {
+    if (typeof document === "undefined" || !document.documentElement) return null
+    const root = document.documentElement
+
+    // App-Shell 优先读取 data-theme / data-appearance-*，避免历史残留的 html.dark / html.light 类误判
+    for (const attr of ["data-theme", "data-appearance-mode", "data-appearance-theme"]) {
+      const value = root.getAttribute(attr)
+      if (value === "dark" || value === "light") {
+        return value
+      }
+    }
+
+    if (root.classList.contains("dark")) return "dark"
+    if (root.classList.contains("light")) return "light"
+
+    return null
+  }
+
   /**
    * 切换 ChatGPT 主题
-   * 同步持久化偏好与宿主页主题，实现即时无感切换
-   * @param targetMode 目标主题模式
+   * 同步 codex_appearance_theme Cookie 与宿主页主题，实现即时无感切换
+   * @param targetMode 目标主题模式或偏好
    */
-  async toggleTheme(targetMode: "light" | "dark"): Promise<boolean> {
+  async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
     try {
-      // 1. 修改 localStorage 持久化主题设置
-      // ChatGPT 使用 "theme" 键存储主题，值为 "dark" / "light" / "system"
-      localStorage.setItem("theme", targetMode)
+      const resolvedMode: "light" | "dark" =
+        targetMode === "system" ? this.resolveSystemThemeMode() : targetMode
+
+      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（"system" / "dark" / "light"）
+      this.writeThemeCookie(targetMode)
 
       // 2. 即时视觉变化
-      applyChatGPTThemeMode(targetMode)
-
-      // 3. 触发 storage 事件，通知其他可能监听的组件（过渡窗口内延后至动画结束派发，避免宿主框架中途重渲染）
-      runAfterThemeTransition(() => {
-        window.dispatchEvent(
-          new StorageEvent("storage", {
-            key: "theme",
-            newValue: targetMode,
-            storageArea: localStorage,
-          }),
-        )
-      }, "storage:theme")
+      applyChatGPTThemeMode(resolvedMode)
 
       return true
     } catch (error) {
