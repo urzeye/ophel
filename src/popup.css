@@ -39,7 +39,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   background: var(--popup-bg);
   color: var(--popup-text);
-  width: min(320px, 100vw);
+  /* 桌面扩展 Popup 需显式定宽，避免 100vw 与 Chromium 自动测宽循环依赖导致塌缩 */
+  width: 320px;
   min-height: 200px;
   max-height: 600px;
 }
@@ -867,10 +868,11 @@ button.popup-site-entry-pill:focus-visible {
   opacity: 1;
 }
 
-/* 触屏设备（手机 / Pad）：自适应面板宽度并取消仅 hover 可见的入口 */
-@media (hover: none), (pointer: coarse) {
+/* 纯触屏设备（手机 / Pad）：自适应面板宽度并取消仅 hover 可见的入口 */
+@media (hover: none) and (pointer: coarse) {
   body {
     width: 100%;
+    min-width: 320px;
     max-width: 420px;
     margin: 0 auto;
     max-height: 100dvh;
