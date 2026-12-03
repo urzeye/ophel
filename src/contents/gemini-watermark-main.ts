@@ -1,5 +1,5 @@
 import type { PlasmoCSConfig } from "plasmo"
-import { isSafariBuild } from "~platform/extension/browser-policy"
+import { extensionCapabilities } from "~platform/extension/browser-policy"
 import {
   isGeminiGeneratedImageUrl,
   normalizeGeminiImageUrl,
@@ -15,7 +15,7 @@ export const config: PlasmoCSConfig = {
   run_at: "document_start",
 }
 
-if (!isSafariBuild && !window.__ophelGeminiWatermarkMainInitialized) {
+if (extensionCapabilities.watermarkRemoval && !window.__ophelGeminiWatermarkMainInitialized) {
   window.__ophelGeminiWatermarkMainInitialized = true
   document.documentElement.setAttribute("data-ophel-wm-main", "1")
   document.documentElement.setAttribute("data-ophel-wm-main-fetch-enabled", "0")

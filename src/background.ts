@@ -21,7 +21,7 @@ import { SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY } from "~core/site-pack-storage-c
 import { extensionRegistryTransport } from "~platform/extension/registry-transport"
 import { createRuntimeSitePackRegistrationManager } from "~platform/extension/site-pack-registration-runtime"
 import { extensionStorage } from "~platform/extension/storage"
-import { extensionCapabilities } from "~platform/extension/browser-policy"
+import { extensionCapabilities, isMiBrowserBuild } from "~platform/extension/browser-policy"
 import { APP_DISPLAY_NAME } from "~utils/config"
 import {
   MSG_CLEAR_ALL_DATA,
@@ -44,6 +44,7 @@ import {
   MSG_PROXY_FETCH,
   MSG_RECONCILE_SITE_PACK_REGISTRATIONS,
   MSG_REMOVE_LOCAL_REMOTE_CONFIG_PATCH,
+  MSG_PERMISSION_REQUEST_RESULT,
   MSG_REQUEST_PERMISSIONS,
   MSG_RESTORE_DATA,
   MSG_RESET_REMOTE_CONFIG_SITE,
@@ -88,6 +89,7 @@ const INSTALL_DATE_STORAGE_KEY = "installDate"
 
 function detectBrowserName(): string {
   const ua = navigator.userAgent
+  if (/miuibrowser|xiaomi/i.test(ua)) return "mibrowser"
   if (/edg\//i.test(ua)) return "edge"
   if (/firefox\//i.test(ua)) return "firefox"
   if (/safari\//i.test(ua) && !/chrom(e|ium)\//i.test(ua)) return "safari"
@@ -281,7 +283,7 @@ async function focusTab(tabId: number) {
 
 // 点击通知时激活对应标签页并聚焦窗口
 // 注意：notifications 是可选权限，需要安全访问以避免 Service Worker 初始化失败
-if (chrome.notifications?.onClicked) {
+if (extensionCapabilities.notifications && chrome.notifications?.onClicked) {
   chrome.notifications.onClicked.addListener((notifId) => {
     const tab = decodeNotifId(notifId)
     if (tab) {
@@ -407,17 +409,21 @@ function isPersistedSettingsEnvelope(value: unknown): value is PersistedSettings
   return typeof settings === "object" && settings !== null
 }
 
-// 监听全局快捷键命令
-chrome.commands.onCommand.addListener(async (command) => {
-  if (command === "open-global-url") {
-    const storedSettings = await localStorage.get<Settings | PersistedSettingsEnvelope>("settings")
-    const settings = isPersistedSettingsEnvelope(storedSettings)
-      ? storedSettings.state.settings
-      : storedSettings
-    const url = settings?.shortcuts?.globalUrl || DEFAULT_SHORTCUTS_SETTINGS.globalUrl
-    chrome.tabs.create({ url, active: true })
-  }
-})
+// 监听全局快捷键命令（部分移动端浏览器不启用 commands）
+if (extensionCapabilities.commands && chrome.commands?.onCommand) {
+  chrome.commands.onCommand.addListener(async (command) => {
+    if (command === "open-global-url") {
+      const storedSettings = await localStorage.get<Settings | PersistedSettingsEnvelope>(
+        "settings",
+      )
+      const settings = isPersistedSettingsEnvelope(storedSettings)
+        ? storedSettings.state.settings
+        : storedSettings
+      const url = settings?.shortcuts?.globalUrl || DEFAULT_SHORTCUTS_SETTINGS.globalUrl
+      chrome.tabs.create({ url, active: true })
+    }
+  })
+}
 
 // 设置动态规则以支持CORS + Credentials（去水印功能）
 // 使用 declarativeNetRequestWithHostAccess 权限 + 必需 host_permissions (*.googleusercontent.com)
@@ -541,7 +547,10 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
 
     case MSG_FOCUS_TAB: {
       if (!extensionCapabilities.windowFocus) {
-        sendResponse({ success: false, error: "Automatic window focus is unavailable in Safari" })
+        sendResponse({
+          success: false,
+          error: "Automatic window focus is unavailable in this browser",
+        })
         break
       }
       const tabId = sender.tab?.id
@@ -903,6 +912,10 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
       })()
       break
 
+    case MSG_PERMISSION_REQUEST_RESULT:
+      sendResponse({ success: true })
+      break
+
     // 请求权限：打开最小化权限请求页面
     // 注意：chrome.permissions.request() 不能在 Service Worker 中调用，需要用户手势+可见页面
     // 此处通过打开独立弹窗让用户在弹窗中完成授权
@@ -937,6 +950,12 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
             params.set("origin", origins[0])
           }
           const url = chrome.runtime.getURL(`tabs/perm-request.html?${params.toString()}`)
+
+          if (!extensionCapabilities.popupWindows || typeof chrome.windows?.create !== "function") {
+            await chrome.tabs.create({ url, active: true })
+            sendResponse({ success: true })
+            return
+          }
 
           // 获取当前窗口信息以计算居中位置
           const currentWindow = await chrome.windows.getCurrent()
@@ -1061,7 +1080,20 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
             ? sender.tab.id
             : undefined
           let reloadedTabs = 0
-          if (senderClaudeTabId) {
+          if (isMiBrowserBuild) {
+            try {
+              const [activeTab] = await chrome.tabs.query({
+                active: true,
+                lastFocusedWindow: true,
+              })
+              if (activeTab?.url?.startsWith("https://claude.ai/")) {
+                await chrome.tabs.reload()
+                reloadedTabs = 1
+              }
+            } catch (reloadErr) {
+              console.warn("[Ophel] Mi Browser foreground tab reload failed:", reloadErr)
+            }
+          } else if (senderClaudeTabId) {
             await chrome.tabs.reload(senderClaudeTabId)
             reloadedTabs = 1
           } else {

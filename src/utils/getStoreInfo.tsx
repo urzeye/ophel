@@ -1,5 +1,6 @@
 import React from "react"
 
+import { EarthIcon } from "~components/icons/EarthIcon"
 import {
   ChromeIcon,
   EdgeIcon,
@@ -8,7 +9,7 @@ import {
   SafariIcon,
 } from "~components/icons/StoreIcons"
 import { STORE_LINKS } from "~constants/store-links"
-import { isSafariBuild } from "~platform/extension/browser-policy"
+import { isMiBrowserBuild, isSafariBuild } from "~platform/extension/browser-policy"
 import type { ReactNode } from "react"
 import { t } from "~utils/i18n"
 
@@ -36,11 +37,19 @@ export const getStoreInfo = (): StoreInfo => {
     }
   }
 
-  // Safari 按构建目标识别，优先于 UA 嗅探（Safari UA 不含特征串，会误落 Chrome 分支）
+  // Safari / 小米浏览器按构建目标识别，优先于 UA 嗅探，避免落入 Chrome Web Store 分支
   if (isSafariBuild) {
     return {
       url: STORE_LINKS.safari,
       icon: <SafariIcon size={14} />,
+      label: t("reviewBtn"),
+    }
+  }
+
+  if (isMiBrowserBuild) {
+    return {
+      url: STORE_LINKS.mibrowser,
+      icon: <EarthIcon size={14} />,
       label: t("reviewBtn"),
     }
   }

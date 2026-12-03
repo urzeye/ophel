@@ -8,15 +8,18 @@
  * Plasmo multi-pass compilation can leave stale CSS references in manifest
  * that have already been merged into JS bundles — this script removes them.
  *
- * Usage: node scripts/strip-manifest-key.mjs <build-dir>
+ * Usage: node scripts/strip-manifest-key.mjs <build-dir> [--strip-commands]
  */
 
 import fs from "fs"
 import path from "path"
 
 const buildDir = process.argv[2]
+const stripCommands = process.argv.includes("--strip-commands")
 if (!buildDir) {
-  console.error("[strip-manifest-key] Usage: node strip-manifest-key.mjs <build-dir>")
+  console.error(
+    "[strip-manifest-key] Usage: node strip-manifest-key.mjs <build-dir> [--strip-commands]",
+  )
   process.exit(1)
 }
 
@@ -32,6 +35,12 @@ const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
 if (pkg.key) {
   delete pkg.key
   console.log("[strip-manifest-key] Removed 'key' field.")
+}
+
+// Optionally remove commands for targets where browser commands API is disabled
+if (stripCommands && Object.hasOwn(pkg, "commands")) {
+  delete pkg.commands
+  console.log("[strip-manifest-key] Removed 'commands' field.")
 }
 
 // Filter out web_accessible_resources entries pointing to non-existent files.

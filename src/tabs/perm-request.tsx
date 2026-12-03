@@ -6,7 +6,7 @@
  * - type: allUrls | webdavOrigin | notifications | cookies | sitePack
  * - origin: WebDAV 服务器的访问模式或 SitePack 域名
  */
-import React, { useEffect, useState } from "react"
+import React, { useCallback, useEffect, useRef, useState } from "react"
 
 import { isSiteMatchPatternOriginPattern } from "~adapters/declarative/match-pattern"
 import { CheckIcon, ClearIcon, ShieldCheckIcon } from "~components/icons"
@@ -16,6 +16,7 @@ import { useSettingsHydrated, useSettingsStore } from "~stores/settings-store"
 import { SafariWebsiteAccessGuide } from "~tabs/options/components/SafariWebsiteAccessGuide"
 import { getPlatformFontFamily } from "~utils/font"
 import { initI18n, setLanguage, t } from "~utils/i18n"
+import { MSG_PERMISSION_REQUEST_RESULT, sendToBackground } from "~utils/messaging"
 
 import "~styles/settings.css"
 
@@ -109,6 +110,8 @@ const readPermissionRequestConfig = (): PermissionRequestConfig => {
 const PermissionRequestPage: React.FC = () => {
   const [status, setStatus] = useState<"pending" | "granted" | "denied">("pending")
   const [config] = useState(readPermissionRequestConfig)
+  const [requestId] = useState(() => new URLSearchParams(window.location.search).get("requestId"))
+  const reportedRef = useRef(false)
   const [requestingScope, setRequestingScope] = useState<"default" | "allUrls" | null>(null)
   const [checkFailed, setCheckFailed] = useState(false)
   const [allUrlsDeclined, setAllUrlsDeclined] = useState(false)
@@ -121,6 +124,19 @@ const PermissionRequestPage: React.FC = () => {
   const [_langReady, setLangReady] = useState(false)
   const { settings } = useSettingsStore()
   const isHydrated = useSettingsHydrated()
+
+  const notifyPermissionResult = useCallback(
+    (granted: boolean) => {
+      if (!requestId || reportedRef.current) return
+      reportedRef.current = true
+      void sendToBackground({
+        type: MSG_PERMISSION_REQUEST_RESULT,
+        requestId,
+        granted,
+      }).catch(() => {})
+    },
+    [requestId],
+  )
 
   // 初始化语言
   useEffect(() => {
@@ -156,12 +172,13 @@ const PermissionRequestPage: React.FC = () => {
   useEffect(() => {
     if (config.origins.length > 0 || config.permissions.length > 0) return
     console.error("[PermRequest] Permission request contains no valid origins or permissions")
+    notifyPermissionResult(false)
     setStatus("denied")
     const timer = setTimeout(() => {
       window.close()
     }, 1000)
     return () => clearTimeout(timer)
-  }, [config])
+  }, [config, notifyPermissionResult])
 
   // 请求权限
   const handleRequest = async () => {
@@ -188,12 +205,14 @@ const PermissionRequestPage: React.FC = () => {
 
       console.debug("[PermRequest] Permission granted:", granted)
       if (granted) {
+        notifyPermissionResult(true)
         setStatus("granted")
         // 延迟关闭窗口
         setTimeout(() => {
           window.close()
         }, 1500)
       } else {
+        notifyPermissionResult(false)
         setStatus("denied")
         // 被拒绝时也关闭窗口
         setTimeout(() => {
@@ -206,6 +225,7 @@ const PermissionRequestPage: React.FC = () => {
         setCheckFailed(true)
         return
       }
+      notifyPermissionResult(false)
       setStatus("denied")
       setTimeout(() => {
         window.close()
@@ -224,6 +244,7 @@ const PermissionRequestPage: React.FC = () => {
       await chrome.permissions.request({ origins: ["<all_urls>"] })
       const covered = await chrome.permissions.contains({ origins: config.origins })
       if (covered) {
+        notifyPermissionResult(true)
         setStatus("granted")
         setTimeout(() => {
           window.close()
@@ -241,6 +262,7 @@ const PermissionRequestPage: React.FC = () => {
 
   // 取消
   const handleCancel = () => {
+    notifyPermissionResult(false)
     setStatus("denied")
     setTimeout(() => {
       window.close()
