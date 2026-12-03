@@ -868,7 +868,7 @@ button.popup-site-entry-pill:focus-visible {
   opacity: 1;
 }
 
-/* 纯触屏设备（手机 / Pad）：自适应面板宽度并取消仅 hover 可见的入口 */
+/* 主要输入为触控的设备（手机 / Pad）：自适应面板宽高并保留 320px 最小宽兜底 */
 @media (hover: none) and (pointer: coarse) {
   body {
     width: 100%;
@@ -881,11 +881,17 @@ button.popup-site-entry-pill:focus-visible {
   .popup-container {
     max-height: 100dvh;
   }
+}
 
+/* 不支持悬停的设备：取消仅 hover 可见的入口 */
+@media (hover: none) {
   .popup-prompt-copy {
     opacity: 0.85;
   }
+}
 
+/* 粗指针设备：放大交互控件触控热区 */
+@media (pointer: coarse) {
   .popup-action-btn,
   .popup-prompt-item,
   .popup-site-entry-item {
