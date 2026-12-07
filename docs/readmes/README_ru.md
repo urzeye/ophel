@@ -13,7 +13,7 @@
   
   <p align="center" style="font-size: 12px; color: #555;">👇 Демо: От "Бесконечной прокрутки чата" к "Навигационным AI документам"</p>
 
-<img width="1200" height="675" alt="Image" src="https://github.com/user-attachments/assets/07a69dc7-f87c-4913-bd71-1ede00230c30" />
+<img width="1280" height="720" alt="ophel-demo-ru" src="https://github.com/user-attachments/assets/eebec067-96f5-445d-91fc-9185c0efe00f" />
 
   <p>
     <strong><em>Делая AI-чат действительно организуемым рабочим процессом впервые</em></strong><br/>
@@ -73,7 +73,7 @@
 </p>
 
 <p align="center">
-  🌐 <a href="../../README.md">English</a> | <a href="../../README_zh-CN.md">简体中文</a> | <a href="./README_zh-TW.md">繁體中文</a> | <a href="./README_ja.md">日本語</a> | <a href="./README_ko.md">한국어</a> | <a href="./README_de.md">Deutsch</a> | <a href="./README_fr.md">Français</a> | <a href="./README_es.md">Español</a> | <a href="./README_pt-BR.md">Português</a> | <strong>Русский</strong>
+  🌐 <a href="../../README.md">English</a> | <a href="../../README_zh-CN.md">简体中文</a> | <a href="./README_zh-TW.md">繁體中文</a> | <a href="./README_ja.md">日本語</a> | <a href="./README_ko.md">한국어</a> | <a href="./README_de.md">Deutsch</a> | <a href="./README_fr.md">Français</a> | <a href="./README_es.md">Español</a> | <a href="./README_it.md">Italiano</a> | <a href="./README_pt-BR.md">Português</a> | <strong>Русский</strong>
 </p>
 
 ## ✨ Основные Функции
