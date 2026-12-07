@@ -13,7 +13,7 @@
   
   <p align="center" style="font-size: 12px; color: #555;">👇 Demo: De "Histórico de chat infinito" para "Documentos IA navegáveis"</p>
 
-<img width="1200" height="675" alt="Image" src="https://github.com/user-attachments/assets/07a69dc7-f87c-4913-bd71-1ede00230c30" />
+<img width="1280" height="720" alt="ophel-demo-pt-BR" src="https://github.com/user-attachments/assets/490daab5-c8a4-4b5c-8b51-f62c69b40727" />
 
   <p>
     <strong><em>Tornando o chat de IA um fluxo de trabalho verdadeiramente organizável pela primeira vez</em></strong><br/>
@@ -73,7 +73,7 @@
 </p>
 
 <p align="center">
-  🌐 <a href="../../README.md">English</a> | <a href="../../README_zh-CN.md">简体中文</a> | <a href="./README_zh-TW.md">繁體中文</a> | <a href="./README_ja.md">日本語</a> | <a href="./README_ko.md">한국어</a> | <a href="./README_de.md">Deutsch</a> | <a href="./README_fr.md">Français</a> | <a href="./README_es.md">Español</a> | <strong>Português</strong> | <a href="./README_ru.md">Русский</a>
+  🌐 <a href="../../README.md">English</a> | <a href="../../README_zh-CN.md">简体中文</a> | <a href="./README_zh-TW.md">繁體中文</a> | <a href="./README_ja.md">日本語</a> | <a href="./README_ko.md">한국어</a> | <a href="./README_de.md">Deutsch</a> | <a href="./README_fr.md">Français</a> | <a href="./README_es.md">Español</a> | <a href="./README_it.md">Italiano</a> | <strong>Português</strong> | <a href="./README_ru.md">Русский</a>
 </p>
 
 ## ✨ Recursos Principais

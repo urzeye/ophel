@@ -60,6 +60,12 @@ const readmeConfigs = [
       "> \u{1F30C} *L'open source est alimenté par les étoiles de sa communauté.*\n>\n> Notre plus profonde gratitude aux personnes remarquables ci-dessous. Vos contributions font briller ce dépôt.",
   },
   {
+    file: "docs/readmes/README_it.md",
+    contributorsTitle: "## 🌟 Contributori",
+    contributorsIntro:
+      "> \u{1F30C} *L'open source è alimentato dalle stelle della sua comunità.*\n>\n> La nostra più profonda gratitudine alle straordinarie persone qui sotto. I vostri contributi fanno brillare ancora di più questo repository.",
+  },
+  {
     file: "docs/readmes/README_ja.md",
     contributorsTitle: "## 🌟 コントリビューター",
     contributorsIntro:

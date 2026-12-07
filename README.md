@@ -15,7 +15,7 @@
   
   <sub>👇 Demo: From "Infinite Scroll" to "Navigable AI Documents"</sub>
   
-  <img width="1200" height="675" alt="Image" src="https://github.com/user-attachments/assets/07a69dc7-f87c-4913-bd71-1ede00230c30" />
+  <img width="1280" height="720" alt="ophel-demo-en" src="https://github.com/user-attachments/assets/1c768784-aa0e-4e3f-bab1-7fb78f6a99c8" />
   
   <p>
     <strong><em>Making AI chat a truly organizeable workflow for the first time</em></strong><br/>
@@ -75,7 +75,7 @@
 </p>
 
 <p align="center">
-  🌐 <strong>English</strong> | <a href="./README_zh-CN.md">简体中文</a> | <a href="./docs/readmes/README_zh-TW.md">繁體中文</a> | <a href="./docs/readmes/README_ja.md">日本語</a> | <a href="./docs/readmes/README_ko.md">한국어</a> | <a href="./docs/readmes/README_de.md">Deutsch</a> | <a href="./docs/readmes/README_fr.md">Français</a> | <a href="./docs/readmes/README_es.md">Español</a> | <a href="./docs/readmes/README_pt-BR.md">Português</a> | <a href="./docs/readmes/README_ru.md">Русский</a>
+  🌐 <strong>English</strong> | <a href="./README_zh-CN.md">简体中文</a> | <a href="./docs/readmes/README_zh-TW.md">繁體中文</a> | <a href="./docs/readmes/README_ja.md">日本語</a> | <a href="./docs/readmes/README_ko.md">한국어</a> | <a href="./docs/readmes/README_de.md">Deutsch</a> | <a href="./docs/readmes/README_fr.md">Français</a> | <a href="./docs/readmes/README_es.md">Español</a> | <a href="./docs/readmes/README_it.md">Italiano</a> | <a href="./docs/readmes/README_pt-BR.md">Português</a> | <a href="./docs/readmes/README_ru.md">Русский</a>
 </p>
 
 ## ✨ Core Features

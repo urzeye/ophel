@@ -33,6 +33,11 @@ const readmeConfigs = [
     supportersTitle: "### 🌟 Soutiens",
   },
   {
+    file: "docs/readmes/README_it.md",
+    featuredTitle: "### 💖 Ringraziamento speciale",
+    supportersTitle: "### 🌟 Sostenitori",
+  },
+  {
     file: "docs/readmes/README_ja.md",
     featuredTitle: "### 💖 特別な感謝",
     supportersTitle: "### 🌟 支援者",
