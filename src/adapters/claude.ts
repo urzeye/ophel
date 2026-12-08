@@ -170,15 +170,45 @@ function applyClaudeThemeDomHints(mode: "light" | "dark") {
   const root = document.documentElement
   const body = document.body
 
-  root.classList.toggle("dark", mode === "dark")
-  root.classList.remove("light")
-  root.style.colorScheme = mode
+  const shouldBeDark = mode === "dark"
+  if (root.classList.contains("dark") !== shouldBeDark) {
+    root.classList.toggle("dark", shouldBeDark)
+  }
+  if (root.classList.contains("light")) {
+    root.classList.remove("light")
+  }
+
+  // Hub 布局通过 html[data-mode="light"|"dark"] 及内部 .cds-root[data-mode] 驱动主题；
+  // 仅更新亮/暗模式节点，避免触碰 cowork 等业务 data-mode 属性。
+  const rootDataMode = root.getAttribute("data-mode")
+  if (rootDataMode === "light" || rootDataMode === "dark") {
+    if (rootDataMode !== mode) {
+      root.setAttribute("data-mode", mode)
+    }
+    document
+      .querySelectorAll('.cds-root[data-mode="light"], .cds-root[data-mode="dark"]')
+      .forEach((node) => {
+        if (node.getAttribute("data-mode") !== mode) {
+          node.setAttribute("data-mode", mode)
+        }
+      })
+  }
+
+  if (root.style.colorScheme !== mode) {
+    root.style.colorScheme = mode
+  }
 
   if (!body) return
 
-  body.classList.remove("dark", "light")
-  body.removeAttribute("data-theme")
-  body.style.removeProperty("color-scheme")
+  if (body.classList.contains("dark") || body.classList.contains("light")) {
+    body.classList.remove("dark", "light")
+  }
+  if (body.hasAttribute("data-theme")) {
+    body.removeAttribute("data-theme")
+  }
+  if (body.style.getPropertyValue("color-scheme")) {
+    body.style.removeProperty("color-scheme")
+  }
 }
 
 function getClaudeThemeTabId(): string {
@@ -809,7 +839,8 @@ export class ClaudeAdapter extends SiteAdapter {
       return fromGlobal
     }
 
-    return null
+    const fromRoot = document.documentElement.getAttribute("data-git-hash")?.trim()
+    return fromRoot || null
   }
 
   private getCookieValue(name: string): string | null {
@@ -1449,7 +1480,7 @@ export class ClaudeAdapter extends SiteAdapter {
   getModelName(): string | null {
     for (const selector of this.config.modelSwitcher.selectorButtonSelectors) {
       const selectorButton = document.querySelector(selector)
-      const name = selectorButton?.textContent?.trim()
+      const name = selectorButton?.textContent?.replace(/\s+/g, " ").trim()
       if (name) return name
     }
     return null
@@ -4025,11 +4056,41 @@ export class ClaudeAdapter extends SiteAdapter {
     return `min(${numeric}vw, calc(100vw - 32px))`
   }
 
+  private normalizeDockTranscriptWidth(width: string): string {
+    const trimmed = width.trim()
+    if (!trimmed.endsWith("%")) {
+      return trimmed
+    }
+
+    const numeric = Number.parseFloat(trimmed)
+    if (!Number.isFinite(numeric)) {
+      return trimmed
+    }
+
+    // [data-turns] 有左右 padding-inline: var(--rim)，并在 --chat-body-end-inset 生效时通过
+    // margin-inline-end: calc(-1 * var(--past-end)) 向外扩展；同级 #dock 的百分比参照滚动容器，
+    // 需计入 var(--past-end, 0px) 并扣除两侧 --rim，保持输入框与正文 0px 对齐。
+    return `calc((100% + var(--past-end, 0px) - 2 * var(--rim, 12px)) * ${numeric} / 100)`
+  }
+
   getWidthSelectors() {
-    return this.config.widthSelectors.map((selector) => ({
-      ...selector,
-      transformValue: (width: string) => this.normalizeContentMaxWidth(width),
-    }))
+    return this.config.widthSelectors.map((selector) => {
+      if (selector.value) {
+        return { ...selector }
+      }
+      if (selector.property === "--transcript-width") {
+        return {
+          ...selector,
+          transformValue: selector.selector.includes("#dock")
+            ? (width: string) => this.normalizeDockTranscriptWidth(width)
+            : undefined,
+        }
+      }
+      return {
+        ...selector,
+        transformValue: (width: string) => this.normalizeContentMaxWidth(width),
+      }
+    })
   }
 
   getPanelAvoidanceConfig(): PanelAvoidanceConfig {
@@ -4099,6 +4160,8 @@ export class ClaudeAdapter extends SiteAdapter {
       {
         selector: this.config.sitePrivateSelectors.userQueryWidth,
         property: "max-width",
+        // 用户消息气泡默认右对齐，不额外追加左右 auto 居中
+        noCenter: true,
       },
     ]
   }

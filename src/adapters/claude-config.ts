@@ -93,7 +93,7 @@ export interface ClaudeSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CLAUDE_CONFIG_VERSION = 9
+export const CLAUDE_CONFIG_VERSION = 10
 
 const createClaudeConfig = (): ClaudeSiteConfig => {
   // dframe 布局中侧栏列表容器是 div#frame-peek-popover（不再是 nav），
@@ -109,37 +109,31 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
   const thoughtStatus =
     ':is([data-cds="TurnStatus"] > [data-cds-row-title], span[role="status"][aria-live="polite"])'
   const stopButton = ['button[aria-label="Stop response"]']
-  // 新版 dframe 布局主容器为 main[data-perf-region="main"]，#main-content 已被移除；
-  // 用 :is() 同时兼容新旧主容器，保证下游 "${layoutScope} xxx" 和
-  // "${layoutScope}:not(...)" 两种插值方式语义都正确。
-  const layoutScope = ':is(main[data-perf-region="main"], #main-content)'
-  // 灰度后 data-autoscroll-container 不再是 page-header 的直接子节点，而是下移一层；
-  // 用后代 has() 匹配新结构，同时保留直接子选择器兼容旧结构。
-  // 用一次 :is() 合并常规对话列与隐身对话列，避免 panelScope 超过 500 字符校验上限。
-  const chatColumnScope = `${layoutScope} :is(${[
-    // dframe 布局：page-header 更名为 chat-header
-    'div:has(> [data-testid="chat-header"]):has([data-autoscroll-container="true"])',
-    'div:has(> [data-testid="page-header"]):has([data-autoscroll-container="true"])',
-    'div:has(> [data-testid="page-header"]):has(> [data-autoscroll-container="true"])',
-    // 隐身对话页（/new?incognito=）没有 chat-header/page-header，直取聊天内容包裹层
-    '[data-testid="chat-column-body"]:has(> [data-autoscroll-container="true"])',
-  ].join(", ")})`
+  // Hub 布局同时存在 #page[data-shows="banners"] 内的占位 main[data-perf-region="main"] 与
+  // 实际聊天列 main#main-content；排除横幅外壳，同时兼容 dframe 与旧版主容器。
+  const layoutScope =
+    ':is(main[data-perf-region="main"]:not([data-shows="banners"] *), #main-content)'
+  // Hub 布局下 #main-content 直接包含 > [data-autoscroll-container="true"]；
+  // 合并 chat-header/page-header 并去掉冗余子选择器，保持 panelScope <= 500 字符校验上限。
+  const chatColumnScope = [
+    '#main-content:has(> [data-autoscroll-container="true"])',
+    `${layoutScope} :is(div:has(> [data-testid="chat-header"], > [data-testid="page-header"]):has([data-autoscroll-container="true"]), [data-testid="chat-column-body"]:has(> [data-autoscroll-container="true"]))`,
+  ].join(", ")
   const panelScope = [
     chatColumnScope,
     `${layoutScope}:not(:has([data-autoscroll-container="true"]))`,
   ].join(", ")
-  // 右侧面板打开态：skill 文件查看器、Artifacts 文件侧栏（可见时包裹层不带 inert，
-  // 被预览面板压住或收起时标记 inert）。打开时给聊天行容器加右 padding，整行左移
-  // 为 Ophel 面板让出空间。
+  // 右侧面板打开态：Hub 布局抽屉挂在 [data-stage="true"] > [data-drawer-pane] 下，
+  // dframe/旧版使用 chat-side-pane、skill 文件查看器或 div.contents；打开时给整行加右 padding。
   const panelRowRightPaneOpen = [
     '[data-skill-file-viewer="true"]',
     "> div.contents > div:not([inert])",
   ].join(", ")
-  // 新版始终挂载隐藏的 chat-side-pane；只有去掉 inert/aria-hidden 才是打开态。
-  // 旧版没有这个节点时才使用原来的 contents 结构，避免把空占位层误判为面板。
-  const panelCanvasScope =
+  const panelCanvasScope = [
+    '[data-stage="true"]:has(> [data-drawer-pane] > div:not([hidden], [inert], [aria-hidden="true"]))',
     `${layoutScope} :is([data-testid="chat-stale-nav-frame"], [data-testid="chat-stale-nav-inert"]) > div > div:not([aria-hidden="true"])` +
-    `:is(:has(> [data-testid="chat-side-pane"]:not([inert]):not([aria-hidden="true"])), :not(:has(> [data-testid="chat-side-pane"])):has(${panelRowRightPaneOpen}))`
+      `:is(:has(> [data-testid="chat-side-pane"]:not([inert], [aria-hidden="true"])), :not(:has(> [data-testid="chat-side-pane"])):has(${panelRowRightPaneOpen}))`,
+  ].join(", ")
   // 文档/文件预览面板（打开时头部带 close-file-preview 关闭按钮）打开后 Artifacts
   // 侧栏会被藏在视口右侧，整行左移会把它带回来，所以只给预览面板自身加右 padding。
   const panelFilePreviewScope = ["chat-stale-nav-frame", "chat-stale-nav-inert"]
@@ -185,8 +179,9 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
     conversation: {
       itemSelector: conversationItem,
       idFrom: { attr: "href", regex: "/chat/([a-f0-9-]+)" },
-      // dframe 布局标题为 .dframe-fade-label（无 truncate 类），旧结构保留 span.truncate
-      titleSelector: ".dframe-fade-label, span.truncate",
+      // Hub 布局侧栏链接内直接放裸 <span dir="auto">，保留 dframe 与旧版选择器优先兼容
+      titleSelector:
+        ".dframe-fade-label, span.truncate, span[dir], span:not([aria-hidden='true']):not([data-cds='Icon'])",
       urlTemplate: "/chat/{id}",
       shadow: false,
     },
@@ -218,6 +213,29 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
     },
     widthSelectors: [
       {
+        // Hub 布局：正文与输入框均由 --transcript-width（默认 48rem）控制；
+        // 直接写入容器自定义属性，保留容器相对百分比并与智能避让的 px 覆盖自然衔接
+        selector: '#main-content[data-testid="chat-column"]',
+        property: "--transcript-width",
+        noCenter: true,
+      },
+      {
+        // Hub 布局的 .shell-turn 与内层 article[data-transcript-row="true"] 同时读取
+        // --transcript-width，百分比模式下需将内层固定为 100%，避免二次叠加缩放
+        selector: '#main-content[data-testid="chat-column"] article[data-transcript-row="true"]',
+        property: "max-width",
+        value: "100%",
+        noCenter: true,
+      },
+      {
+        // #dock 是 [data-autoscroll-container] 的直接子节点，缺少 [data-turns] 的左右 var(--rim) 内边距；
+        // 百分比模式下由 claude.ts 扣除 2 * var(--rim)，保证输入框与正文 0px 对齐
+        selector:
+          '#main-content[data-testid="chat-column"] > [data-autoscroll-container="true"] > #dock',
+        property: "--transcript-width",
+        noCenter: true,
+      },
+      {
         // dframe 布局新增的最外层宽度约束（max-w-[50.5rem]），
         // transcript 与输入框都在其内部，必须一起放宽
         selector: `${layoutScope} [data-testid="chat-column"]`,
@@ -241,8 +259,8 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
       },
     ],
     zenMode: {
-      // dframe 布局侧栏外壳为 aside.dframe-sidebar，列表在 [data-testid="sidebar"] 内
-      hide: ["aside.dframe-sidebar", '[data-testid="sidebar"]'],
+      // Hub 布局侧栏外壳为 aside[data-app-frame-sidebar]，保留 dframe 与旧版入口兼容
+      hide: ["aside[data-app-frame-sidebar]", "aside.dframe-sidebar", '[data-testid="sidebar"]'],
       styles: [
         {
           // dframe 布局的侧栏是 position:absolute，宽度靠 .dframe-content-inner 的
@@ -262,11 +280,12 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
     sitePrivateSelectors: {
       nativeQuotePopover: ['[data-selection-tooltip="true"]'],
       validTextarea: '[contenteditable="true"], .ProseMirror, [role="textbox"]',
-      sidebarScrollFallback: "div.overflow-y-auto",
+      sidebarScrollFallback:
+        "nav.dframe-nav-scroll, nav[data-nav-list], #frame-peek-popover, div.overflow-y-auto",
       conversationGroup: "[class*='group/nsh'], div.flex.flex-col",
       conversationGroupHeading: "span[role=button], h3",
       conversationGroupList: "ul",
-      conversationPinnedList: "ul.-mx-1\\.5",
+      conversationPinnedList: "ul[data-pinned-rows], ul.-mx-1\\.5",
       conversationActionButton: [
         'button[aria-haspopup="menu"]',
         'button[data-testid*="menu"]',
@@ -312,7 +331,8 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
       panelNewChatSafeArea: `${layoutScope}:has(.ProseMirror):not(:has([data-autoscroll-container="true"]))`,
       panelCanvasScope,
       panelFilePreviewScope,
-      userQueryWidth: userQuery,
+      userQueryWidth:
+        '[data-cds="UserMessage"] > div:has([data-testid="user-message"]), [data-testid="user-message"]:not([data-cds="UserMessage"] *)',
     },
   }
 }
