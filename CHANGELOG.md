@@ -16,6 +16,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **Grok bookmark and copy button overlap** — Fixed an issue where the inline bookmark icon overlapped the native copy button next to user messages on Grok. (#1106, #1107)
+- **Claude interface update** — Restored Page Width, User Query Width, Smart Avoidance, Zen Mode, host theme sync, and sidebar conversation titles after Claude's interface update.
 
 ---
 

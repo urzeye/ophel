@@ -95,6 +95,7 @@ const SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
 const HTML_THEME_OBSERVER_ATTRIBUTES = [
   "class",
   "data-theme",
+  "data-mode",
   "data-appearance-mode",
   "data-appearance-theme",
   "yb-theme-mode",
@@ -751,7 +752,7 @@ export class ThemeManager {
 
   /**
    * 检测当前宿主页实际呈现出的亮/暗模式。
-   * 优先级：html[yb-theme-mode]（值为 system 时按当前系统偏好解析） > html Class (ChatGPT) > body Class (Gemini) > Data Attribute > Style (colorScheme)
+   * 优先级：html[yb-theme-mode]（值为 system 时按当前系统偏好解析） > html[data-mode] (Claude Hub) > html Class (ChatGPT) > body Class (Gemini) > Data Attribute > Style (colorScheme)
    */
   private detectHostThemeMode(): ThemeMode {
     // 0. html[yb-theme-mode] 属性（元宝使用自定义属性而非 class；system 需解析为当前实际模式）
@@ -759,6 +760,11 @@ export class ThemeManager {
     if (ybThemeMode === "dark") return "dark"
     if (ybThemeMode === "light") return "light"
     if (ybThemeMode === "system") return this.getSystemMode()
+
+    // 0.5. html[data-mode] 属性（Claude Hub 仅维护 data-mode="light"|"dark"，不清除兼容写入的 html.dark）
+    const htmlDataMode = document.documentElement.dataset.mode
+    if (htmlDataMode === "dark") return "dark"
+    if (htmlDataMode === "light") return "light"
 
     // 1. html 元素的 class（ChatGPT 使用 html.dark / html.light）
     // 按空白分词精确匹配，避免命中 Grok 常驻工具类（scheme-light / dark:scheme-dark）

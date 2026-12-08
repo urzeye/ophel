@@ -133,7 +133,7 @@ function readTranslateY(element: HTMLElement): number {
 }
 
 function leadingClaudeSpacerHeight(container: ParentNode): number {
-  const sizer = container.querySelector("[data-testid='transcript-sizer']")
+  const sizer = container.querySelector("[data-testid='transcript-sizer'], [data-rocksteady-sizer]")
   const spacer = sizer?.querySelector("[data-testid='transcript-spacer']")
   if (!hasClientRect(spacer)) return 0
   const height = spacer.getBoundingClientRect().height
