@@ -1047,6 +1047,18 @@ function getExportHtmlJs(): string {
     }
   }
 
+  function formatMarkdownLinkTarget(url) {
+    if (!url) return "";
+    if (/[\\s()]/.test(url)) {
+      return "<" + url.replace(/[<>]/g, encodeURIComponent) + ">";
+    }
+    return url;
+  }
+
+  function escapeMarkdownBrackets(text) {
+    return text.replace(/([\\[\\]])/g, "\\\\$1");
+  }
+
   function extractTableCellMarkdown(node) {
     if (!node) return "";
     if (node.nodeType === 3) return node.nodeValue || "";
@@ -1062,6 +1074,22 @@ function getExportHtmlJs(): string {
     }
     if (tag === "code") {
       return "\`" + (node.textContent || "") + "\`";
+    }
+    if (tag === "img") {
+      var src = (node.getAttribute("src") || "").trim();
+      var alt = (node.getAttribute("alt") || "").trim();
+      if (!src) return alt;
+      return "![" + escapeMarkdownBrackets(alt) + "](" + formatMarkdownLinkTarget(src) + ")";
+    }
+    if (tag === "a") {
+      var href = (node.getAttribute("href") || "").trim();
+      var linkText = "";
+      for (var aIdx = 0; aIdx < node.childNodes.length; aIdx++) {
+        linkText += extractTableCellMarkdown(node.childNodes[aIdx]);
+      }
+      var cleanLabel = linkText.trim();
+      if (!href) return linkText;
+      return "[" + (cleanLabel || href) + "](" + formatMarkdownLinkTarget(href) + ")";
     }
     var out = "";
     for (var i = 0; i < node.childNodes.length; i++) {
