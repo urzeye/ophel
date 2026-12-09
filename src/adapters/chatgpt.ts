@@ -274,6 +274,10 @@ export class ChatGPTAdapter extends SiteAdapter {
     if (conversationMatch?.[1]) {
       return conversationMatch[1]
     }
+    const dotsMatch = window.location.pathname.match(/^\/dots\/([^/]+)(?:\/|$)/i)
+    if (dotsMatch?.[1]) {
+      return dotsMatch[1]
+    }
     return super.getSessionId()
   }
 
@@ -287,7 +291,15 @@ export class ChatGPTAdapter extends SiteAdapter {
     return window.location.pathname.startsWith("/share/")
   }
 
-  isUserConversationPage(): boolean {
+  private isDotsRoute(): boolean {
+    return /^\/dots(?:\/|$)/i.test(window.location.pathname)
+  }
+
+  private isDotsPage(): boolean {
+    return /^\/dots\/[^/]+(?:\/|$)/i.test(window.location.pathname)
+  }
+
+  private isStandardConversationApiPage(): boolean {
     if (this.isSharePage()) return false
     const path = window.location.pathname
     // GPTs/项目会话挂在 /g/<gizmo>/c/<cid> 下，与 /c/<cid> 一样是用户自有对话，
@@ -296,6 +308,10 @@ export class ChatGPTAdapter extends SiteAdapter {
       /^\/c\/[a-z0-9-]+(?:\/|$)/i.test(path) ||
       /^\/g\/[a-z0-9-]+\/c\/[a-z0-9-]+(?:\/|$)/i.test(path)
     )
+  }
+
+  isUserConversationPage(): boolean {
+    return this.isStandardConversationApiPage() || this.isDotsPage()
   }
 
   /**
@@ -1154,6 +1170,23 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   getConversationTitle(): string | null {
+    if (this.isDotsRoute()) {
+      const { dotsSidebarActiveItem, dotsProfileTitle } = this.config.sitePrivateSelectors
+      const sidebarItem = document.querySelector(dotsSidebarActiveItem)
+      const sidebarTitle = (
+        sidebarItem?.querySelector(".text-fade-truncate")?.textContent || sidebarItem?.textContent
+      )?.trim()
+      if (sidebarTitle) return sidebarTitle
+
+      const profileTitles = Array.from(document.querySelectorAll(dotsProfileTitle))
+      const visibleProfileTitle = profileTitles
+        .find((el) => el instanceof HTMLElement && this.isResponseContainerVisible(el))
+        ?.textContent?.trim()
+      if (visibleProfileTitle) return visibleProfileTitle
+
+      return this.getSessionName()
+    }
+
     // 从侧边栏获取当前选中项
     const activeMatch = this.config.conversation.activeMatch
     // [CHATGPT-TURN-KEY]: 新结构 aria-current="page" 挂在内层 .sidebar-item 上，
@@ -1185,6 +1218,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     clone
       .querySelectorAll(this.config.sitePrivateSelectors.exportCleanup)
       .forEach((node) => node.remove())
+    this.normalizeChatGPTCodeBlocksForExport(clone)
 
     const markdown = htmlToMarkdown(clone).trim()
     if (markdown) {
@@ -1269,6 +1303,12 @@ export class ChatGPTAdapter extends SiteAdapter {
           insetMode: "edge",
           extraCss:
             "width: auto !important; max-width: none !important; min-width: 0 !important; box-sizing: border-box !important;",
+        },
+        {
+          selector: `${CHATGPT_NEW_UX_SCOPE} .messaging-root > .workspace`,
+          insetMode: "edge",
+          extraCss:
+            "box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
         },
         {
           selector: privateSelectors.panelNewChatHeadingInset,
@@ -1487,8 +1527,30 @@ export class ChatGPTAdapter extends SiteAdapter {
     return this.config.selectors.userQuery
   }
 
+  getInlineBookmarkStyles(): string | null {
+    const actions = this.config.sitePrivateSelectors.dotsUserMessageActions.trim()
+    if (!actions) return null
+
+    // ChatGPT Dots 用户气泡的原生操作栏（回复/表情回应）绝对定位在气泡左侧（right: calc(100% + 9px)），
+    // 与页内收藏星标（left: -24px; width: 20px）重叠；仅在注入星标时将操作栏左移让位。
+    return `
+      .messaging-root article.message-row.self:not(.assistant):not([data-dot-message="true"]) .message-body[data-gh-inline-bookmark] > :is(${actions}) {
+        margin-right: 28px !important;
+      }
+    `
+  }
+
   private isCodexTaskPage(): boolean {
     return /^\/(?:s\/cd_[^/]+|codex\/cloud\/tasks\/task_[^/]+)/i.test(window.location.pathname)
+  }
+
+  private getDotsOutlineContainer(): HTMLElement | null {
+    if (!this.isDotsRoute()) return null
+
+    const matches = Array.from(
+      document.querySelectorAll(this.config.sitePrivateSelectors.dotsMessageContainer),
+    ).filter((el): el is HTMLElement => el instanceof HTMLElement)
+    return matches.find((el) => this.isResponseContainerVisible(el)) ?? matches[0] ?? null
   }
 
   private getCodexTaskOutlineContainer(): Element | null {
@@ -1511,6 +1573,9 @@ export class ChatGPTAdapter extends SiteAdapter {
    * 统一从所有匹配中挑第一个可见容器；都不可见时退回首个匹配，保持旧行为兜底。
    */
   private findCurrentResponseContainer(): HTMLElement | null {
+    const dotsContainer = this.getDotsOutlineContainer()
+    if (dotsContainer) return dotsContainer
+
     const matches = Array.from(
       document.querySelectorAll(this.getResponseContainerSelector()),
     ).filter((el): el is HTMLElement => el instanceof HTMLElement)
@@ -1541,27 +1606,57 @@ export class ChatGPTAdapter extends SiteAdapter {
     return this.getCodexTaskOutlineContainer() || this.findCurrentResponseContainer()
   }
 
-  extractUserQueryText(element: Element): string {
+  private findUserQueryTextContainer(element: Element): {
+    container: Element
+    isDotsMessage: boolean
+  } | null {
     const userQueryTextSelector = this.config.sitePrivateSelectors.userQueryText
-    const textContainer = element.matches(userQueryTextSelector)
-      ? element
-      : element.querySelector(userQueryTextSelector)
+    if (userQueryTextSelector) {
+      if (element.matches(userQueryTextSelector)) {
+        return { container: element, isDotsMessage: false }
+      }
+      const nested = element.querySelector(userQueryTextSelector)
+      if (nested) return { container: nested, isDotsMessage: false }
+    }
 
-    if (textContainer) {
-      return this.extractTextWithLineBreaks(textContainer).trim()
+    const dotsMessageTextSelector = this.config.sitePrivateSelectors.dotsMessageText
+    if (dotsMessageTextSelector) {
+      if (element.matches(dotsMessageTextSelector)) {
+        return { container: element, isDotsMessage: true }
+      }
+      const nested = element.querySelector(dotsMessageTextSelector)
+      if (nested) return { container: nested, isDotsMessage: true }
+    }
+
+    return null
+  }
+
+  extractUserQueryText(element: Element): string {
+    const matched = this.findUserQueryTextContainer(element)
+
+    if (matched) {
+      if (matched.isDotsMessage) {
+        return this.extractTextWithLineBreaks(matched.container, true).trim()
+      }
+      return this.extractTextWithLineBreaks(matched.container).trim()
     }
 
     return this.extractTextWithLineBreaks(element).trim()
   }
 
   extractUserQueryMarkdown(element: Element): string {
-    const textContainer = element.querySelector(this.config.sitePrivateSelectors.userQueryText)
-    if (!textContainer) {
+    const matched = this.findUserQueryTextContainer(element)
+    if (!matched) {
       return this.extractUserQueryText(element).trim()
     }
 
-    const clone = textContainer.cloneNode(true) as HTMLElement
-    clone.querySelectorAll(this.config.sitePrivateSelectors.srOnly).forEach((node) => node.remove())
+    const clone = matched.container.cloneNode(true) as HTMLElement
+    clone
+      .querySelectorAll(
+        `${this.config.sitePrivateSelectors.srOnly}, [data-markdown-copy="exclude"]`,
+      )
+      .forEach((node) => node.remove())
+    this.normalizeChatGPTCodeBlocksForExport(clone)
 
     // 纠正 ChatGPT 官方对用户问题中代码块的不规范渲染：
     // 新版 ChatGPT 可能会把 ```yaml 渲染为 <code>yaml\nflag: false</code> 且无 language-* 类名。
@@ -1589,7 +1684,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       return markdown
     }
 
-    return this.extractUserQueryText(textContainer).trim()
+    return this.extractUserQueryText(matched.container).trim()
   }
 
   extractUserQueryExportContent(element: Element): string {
@@ -1616,17 +1711,22 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   /**
-   * 检查元素是否应跳过（屏幕阅读器专用元素）
-   * ChatGPT 使用 .sr-only 类标记屏幕阅读器辅助文本
+   * 检查元素是否应跳过（屏幕阅读器专用元素或标记为非正文复制的 UI 控件）
+   * ChatGPT 使用 .sr-only 标记屏幕阅读器辅助文本，Dots 使用 data-markdown-copy="exclude" 标记发言人/操作栏等装饰节点
    */
   private shouldSkipElement(element: Element): boolean {
-    return element.matches(this.config.sitePrivateSelectors.srOnly)
+    return (
+      element.matches(this.config.sitePrivateSelectors.srOnly) ||
+      Boolean(element.closest('[data-markdown-copy="exclude"]'))
+    )
   }
 
   /**
-   * 覆盖基类：提取文本时过滤掉 .sr-only 元素
+   * 覆盖基类：提取文本时过滤掉 .sr-only / [data-markdown-copy="exclude"] 元素；
+   * Dots 渲染态 HTML（whitespace-normal）开启 collapseInlineWhitespace 折叠节点间格式化空白，
+   * 避免大量缩进空格在 200 字符截断前挤掉正文内容，同时保留 <pre>/<code> 内部缩进。
    */
-  protected extractTextWithLineBreaks(element: Element): string {
+  protected extractTextWithLineBreaks(element: Element, collapseInlineWhitespace = false): string {
     const result: string[] = []
     const blockTags = new Set([
       "div",
@@ -1645,39 +1745,59 @@ export class ChatGPTAdapter extends SiteAdapter {
       "article",
     ])
 
-    const walk = (node: Node) => {
+    const trimTrailingInlineSpace = () => {
+      if (!collapseInlineWhitespace || result.length === 0) return
+      result[result.length - 1] = result[result.length - 1].replace(/ +$/, "")
+    }
+
+    const walk = (node: Node, insidePre: boolean) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.textContent || ""
-        result.push(text)
+        const raw = node.textContent || ""
+        if (collapseInlineWhitespace && !insidePre) {
+          let collapsed = raw.replace(/\s+/g, " ")
+          const prev = result[result.length - 1]
+          if (!prev || prev.endsWith(" ") || prev.endsWith("\n")) {
+            collapsed = collapsed.replace(/^ /, "")
+          }
+          if (collapsed) {
+            result.push(collapsed)
+          }
+        } else {
+          result.push(raw)
+        }
       } else if (node.nodeType === Node.ELEMENT_NODE) {
         const el = node as Element
         const tag = el.tagName.toLowerCase()
 
-        // 跳过 .sr-only 元素
+        // 跳过 .sr-only 与非正文复制元素
         if (this.shouldSkipElement(el)) return
 
         // <br> 直接换行
         if (tag === "br") {
+          if (!insidePre) trimTrailingInlineSpace()
           result.push("\n")
           return
         }
 
+        const nextInsidePre = insidePre || tag === "pre" || tag === "code"
+
         // 遍历子节点
         for (const child of el.childNodes) {
-          walk(child)
+          walk(child, nextInsidePre)
         }
 
         // 块级元素结束后加换行
         if (blockTags.has(tag) && result.length > 0) {
+          if (!nextInsidePre) trimTrailingInlineSpace()
           const lastChar = result[result.length - 1]
-          if (!lastChar.endsWith("\n")) {
+          if (lastChar && !lastChar.endsWith("\n")) {
             result.push("\n")
           }
         }
       }
     }
 
-    walk(element)
+    walk(element, false)
     return result
       .join("")
       .replace(/\n{3,}/g, "\n\n")
@@ -1738,8 +1858,9 @@ export class ChatGPTAdapter extends SiteAdapter {
         : null
 
     // 会话页统一优先走 conversations 接口拿全量历史（markdown 源文本，公式/代码
-    // 零损耗，无需滚动分页）；接口不可用或无法证明历史完整时回退滚动收集
-    const apiCid = this.isUserConversationPage() ? this.getSessionId() : ""
+    // 零损耗，无需滚动分页）；接口不可用或无法证明历史完整时回退滚动收集。
+    // Dots 对话（/dots/<id>）不是标准 conversations 接口会话，直接走 DOM 导出。
+    const apiCid = this.isStandardConversationApiPage() ? this.getSessionId() : ""
     const apiMessages = apiCid
       ? await this.collectApiExportMessageSnapshots(apiCid, exportAssetCollector)
       : null
@@ -2026,14 +2147,15 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   /**
    * 会话页可走 conversations 接口导出全量历史（接口与 DOM 世代无关，新老版本
-   * 均可用），无需 DOM 预加载；其余页面（首页等）维持导出前的滚顶预加载。
+   * 均可用），无需 DOM 预加载；其余页面（首页、Dots 等）维持导出前的滚顶预加载。
    */
   canSkipExportHistoryPreload(): boolean {
-    return super.canSkipExportHistoryPreload() && this.isUserConversationPage()
+    return super.canSkipExportHistoryPreload() && this.isStandardConversationApiPage()
   }
 
   /**
-   * turn 的稳定 ID：旧结构为 data-turn-id / data-turn-id-container，新结构为 data-turn-key。
+   * turn 的稳定 ID：旧结构为 data-turn-id / data-turn-id-container，新结构为 data-turn-key，
+   * Dots 消息行为 article.message-row[data-message-id]。
    * 传入的可能是 resolveExportTurnElement 解析后的内层挂载节点（data-content-search-turn-key
    * 与外层 data-turn-key 值不同），必须回溯到外层 shell 取 canonical id，
    * 否则导出采集的"已收集 id 集合"与"shell 缺失检测"会对不上，导致重复补抓与快照串键。
@@ -2045,12 +2167,16 @@ export class ChatGPTAdapter extends SiteAdapter {
       turn.getAttribute("data-turn-key") ||
       ""
     if (direct) return direct
+    // [CHATGPT-DOTS]: Dots 消息行以 article.message-row[data-message-id] 作为 turn 容器
+    if (turn.matches("article.message-row[data-message-id]")) {
+      return turn.getAttribute("data-message-id") || ""
+    }
     // [CHATGPT-TURN-KEY]: 内层挂载节点回溯外层 shell
     const outer = turn.closest("[data-turn-key]")
     return outer?.getAttribute("data-turn-key") || ""
   }
 
-  /** 消息单元的角色：旧结构读 data-message-author-role，新结构读 unit-key 的 :user/:assistant 后缀。 */
+  /** 消息单元的角色：旧结构读 data-message-author-role，新结构读 unit-key，Dots 读 article.message-row。 */
   private getChatGPTMessageRole(message: Element): "user" | "assistant" | null {
     const authorRole = message.getAttribute("data-message-author-role")
     if (authorRole === "user" || authorRole === "assistant") return authorRole
@@ -2058,6 +2184,20 @@ export class ChatGPTAdapter extends SiteAdapter {
     const unitKey = message.getAttribute("data-content-search-unit-key") || ""
     if (unitKey.endsWith(":user")) return "user"
     if (unitKey.endsWith(":assistant")) return "assistant"
+    // [CHATGPT-DOTS]: Orbit/Calpico 消息行通过 .self / data-dot-message / .assistant 区分发送方
+    const dotsRow = message.closest("article.message-row")
+    if (dotsRow) {
+      if (
+        dotsRow.getAttribute("data-dot-message") === "true" ||
+        dotsRow.classList.contains("assistant")
+      ) {
+        return "assistant"
+      }
+      if (dotsRow.classList.contains("self")) {
+        return "user"
+      }
+      return "assistant"
+    }
     return null
   }
 
@@ -2608,6 +2748,23 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   /**
+   * ChatGPT 新版/Dots 代码块直接以 [data-code-block="true"] 内的块级 <code data-language="..."> 渲染
+   * （外层无 <pre>），htmlToMarkdown 会误判为行内代码；导出前补包 <pre> 并补全 language-* 类名。
+   */
+  private normalizeChatGPTCodeBlocksForExport(root: HTMLElement): void {
+    root.querySelectorAll('[data-code-block="true"] code').forEach((codeEl) => {
+      if (codeEl.closest("pre")) return
+      const lang = codeEl.getAttribute("data-language")?.trim()
+      if (lang && !codeEl.className.includes("language-")) {
+        codeEl.classList.add(`language-${lang}`)
+      }
+      const pre = root.ownerDocument.createElement("pre")
+      codeEl.parentNode?.insertBefore(pre, codeEl)
+      pre.appendChild(codeEl)
+    })
+  }
+
+  /**
    * 用于实时 DOM 的助手回复提取（避免与 extractAssistantResponseText 的快照分支互相递归）。
    */
   private extractAssistantResponseTextFromLiveDom(element: Element): string {
@@ -2618,6 +2775,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     clone
       .querySelectorAll(this.config.sitePrivateSelectors.exportCleanup)
       .forEach((node) => node.remove())
+    this.normalizeChatGPTCodeBlocksForExport(clone)
 
     const markdown = htmlToMarkdown(clone).trim()
     if (markdown) return markdown
@@ -3077,14 +3235,15 @@ export class ChatGPTAdapter extends SiteAdapter {
             } else {
               // 回退：获取整个 assistant 的文本，但排除可能的标题
               const clone = assistant.cloneNode(true) as Element
-              // 移除可能的发言人标签
-              const srOnly = clone.querySelectorAll(
+              // 移除可能的发言人标签与非正文 UI 节点
+              const excluded = clone.querySelectorAll(
                 [
                   this.config.sitePrivateSelectors.srOnly,
                   this.config.sitePrivateSelectors.srOnlyFallback,
+                  '[data-markdown-copy="exclude"]',
                 ].join(", "),
               )
-              srOnly.forEach((el) => el.remove())
+              excluded.forEach((el) => el.remove())
               totalText += clone.textContent || ""
             }
           }

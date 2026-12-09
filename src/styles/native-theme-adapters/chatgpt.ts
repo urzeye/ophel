@@ -72,18 +72,92 @@ export const CHATGPT_THEME_TOGGLE_STYLE_ID = "gh-chatgpt-theme-toggle"
 
 export const getChatgptThemeToggleCss = (): string => `
 html[data-theme="dark"],
-html[data-theme="dark"] [data-theme="dark"]:not(plasmo-csui):not(#ophel-userscript-root) {
+html[data-theme="dark"] [data-theme="dark"]:not(plasmo-csui):not(#ophel-userscript-root),
+html[data-theme="dark"] .messaging-root {
   --theme-variant: dark;
   --lightningcss-light: ;
   --lightningcss-dark: initial;
   color-scheme: dark;
 }
 html[data-theme="light"],
-html[data-theme="light"] [data-theme="light"]:not(plasmo-csui):not(#ophel-userscript-root) {
+html[data-theme="light"] [data-theme="light"]:not(plasmo-csui):not(#ophel-userscript-root),
+html[data-theme="light"] .messaging-root {
   --theme-variant: light;
   --lightningcss-light: initial;
   --lightningcss-dark: ;
   color-scheme: light;
+}
+/* ChatGPT Dots (/dots/*) 由 React 将初始主题的 RGB 色值写死在 .messaging-root 与外层包裹节点的
+ * 内联 style 中；即时切换主题时用 !important 重新绑定到 App-Shell 实时主题变量，避免白底黑字与半切换撕裂。 */
+html[data-theme="dark"] .messaging-root,
+html[data-theme="dark"] main[data-app-shell-main-surface] [style*="--color-background-primary"] {
+  --color-background-primary: var(--color-surface, #181818) !important;
+  --color-background-secondary: var(--app-color-background-elevated-primary, #212121) !important;
+  --color-background-tertiary: var(--app-color-background-surface-under, #131313) !important;
+  --color-background-inverse: var(--app-color-text-foreground, #dfdfdf) !important;
+  --color-background-info: var(--app-color-background-accent-active, #00284d) !important;
+  --color-background-danger: color-mix(in srgb, var(--red-300, #ff6764) 14%, transparent) !important;
+  --color-background-success: color-mix(in srgb, var(--green-300, #40c977) 14%, var(--color-surface, #181818)) !important;
+  --color-background-warning: color-mix(in srgb, var(--orange-500, #e25507) 16%, var(--color-surface, #181818)) !important;
+  --color-background-disabled: var(--app-color-background-elevated-secondary-opaque, #212121) !important;
+  --color-text-primary: var(--app-color-text-foreground, #dfdfdf) !important;
+  --color-text-secondary: var(--app-color-text-secondary, var(--gray-700, #afafaf)) !important;
+  --color-text-tertiary: var(--app-color-text-foreground-tertiary, var(--gray-600, #8f8f8f)) !important;
+  --color-text-inverse: var(--app-color-text-button-primary, #0d0d0d) !important;
+  --color-text-ghost: var(--app-color-text-foreground-tertiary, var(--gray-600, #8f8f8f)) !important;
+  --color-text-info: var(--blue-300, #339cff) !important;
+  --color-text-danger: var(--red-300, #ff6764) !important;
+  --color-text-success: var(--green-300, #40c977) !important;
+  --color-text-warning: var(--yellow-400, #ffc300) !important;
+  --color-text-disabled: var(--app-color-text-foreground-tertiary, var(--gray-600, #8f8f8f)) !important;
+  --color-border-primary: var(--app-color-border-heavy, rgba(255, 255, 255, 0.15)) !important;
+  --color-border-secondary: var(--app-color-border, rgba(255, 255, 255, 0.1)) !important;
+  --color-border-tertiary: var(--app-color-border-light, rgba(255, 255, 255, 0.08)) !important;
+  --color-border-inverse: var(--app-color-text-foreground, #dfdfdf) !important;
+  --color-border-disabled: var(--app-color-border, rgba(255, 255, 255, 0.12)) !important;
+  --color-ring-primary: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --color-ring-secondary: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --color-ring-inverse: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --color-ring-info: var(--color-ring-accent, var(--app-color-text-accent, #339cff)) !important;
+  --shadow-hairline: rgba(255, 255, 255, 0.12) 0px 0px 0px 0.5px !important;
+  --shadow-sm: rgba(0, 0, 0, 0.35) 0px 1px 2px -1px !important;
+  --shadow-md: rgba(0, 0, 0, 0.4) 0px 2px 4px -1px !important;
+  --shadow-lg: rgba(0, 0, 0, 0.45) 0px 4px 8px -2px !important;
+}
+html[data-theme="light"] .messaging-root,
+html[data-theme="light"] main[data-app-shell-main-surface] [style*="--color-background-primary"] {
+  --color-background-primary: var(--color-surface, #fcfcfc) !important;
+  --color-background-secondary: var(--app-color-background-elevated-primary, #ffffff) !important;
+  --color-background-tertiary: var(--app-color-background-surface-under, #fcfcfc) !important;
+  --color-background-inverse: var(--app-color-text-foreground, #0d0d0d) !important;
+  --color-background-info: var(--app-color-background-accent-active, #fbe8db) !important;
+  --color-background-danger: color-mix(in srgb, var(--red-400, #fa423e) 8%, transparent) !important;
+  --color-background-success: color-mix(in srgb, var(--green-500, #00a240) 12%, var(--color-surface, #fcfcfc)) !important;
+  --color-background-warning: color-mix(in srgb, var(--orange-500, #e25507) 12%, var(--color-surface, #fcfcfc)) !important;
+  --color-background-disabled: var(--app-color-background-elevated-secondary-opaque, #f3f3f3) !important;
+  --color-text-primary: var(--app-color-text-foreground, #0d0d0d) !important;
+  --color-text-secondary: var(--app-color-text-secondary, var(--gray-500, #5d5d5d)) !important;
+  --color-text-tertiary: var(--app-color-text-foreground-tertiary, #8f8f8f) !important;
+  --color-text-inverse: var(--app-color-text-button-primary, #ffffff) !important;
+  --color-text-ghost: var(--app-color-text-foreground-tertiary, #8f8f8f) !important;
+  --color-text-info: var(--blue-500, #0169cc) !important;
+  --color-text-danger: var(--red-400, #fa423e) !important;
+  --color-text-success: var(--green-500, #00a240) !important;
+  --color-text-warning: #923b0f !important;
+  --color-text-disabled: var(--app-color-text-foreground-tertiary, #8f8f8f) !important;
+  --color-border-primary: var(--app-color-border-heavy, rgba(0, 0, 0, 0.15)) !important;
+  --color-border-secondary: var(--app-color-border, rgba(0, 0, 0, 0.1)) !important;
+  --color-border-tertiary: var(--app-color-border-light, rgba(0, 0, 0, 0.1)) !important;
+  --color-border-inverse: var(--app-color-text-foreground, #0d0d0d) !important;
+  --color-border-disabled: var(--app-color-border, rgba(0, 0, 0, 0.15)) !important;
+  --color-ring-primary: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --color-ring-secondary: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --color-ring-inverse: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --color-ring-info: var(--color-ring-accent, var(--app-color-text-accent, #87401d)) !important;
+  --shadow-hairline: rgba(0, 0, 0, 0.1) 0px 0px 0px 0.5px !important;
+  --shadow-sm: rgba(0, 0, 0, 0.08) 0px 1px 2px -1px !important;
+  --shadow-md: rgba(0, 0, 0, 0.08) 0px 2px 4px -1px !important;
+  --shadow-lg: rgba(0, 0, 0, 0.1) 0px 4px 8px -2px !important;
 }
 `
 

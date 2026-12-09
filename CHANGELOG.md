@@ -12,6 +12,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🚀 New Features
 
 - **Mi Browser extension support** — Ophel now runs on Mi Browser for phones and tablets with responsive popup layouts, touch-friendly controls, and tab-based permission authorization. (#1108)
+- **ChatGPT Dots support** — Added outline extraction, scroll navigation, inline bookmarks, Page Width, Smart Avoidance, Zen Mode, host theme sync, and conversation export for ChatGPT Dots chat pages. (#1113)
 
 ### 🐛 Bug Fixes
 
