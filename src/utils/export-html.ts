@@ -25,6 +25,14 @@ export { EXPORT_HTML_CSS, getExportHtmlCss }
 
 export const HTML_FILE_EXT = "html"
 
+const SAFE_HTTP_URL_PATTERN = /^https?:\/\/[^\s"'<>]+$/i
+
+function getSafeExternalUrl(value: string | undefined): string {
+  if (!value) return ""
+  const trimmed = value.trim()
+  return SAFE_HTTP_URL_PATTERN.test(trimmed) ? trimmed : ""
+}
+
 const escapeHtml = (value: string): string =>
   value
     .replace(/&/g, "&amp;")
@@ -902,11 +910,45 @@ function getExportHtmlJs(): string {
   var lastVisibleActiveLink = null;
   var activeFlashTarget = null;
   var activeFlashTimer = 0;
+  var scrollLockEntry = null;
+  var scrollLockTimer = 0;
 
   function prefersReducedMotion() {
     return Boolean(
       window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
+  }
+
+  function clearScrollLock() {
+    scrollLockEntry = null;
+    if (scrollLockTimer) {
+      clearTimeout(scrollLockTimer);
+      scrollLockTimer = 0;
+    }
+  }
+
+  function lockScrollToEntry(entry) {
+    clearScrollLock();
+    if (!entry) return;
+    scrollLockEntry = entry;
+    scrollLockTimer = setTimeout(function () {
+      scrollLockEntry = null;
+      scrollLockTimer = 0;
+    }, 900);
+  }
+
+  function syncTocScrollFade() {
+    if (!tocScroll) return;
+    var maxTop = tocScroll.scrollHeight - tocScroll.clientHeight;
+    if (maxTop <= 2) {
+      tocScroll.removeAttribute("data-fade-top");
+      tocScroll.removeAttribute("data-fade-bottom");
+      return;
+    }
+    if (tocScroll.scrollTop > 4) tocScroll.setAttribute("data-fade-top", "true");
+    else tocScroll.removeAttribute("data-fade-top");
+    if (tocScroll.scrollTop < maxTop - 4) tocScroll.setAttribute("data-fade-bottom", "true");
+    else tocScroll.removeAttribute("data-fade-bottom");
   }
 
   function setGroupCollapsed(group, collapsed) {
@@ -1024,6 +1066,12 @@ function getExportHtmlJs(): string {
 
     if (tocEntries.length === 0) return;
 
+    if (scrollLockEntry) {
+      applyActiveEntry(scrollLockEntry);
+      syncTocScrollFade();
+      return;
+    }
+
     var activeOffset = window.innerWidth < DESKTOP_BP ? 96 : 64;
     var atBottom =
       window.scrollY > 0 && window.innerHeight + window.scrollY >= docEl.scrollHeight - 24;
@@ -1044,6 +1092,7 @@ function getExportHtmlJs(): string {
     }
 
     applyActiveEntry(activeEntry);
+    syncTocScrollFade();
   }
 
   var scrollRaf = 0;
@@ -1055,8 +1104,36 @@ function getExportHtmlJs(): string {
     });
   }
 
+  var tocFadeRaf = 0;
+  function scheduleTocFadeSync() {
+    if (tocFadeRaf) return;
+    tocFadeRaf = window.requestAnimationFrame(function () {
+      tocFadeRaf = 0;
+      syncTocScrollFade();
+    });
+  }
+
   window.addEventListener("scroll", scheduleScrollUpdate, { passive: true });
   window.addEventListener("resize", scheduleScrollUpdate, { passive: true });
+  window.addEventListener("wheel", clearScrollLock, { passive: true });
+  window.addEventListener("touchstart", clearScrollLock, { passive: true });
+  window.addEventListener("keydown", function (event) {
+    if (
+      scrollLockEntry &&
+      (event.key === "ArrowDown" ||
+        event.key === "ArrowUp" ||
+        event.key === "PageDown" ||
+        event.key === "PageUp" ||
+        event.key === "Home" ||
+        event.key === "End" ||
+        event.key === " ")
+    ) {
+      clearScrollLock();
+    }
+  });
+  if (tocScroll) {
+    tocScroll.addEventListener("scroll", scheduleTocFadeSync, { passive: true });
+  }
 
   // ---------- 4. 移动端目录抽屉（焦点陷阱 + Esc + 滚动锁 + 宽屏复位） ----------
   var drawerOpen = false;
@@ -1080,10 +1157,13 @@ function getExportHtmlJs(): string {
     if (!toc || window.innerWidth >= DESKTOP_BP) return;
     drawerOpen = true;
     toc.classList.add("is-open");
+    toc.setAttribute("role", "dialog");
+    toc.setAttribute("aria-modal", "true");
     if (tocBackdrop) tocBackdrop.hidden = false;
     if (tocOpenBtn) tocOpenBtn.setAttribute("aria-expanded", "true");
     docEl.classList.add("is-toc-open");
     document.body.classList.add("is-toc-open");
+    syncTocScrollFade();
     var focusTarget = tocCloseBtn || getDrawerFocusable()[0];
     if (focusTarget) focusTarget.focus();
   }
@@ -1092,6 +1172,8 @@ function getExportHtmlJs(): string {
     if (!drawerOpen || !toc) return;
     drawerOpen = false;
     toc.classList.remove("is-open");
+    toc.removeAttribute("role");
+    toc.removeAttribute("aria-modal");
     if (tocBackdrop) tocBackdrop.hidden = true;
     if (tocOpenBtn) tocOpenBtn.setAttribute("aria-expanded", "false");
     docEl.classList.remove("is-toc-open");
@@ -1170,6 +1252,7 @@ function getExportHtmlJs(): string {
                 : tocCount.getAttribute("data-count-all");
             if (countVal !== null) tocCount.textContent = countVal;
           }
+          clearScrollLock();
           updateScrollState();
         });
       })(filterButtons[f]);
@@ -1183,6 +1266,7 @@ function getExportHtmlJs(): string {
           setGroupCollapsed(collapsibleGroups[i], nextCollapsed);
         }
         syncFoldAllButton();
+        clearScrollLock();
         updateScrollState();
       });
     }
@@ -1196,6 +1280,7 @@ function getExportHtmlJs(): string {
           var isCollapsed = group.getAttribute("data-collapsed") === "true";
           setGroupCollapsed(group, !isCollapsed);
           syncFoldAllButton();
+          clearScrollLock();
           updateScrollState();
         }
         return;
@@ -1209,6 +1294,18 @@ function getExportHtmlJs(): string {
 
       event.preventDefault();
       if (drawerOpen) closeDrawer(false);
+
+      var clickedEntry = null;
+      for (var i = 0; i < tocEntries.length; i++) {
+        if (tocEntries[i].link === link) {
+          clickedEntry = tocEntries[i];
+          break;
+        }
+      }
+      if (clickedEntry) {
+        lockScrollToEntry(clickedEntry);
+        applyActiveEntry(clickedEntry);
+      }
 
       var reduced = prefersReducedMotion();
       dest.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
@@ -1231,19 +1328,41 @@ function getExportHtmlJs(): string {
       } catch (err) {
         /* file:// 等受限环境下忽略历史 API 异常 */
       }
-
-      for (var i = 0; i < tocEntries.length; i++) {
-        if (tocEntries[i].link === link) {
-          applyActiveEntry(tocEntries[i]);
-          break;
-        }
-      }
     });
 
+    function syncHashTarget() {
+      var rawHash = window.location.hash ? window.location.hash.slice(1) : "";
+      if (!rawHash) return;
+      var decodedId = rawHash;
+      try {
+        decodedId = decodeURIComponent(rawHash);
+      } catch (err) {
+        /* 保留原始 hash */
+      }
+      for (var i = 0; i < tocEntries.length; i++) {
+        var entry = tocEntries[i];
+        if (entry.targetId !== decodedId) continue;
+        if (entry.groupEl && entry.groupEl.getAttribute("data-collapsed") === "true") {
+          setGroupCollapsed(entry.groupEl, false);
+          syncFoldAllButton();
+        }
+        lockScrollToEntry(entry);
+        applyActiveEntry(entry);
+        syncTocScrollFade();
+        break;
+      }
+    }
+
+    window.addEventListener("hashchange", syncHashTarget);
     syncFoldAllButton();
+    syncHashTarget();
   }
 
   updateScrollState();
+  syncTocScrollFade();
+  window.requestAnimationFrame(function () {
+    docEl.classList.add("gh-ready");
+  });
 })();`
 }
 
@@ -1285,8 +1404,16 @@ function formatMessageHtml(
 export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]): string {
   const lang = escapeHtml(getCurrentLang() || "en")
   const title = escapeHtml(metadata.title)
-  const time = escapeHtml(metadata.exportTime)
-  const source = escapeHtml(metadata.source)
+  const rawTime = metadata.exportTime?.trim() || ""
+  const rawSource = metadata.source?.trim() || ""
+  const time = escapeHtml(rawTime)
+  const source = escapeHtml(rawSource)
+  const safeSourceUrl = getSafeExternalUrl(metadata.url)
+  const hideMetaDot = !rawTime || !rawSource
+  const sourceNodeHtml =
+    rawSource && safeSourceUrl
+      ? `<a class="gh-doc-source" href="${escapeHtml(safeSourceUrl)}" target="_blank" rel="noopener noreferrer">${source}</a>`
+      : `<span class="gh-doc-source">${source}</span>`
   const normalizedMessages = normalizeExportMessages(messages)
 
   const orphanHeadings: OutlineHeading[] = []
@@ -1388,16 +1515,15 @@ ${topbarHtml}${readerToolsHtml ? `\n${readerToolsHtml}` : ""}
       <h1>${title}</h1>
       <div class="gh-doc-meta">
         <span class="gh-doc-time">${time}</span>
-        <span class="gh-meta-dot" aria-hidden="true">·</span>
-        <span class="gh-doc-source">${source}</span>
+        <span class="gh-meta-dot" aria-hidden="true"${hideMetaDot ? ' data-empty="true"' : ""}>·</span>
+        ${sourceNodeHtml}
       </div>
     </header>
     <section class="gh-conversation">
 ${messagesHtml}
     </section>
     <footer class="gh-doc-footer">
-      <span>Ophel Atlas</span>
-      <span>${time}</span>
+      <span>Ophel Atlas</span>${rawTime ? `\n      <span>${time}</span>` : ""}
     </footer>
   </main>${tocHtml}
 </div>${tocBackdropHtml}
