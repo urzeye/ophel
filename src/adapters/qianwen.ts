@@ -7,6 +7,16 @@
  * - 对话列表使用“当前可见项 + 快照缓存”兼容 react-window 虚拟列表
  */
 import { SITE_IDS } from "~constants"
+import {
+  QIANWEN_HIGHLIGHTER_THEME_KEY,
+  QIANWEN_THEME_BRIDGE_ATTR,
+  QIANWEN_THEME_COOKIE_NAME,
+  QIANWEN_THEME_EVENT,
+  QIANWEN_THEME_REQUEST_ATTR,
+  QIANWEN_THEME_RESULT_ATTR,
+  QIANWEN_THEME_STORAGE_KEY,
+  type QianwenNativeThemeMode,
+} from "~core/qianwen-theme-bridge"
 import { qianwenNativeThemeCss } from "~styles/native-theme-adapters/qianwen"
 import {
   extractExportExtension,
@@ -23,7 +33,6 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
-import { runAfterThemeTransition } from "~utils/theme-transition"
 
 import {
   SiteAdapter,
@@ -40,7 +49,7 @@ import { QIANWEN_CONFIG, QIANWEN_CONFIG_VERSION, type QianwenSiteConfig } from "
 
 const CHAT_PATH_PATTERN = /\/chat\/([a-f0-9]+)/i
 const GROUP_PATH_PATTERN = /\/group\/([a-f0-9]+)/i
-const THEME_STORAGE_KEY = "tongyi-theme-preference"
+const THEME_COOKIE_MAX_AGE = 365 * 24 * 60 * 60
 const CID_STORAGE_KEY = "qianwen-uniq-id"
 const MODEL_EXPANDED_KEY = "model-select-expanded"
 const ATTACHMENT_SOURCE_ATTRS = [
@@ -635,30 +644,104 @@ export class QianwenAdapter extends SiteAdapter {
 
   // ==================== 主题 / 模型 / 生成状态 ====================
 
-  async toggleTheme(targetMode: "light" | "dark"): Promise<boolean> {
+  acceptsSystemThemePreference(): boolean {
+    return true
+  }
+
+  getHostThemeCookieName(): string {
+    return QIANWEN_THEME_COOKIE_NAME
+  }
+
+  detectHostThemeMode(): "light" | "dark" | null {
+    const root = typeof document !== "undefined" ? document.documentElement : null
+    const val = root?.getAttribute("data-theme-actual") || root?.getAttribute("data-theme")
+    return val === "dark" || val === "light" ? val : null
+  }
+
+  detectHostThemePreference(): "light" | "dark" | "system" | null {
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, targetMode)
+      const raw =
+        localStorage.getItem(QIANWEN_THEME_STORAGE_KEY) ||
+        this.getCookieValue(QIANWEN_THEME_COOKIE_NAME)
+      if (raw === "light" || raw === "dark") return raw
+      return raw === "auto" ? "system" : null
+    } catch {
+      return null
+    }
+  }
+
+  async toggleTheme(targetMode: "light" | "dark" | "system"): Promise<boolean> {
+    try {
+      const nativeMode: QianwenNativeThemeMode = targetMode === "system" ? "auto" : targetMode
+      if (this.applyThemeViaMainBridge(nativeMode)) return true
+
+      // 桥未就绪（冷启动早于 React 挂载等）时兜底写入存储、Cookie 与 DOM
+      const actualMode: "light" | "dark" =
+        targetMode === "system"
+          ? window.matchMedia?.("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light"
+          : targetMode
+      const changed =
+        localStorage.getItem(QIANWEN_THEME_STORAGE_KEY) !== nativeMode ||
+        this.detectHostThemeMode() !== actualMode
+
+      localStorage.setItem(QIANWEN_THEME_STORAGE_KEY, nativeMode)
+      if (changed) {
+        localStorage.setItem(QIANWEN_HIGHLIGHTER_THEME_KEY, String(actualMode === "dark"))
+      }
+      const hostname = window.location?.hostname || ""
+      const domainAttr =
+        hostname === "qianwen.com" || hostname.endsWith(".qianwen.com")
+          ? "; domain=qianwen.com"
+          : ""
+      document.cookie = `${QIANWEN_THEME_COOKIE_NAME}=${encodeURIComponent(nativeMode)}; max-age=${THEME_COOKIE_MAX_AGE}; path=/${domainAttr}; SameSite=Lax`
 
       const html = document.documentElement
-      html.setAttribute("data-theme", targetMode)
-      html.setAttribute("color-scheme-lock", targetMode)
-      html.style.colorScheme = targetMode
-
-      runAfterThemeTransition(() => {
-        window.dispatchEvent(
-          new StorageEvent("storage", {
-            key: THEME_STORAGE_KEY,
-            newValue: targetMode,
-            storageArea: localStorage,
-          }),
-        )
-      }, `storage:${THEME_STORAGE_KEY}`)
-
+      html.setAttribute("data-theme", actualMode)
+      html.setAttribute("data-theme-actual", actualMode)
+      html.setAttribute("color-scheme-lock", actualMode)
+      html.style.colorScheme = actualMode
+      document.body?.style.setProperty(
+        "--background-primary",
+        actualMode === "dark" ? "rgb(34, 34, 34)" : "rgb(255, 255, 255)",
+      )
       return true
     } catch (error) {
       console.error("[QianwenAdapter] toggleTheme error:", error)
       return false
     }
+  }
+
+  private applyThemeViaMainBridge(nativeMode: QianwenNativeThemeMode): boolean {
+    const html = typeof document !== "undefined" ? document.documentElement : null
+    if (!html || !html.hasAttribute(QIANWEN_THEME_BRIDGE_ATTR)) return false
+
+    html.setAttribute(QIANWEN_THEME_REQUEST_ATTR, nativeMode)
+    html.removeAttribute(QIANWEN_THEME_RESULT_ATTR)
+    try {
+      document.dispatchEvent(new Event(QIANWEN_THEME_EVENT))
+      return html.getAttribute(QIANWEN_THEME_RESULT_ATTR) === "1"
+    } finally {
+      html.removeAttribute(QIANWEN_THEME_REQUEST_ATTR)
+      html.removeAttribute(QIANWEN_THEME_RESULT_ATTR)
+    }
+  }
+
+  private getCookieValue(name: string): string | null {
+    if (typeof document === "undefined" || !document.cookie) return null
+    const prefix = `${name}=`
+    for (const part of document.cookie.split(";")) {
+      const trimmed = part.trim()
+      if (!trimmed.startsWith(prefix)) continue
+      const raw = trimmed.slice(prefix.length)
+      try {
+        return decodeURIComponent(raw)
+      } catch {
+        return raw
+      }
+    }
+    return null
   }
 
   getModelName(): string | null {

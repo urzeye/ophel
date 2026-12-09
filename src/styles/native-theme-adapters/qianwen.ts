@@ -25,7 +25,9 @@ body {
     --color-qk-link-border: var(--gh-primary) !important;
 }
 
-.bg-pc-sidebar {
+/* 仅在宿主页与 Ophel 明暗模式一致时覆盖侧栏背景，避免异步切换窗口或异常状态下出现白底白字/黑底黑字 */
+html[data-theme="dark"] body[data-gh-mode="dark"] .bg-pc-sidebar,
+html:not([data-theme="dark"]) body:not([data-gh-mode="dark"]) .bg-pc-sidebar {
     background-color: var(--color-canvas-subtle) !important;
 }
 

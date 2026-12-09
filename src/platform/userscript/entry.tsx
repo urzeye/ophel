@@ -5,6 +5,10 @@ import type { SiteAdapter } from "~adapters/base"
 import { SYNC_TARGET_HINT_STORAGE_KEY } from "~constants/storage-keys"
 import { BACKUP_EXCLUDED_STORAGE_KEYS, BACKUP_USER_DATA_STORAGE_KEYS } from "~core/backup-codec"
 import { startPageUrlChangeBroadcaster } from "~core/page-url-change-broadcaster"
+import {
+  installQianwenThemeBridge,
+  type QianwenThemeBridgeWindow,
+} from "~core/qianwen-theme-bridge"
 import { applyOphelPlatformFontClass } from "~utils/font"
 import { GUIDANCE_IDS, guidanceStorageKey } from "~utils/guidance"
 import { matchesHiddenPath } from "~utils/hidden-paths"
@@ -212,6 +216,7 @@ primeUserscriptLocales(getInitialUserscriptLanguage())
 declare function GM_getValue<T>(key: string, defaultValue?: T): T
 declare function GM_setValue(key: string, value: unknown): void
 declare function GM_deleteValue(key: string): void
+declare const unsafeWindow: Window | undefined
 
 if (typeof chrome === "undefined" || !chrome.storage) {
   // 创建 chrome.storage.local polyfill
@@ -390,6 +395,11 @@ if (!shouldRun) {
   injectGeminiCanvasCodeBridge()
   injectYuanbaoMonacoWrap()
   injectChatGptCmBatchMount()
+  if (location.hostname === "www.qianwen.com" || location.hostname === "qianwen.com") {
+    const pageWin =
+      typeof unsafeWindow !== "undefined" && unsafeWindow !== window ? unsafeWindow : window
+    installQianwenThemeBridge(pageWin as QianwenThemeBridgeWindow)
+  }
 
   // 启动：document-start 时 DOM 未就绪，需等待
   // injectScrollLock() 已在上方同步执行，后续初始化延迟到 DOM 就绪
