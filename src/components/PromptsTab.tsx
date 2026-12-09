@@ -503,7 +503,7 @@ const CHAIN_EDITOR_PORTAL_STYLES = `
   height: 22px;
   border-radius: 6px;
   background: var(--gh-primary, #4285f4);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -848,7 +848,7 @@ button.gh-chain-variable-chip:focus-visible {
   height: 22px;
   border-radius: 6px;
   background: var(--gh-primary, #4285f4);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
   font-size: 11px;
   font-weight: 700;
   display: inline-flex;
@@ -2220,7 +2220,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
 
     const handleEscapeForPromptDialogs = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) {
         return
       }
 
@@ -3059,6 +3059,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       prompt={previewModal.prompt}
       previewRef={modalPreviewRef}
       onClose={closePreviewModal}
+      onCopy={(previewPrompt, e) => handleCopy(previewPrompt.content, e)}
+      onEdit={(previewPrompt) => {
+        closePreviewModal()
+        openEditModal(previewPrompt)
+      }}
       currentPlatformId={currentPlatform?.id}
     />
   )
@@ -3695,6 +3700,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         <ConfirmDialog
           title={confirmState.title}
           message={confirmState.message}
+          confirmText={t("delete")}
           danger
           closeOnOverlayClick={false}
           onConfirm={() => {
