@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.9][1.3.9] - 2026-12-10
+
 ### 🚀 新增功能
 
 - **小米浏览器扩展支持** — 支持在小米浏览器手机和平板端安装使用，适配移动端弹窗布局与触控热区，并支持在新标签页完成权限授权。 (#1108)
@@ -1814,6 +1818,7 @@
 
 ---
 
+[1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
 [1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
 [1.3.7]: https://github.com/urzeye/ophel/releases/tag/v1.3.7
 [1.3.6]: https://github.com/urzeye/ophel/releases/tag/v1.3.6
