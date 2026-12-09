@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 100 100">
+  <defs>
+    <linearGradient id="ophel-disc" x1="0.82" y1="0.10" x2="0.18" y2="0.90">
+      <stop offset="0" stop-color="#D392F9"/>
+      <stop offset="0.34" stop-color="#9C60F2"/>
+      <stop offset="0.70" stop-color="#6D37E0"/>
+      <stop offset="1" stop-color="#5321C7"/>
+    </linearGradient>
+    <radialGradient id="ophel-disc-sheen" cx="0.72" cy="0.22" r="0.52">
+      <stop offset="0" stop-color="#F0B5FF" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#C882FA" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#9C60F2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ophel-eye-shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.76" stop-color="#3B1494" stop-opacity="0.34"/>
+      <stop offset="0.92" stop-color="#3B1494" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#3B1494" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ophel-iris" x1="0.22" y1="0.18" x2="0.78" y2="0.86">
+      <stop offset="0" stop-color="#A667FA"/>
+      <stop offset="0.52" stop-color="#854AF2"/>
+      <stop offset="1" stop-color="#6B37DF"/>
+    </linearGradient>
+    <radialGradient id="ophel-pupil" cx="0.42" cy="0.38" r="0.68">
+      <stop offset="0" stop-color="#7742D8"/>
+      <stop offset="0.72" stop-color="#6533D1"/>
+      <stop offset="1" stop-color="#5828C8"/>
+    </radialGradient>
+    <linearGradient id="ophel-sg-0" gradientUnits="userSpaceOnUse" x1="31.89" y1="42.50" x2="38.99" y2="10.30">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-1" gradientUnits="userSpaceOnUse" x1="42.50" y1="31.89" x2="69.89" y2="14.84">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-2" gradientUnits="userSpaceOnUse" x1="57.50" y1="31.89" x2="89.70" y2="38.99">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-3" gradientUnits="userSpaceOnUse" x1="68.11" y1="42.50" x2="85.16" y2="69.89">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-4" gradientUnits="userSpaceOnUse" x1="68.11" y1="57.50" x2="61.01" y2="89.70">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-5" gradientUnits="userSpaceOnUse" x1="57.50" y1="68.11" x2="30.11" y2="85.16">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-6" gradientUnits="userSpaceOnUse" x1="42.50" y1="68.11" x2="10.30" y2="61.01">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-sg-7" gradientUnits="userSpaceOnUse" x1="31.89" y1="57.50" x2="14.84" y2="30.11">
+      <stop offset="0" stop-color="#DFC7FF" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#EAD9FF" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#F0E4FF" stop-opacity="0.50"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-0" gradientUnits="userSpaceOnUse" x1="32.38" y1="41.41" x2="55.29" y2="6.92">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-1" gradientUnits="userSpaceOnUse" x1="43.62" y1="31.47" x2="84.20" y2="23.28">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-2" gradientUnits="userSpaceOnUse" x1="58.59" y1="32.38" x2="93.08" y2="55.29">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-3" gradientUnits="userSpaceOnUse" x1="68.53" y1="43.62" x2="76.72" y2="84.20">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-4" gradientUnits="userSpaceOnUse" x1="67.62" y1="58.59" x2="44.71" y2="93.08">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-5" gradientUnits="userSpaceOnUse" x1="56.38" y1="68.53" x2="15.80" y2="76.72">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-6" gradientUnits="userSpaceOnUse" x1="41.41" y1="67.62" x2="6.92" y2="44.71">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-pg-7" gradientUnits="userSpaceOnUse" x1="31.47" y1="56.38" x2="23.28" y2="15.80">
+      <stop offset="0" stop-color="#E7D1FF" stop-opacity="0.48"/>
+      <stop offset="0.42" stop-color="#F1E4FF" stop-opacity="0.82"/>
+      <stop offset="1" stop-color="#F8F1FF" stop-opacity="0.90"/>
+    </linearGradient>
+    <linearGradient id="ophel-gl-0" gradientUnits="userSpaceOnUse" x1="45.48" y1="15.94" x2="55.00" y2="7.13">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0.32" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="0.72" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.92"/>
+    </linearGradient>
+    <linearGradient id="ophel-gl-2" gradientUnits="userSpaceOnUse" x1="78.28" y1="41.26" x2="88.64" y2="49.86">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0.32" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="0.72" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ophel-gl-4" gradientUnits="userSpaceOnUse" x1="60.24" y1="75.73" x2="52.15" y2="86.67">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0.32" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="0.72" stop-color="#FFFFFF" stop-opacity="0.96"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="ophel-clip">
+      <circle cx="50" cy="50" r="48"/>
+    </clipPath>
+  </defs>
+  <circle cx="50" cy="50" r="48" fill="url(#ophel-disc)"/>
+  <circle cx="50" cy="50" r="48" fill="url(#ophel-disc-sheen)"/>
+  <g clip-path="url(#ophel-clip)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 31.89 42.50 L 32.92 38.90 L 33.15 37.23 L 33.29 35.83 L 33.39 34.55 L 33.48 33.34 L 33.58 32.19 L 33.67 31.07 L 33.78 29.97 L 33.90 28.90 L 34.03 27.84 L 34.18 26.80 L 34.34 25.76 L 34.51 24.74 L 34.70 23.73 L 34.91 22.73 L 35.13 21.73 L 35.36 20.74 L 35.62 19.76 L 35.89 18.79 L 36.17 17.82 L 36.47 16.86 L 36.78 15.90 L 37.11 14.95 L 37.46 14.01 L 37.82 13.07 L 38.20 12.14 L 38.59 11.22 L 38.99 10.30" stroke="url(#ophel-sg-0)" stroke-width="2.85"/>
+    <path d="M 42.50 31.89 L 45.77 30.10 L 47.12 29.11 L 48.21 28.24 L 49.19 27.44 L 50.10 26.69 L 50.98 25.96 L 51.83 25.27 L 52.67 24.60 L 53.50 23.95 L 54.33 23.32 L 55.16 22.71 L 55.99 22.12 L 56.82 21.55 L 57.65 20.99 L 58.49 20.45 L 59.34 19.93 L 60.19 19.42 L 61.04 18.93 L 61.90 18.46 L 62.77 17.99 L 63.64 17.55 L 64.51 17.12 L 65.40 16.70 L 66.28 16.30 L 67.18 15.91 L 68.08 15.54 L 68.98 15.18 L 69.89 14.84" stroke="url(#ophel-sg-1)" stroke-width="2.85"/>
+    <path d="M 57.50 31.89 L 61.10 32.92 L 62.77 33.15 L 64.17 33.29 L 65.45 33.39 L 66.66 33.48 L 67.81 33.58 L 68.93 33.67 L 70.03 33.78 L 71.10 33.90 L 72.16 34.03 L 73.20 34.18 L 74.24 34.34 L 75.26 34.51 L 76.27 34.70 L 77.27 34.91 L 78.27 35.13 L 79.26 35.36 L 80.24 35.62 L 81.21 35.89 L 82.18 36.17 L 83.14 36.47 L 84.10 36.78 L 85.05 37.11 L 85.99 37.46 L 86.93 37.82 L 87.86 38.20 L 88.78 38.59 L 89.70 38.99" stroke="url(#ophel-sg-2)" stroke-width="2.85"/>
+    <path d="M 68.11 42.50 L 69.90 45.77 L 70.89 47.12 L 71.76 48.21 L 72.56 49.19 L 73.31 50.10 L 74.04 50.98 L 74.73 51.83 L 75.40 52.67 L 76.05 53.50 L 76.68 54.33 L 77.29 55.16 L 77.88 55.99 L 78.45 56.82 L 79.01 57.65 L 79.55 58.49 L 80.07 59.34 L 80.58 60.19 L 81.07 61.04 L 81.54 61.90 L 82.01 62.77 L 82.45 63.64 L 82.88 64.51 L 83.30 65.40 L 83.70 66.28 L 84.09 67.18 L 84.46 68.08 L 84.82 68.98 L 85.16 69.89" stroke="url(#ophel-sg-3)" stroke-width="2.85"/>
+    <path d="M 68.11 57.50 L 67.08 61.10 L 66.85 62.77 L 66.71 64.17 L 66.61 65.45 L 66.52 66.66 L 66.42 67.81 L 66.33 68.93 L 66.22 70.03 L 66.10 71.10 L 65.97 72.16 L 65.82 73.20 L 65.66 74.24 L 65.49 75.26 L 65.30 76.27 L 65.09 77.27 L 64.87 78.27 L 64.64 79.26 L 64.38 80.24 L 64.11 81.21 L 63.83 82.18 L 63.53 83.14 L 63.22 84.10 L 62.89 85.05 L 62.54 85.99 L 62.18 86.93 L 61.80 87.86 L 61.41 88.78 L 61.01 89.70" stroke="url(#ophel-sg-4)" stroke-width="2.85"/>
+    <path d="M 57.50 68.11 L 54.23 69.90 L 52.88 70.89 L 51.79 71.76 L 50.81 72.56 L 49.90 73.31 L 49.02 74.04 L 48.17 74.73 L 47.33 75.40 L 46.50 76.05 L 45.67 76.68 L 44.84 77.29 L 44.01 77.88 L 43.18 78.45 L 42.35 79.01 L 41.51 79.55 L 40.66 80.07 L 39.81 80.58 L 38.96 81.07 L 38.10 81.54 L 37.23 82.01 L 36.36 82.45 L 35.49 82.88 L 34.60 83.30 L 33.72 83.70 L 32.82 84.09 L 31.92 84.46 L 31.02 84.82 L 30.11 85.16" stroke="url(#ophel-sg-5)" stroke-width="2.85"/>
+    <path d="M 42.50 68.11 L 38.90 67.08 L 37.23 66.85 L 35.83 66.71 L 34.55 66.61 L 33.34 66.52 L 32.19 66.42 L 31.07 66.33 L 29.97 66.22 L 28.90 66.10 L 27.84 65.97 L 26.80 65.82 L 25.76 65.66 L 24.74 65.49 L 23.73 65.30 L 22.73 65.09 L 21.73 64.87 L 20.74 64.64 L 19.76 64.38 L 18.79 64.11 L 17.82 63.83 L 16.86 63.53 L 15.90 63.22 L 14.95 62.89 L 14.01 62.54 L 13.07 62.18 L 12.14 61.80 L 11.22 61.41 L 10.30 61.01" stroke="url(#ophel-sg-6)" stroke-width="2.85"/>
+    <path d="M 31.89 57.50 L 30.10 54.23 L 29.11 52.88 L 28.24 51.79 L 27.44 50.81 L 26.69 49.90 L 25.96 49.02 L 25.27 48.17 L 24.60 47.33 L 23.95 46.50 L 23.32 45.67 L 22.71 44.84 L 22.12 44.01 L 21.55 43.18 L 20.99 42.35 L 20.45 41.51 L 19.93 40.66 L 19.42 39.81 L 18.93 38.96 L 18.46 38.10 L 17.99 37.23 L 17.55 36.36 L 17.12 35.49 L 16.70 34.60 L 16.30 33.72 L 15.91 32.82 L 15.54 31.92 L 15.18 31.02 L 14.84 30.11" stroke="url(#ophel-sg-7)" stroke-width="2.85"/>
+    <path d="M 32.38 41.41 L 34.41 36.76 L 35.20 34.68 L 35.85 32.96 L 36.45 31.42 L 37.03 29.99 L 37.61 28.63 L 38.20 27.34 L 38.81 26.09 L 39.43 24.88 L 40.07 23.71 L 40.74 22.57 L 41.42 21.46 L 42.13 20.38 L 42.86 19.32 L 43.62 18.29 L 44.39 17.28 L 45.19 16.29 L 46.01 15.33 L 46.85 14.39 L 47.71 13.47 L 48.59 12.58 L 49.49 11.70 L 50.41 10.85 L 51.35 10.02 L 52.31 9.22 L 53.29 8.43 L 54.28 7.67 L 55.29 6.92" stroke="url(#ophel-pg-0)" stroke-width="3.05"/>
+    <path d="M 45.48 15.94 L 46.09 15.23 L 46.71 14.54 L 47.34 13.85 L 47.99 13.18 L 48.64 12.52 L 49.31 11.88 L 49.99 11.24 L 50.67 10.62 L 51.37 10.01 L 52.08 9.41 L 52.80 8.82 L 53.52 8.24 L 54.26 7.68 L 55.00 7.13" stroke="url(#ophel-gl-0)" stroke-width="2.93"/>
+    <path d="M 43.62 31.47 L 48.34 29.62 L 50.37 28.70 L 52.05 27.94 L 53.56 27.28 L 54.98 26.68 L 56.35 26.13 L 57.68 25.63 L 58.99 25.18 L 60.29 24.77 L 61.57 24.39 L 62.85 24.06 L 64.12 23.76 L 65.38 23.49 L 66.65 23.26 L 67.91 23.06 L 69.17 22.90 L 70.43 22.76 L 71.69 22.66 L 72.95 22.59 L 74.21 22.55 L 75.47 22.54 L 76.72 22.56 L 77.97 22.61 L 79.22 22.69 L 80.47 22.79 L 81.72 22.93 L 82.96 23.09 L 84.20 23.28" stroke="url(#ophel-pg-1)" stroke-width="3.05"/>
+    <path d="M 58.59 32.38 L 63.24 34.41 L 65.32 35.20 L 67.04 35.85 L 68.58 36.45 L 70.01 37.03 L 71.37 37.61 L 72.66 38.20 L 73.91 38.81 L 75.12 39.43 L 76.29 40.07 L 77.43 40.74 L 78.54 41.42 L 79.62 42.13 L 80.68 42.86 L 81.71 43.62 L 82.72 44.39 L 83.71 45.19 L 84.67 46.01 L 85.61 46.85 L 86.53 47.71 L 87.42 48.59 L 88.30 49.49 L 89.15 50.41 L 89.98 51.35 L 90.78 52.31 L 91.57 53.29 L 92.33 54.28 L 93.08 55.29" stroke="url(#ophel-pg-2)" stroke-width="3.05"/>
+    <path d="M 78.28 41.26 L 79.11 41.79 L 79.92 42.33 L 80.72 42.89 L 81.51 43.46 L 82.28 44.05 L 83.04 44.64 L 83.79 45.25 L 84.52 45.88 L 85.24 46.51 L 85.94 47.16 L 86.64 47.81 L 87.32 48.48 L 87.98 49.16 L 88.64 49.86" stroke="url(#ophel-gl-2)" stroke-width="2.93"/>
+    <path d="M 68.53 43.62 L 70.38 48.34 L 71.30 50.37 L 72.06 52.05 L 72.72 53.56 L 73.32 54.98 L 73.87 56.35 L 74.37 57.68 L 74.82 58.99 L 75.23 60.29 L 75.61 61.57 L 75.94 62.85 L 76.24 64.12 L 76.51 65.38 L 76.74 66.65 L 76.94 67.91 L 77.10 69.17 L 77.24 70.43 L 77.34 71.69 L 77.41 72.95 L 77.45 74.21 L 77.46 75.47 L 77.44 76.72 L 77.39 77.97 L 77.31 79.22 L 77.21 80.47 L 77.07 81.72 L 76.91 82.96 L 76.72 84.20" stroke="url(#ophel-pg-3)" stroke-width="3.05"/>
+    <path d="M 67.62 58.59 L 65.59 63.24 L 64.80 65.32 L 64.15 67.04 L 63.55 68.58 L 62.97 70.01 L 62.39 71.37 L 61.80 72.66 L 61.19 73.91 L 60.57 75.12 L 59.93 76.29 L 59.26 77.43 L 58.58 78.54 L 57.87 79.62 L 57.14 80.68 L 56.38 81.71 L 55.61 82.72 L 54.81 83.71 L 53.99 84.67 L 53.15 85.61 L 52.29 86.53 L 51.41 87.42 L 50.51 88.30 L 49.59 89.15 L 48.65 89.98 L 47.69 90.78 L 46.71 91.57 L 45.72 92.33 L 44.71 93.08" stroke="url(#ophel-pg-4)" stroke-width="3.05"/>
+    <path d="M 60.24 75.73 L 59.74 76.61 L 59.24 77.47 L 58.71 78.32 L 58.18 79.15 L 57.64 79.96 L 57.08 80.76 L 56.51 81.55 L 55.92 82.32 L 55.32 83.08 L 54.71 83.83 L 54.09 84.56 L 53.46 85.28 L 52.81 85.98 L 52.15 86.67" stroke="url(#ophel-gl-4)" stroke-width="2.93"/>
+    <path d="M 56.38 68.53 L 51.66 70.38 L 49.63 71.30 L 47.95 72.06 L 46.44 72.72 L 45.02 73.32 L 43.65 73.87 L 42.32 74.37 L 41.01 74.82 L 39.71 75.23 L 38.43 75.61 L 37.15 75.94 L 35.88 76.24 L 34.62 76.51 L 33.35 76.74 L 32.09 76.94 L 30.83 77.10 L 29.57 77.24 L 28.31 77.34 L 27.05 77.41 L 25.79 77.45 L 24.53 77.46 L 23.28 77.44 L 22.03 77.39 L 20.78 77.31 L 19.53 77.21 L 18.28 77.07 L 17.04 76.91 L 15.80 76.72" stroke="url(#ophel-pg-5)" stroke-width="3.05"/>
+    <path d="M 41.41 67.62 L 36.76 65.59 L 34.68 64.80 L 32.96 64.15 L 31.42 63.55 L 29.99 62.97 L 28.63 62.39 L 27.34 61.80 L 26.09 61.19 L 24.88 60.57 L 23.71 59.93 L 22.57 59.26 L 21.46 58.58 L 20.38 57.87 L 19.32 57.14 L 18.29 56.38 L 17.28 55.61 L 16.29 54.81 L 15.33 53.99 L 14.39 53.15 L 13.47 52.29 L 12.58 51.41 L 11.70 50.51 L 10.85 49.59 L 10.02 48.65 L 9.22 47.69 L 8.43 46.71 L 7.67 45.72 L 6.92 44.71" stroke="url(#ophel-pg-6)" stroke-width="3.05"/>
+    <path d="M 31.47 56.38 L 29.62 51.66 L 28.70 49.63 L 27.94 47.95 L 27.28 46.44 L 26.68 45.02 L 26.13 43.65 L 25.63 42.32 L 25.18 41.01 L 24.77 39.71 L 24.39 38.43 L 24.06 37.15 L 23.76 35.88 L 23.49 34.62 L 23.26 33.35 L 23.06 32.09 L 22.90 30.83 L 22.76 29.57 L 22.66 28.31 L 22.59 27.05 L 22.55 25.79 L 22.54 24.53 L 22.56 23.28 L 22.61 22.03 L 22.69 20.78 L 22.79 19.53 L 22.93 18.28 L 23.09 17.04 L 23.28 15.80" stroke="url(#ophel-pg-7)" stroke-width="3.05"/>
+  </g>
+  <circle cx="50" cy="50" r="24.5" fill="url(#ophel-eye-shadow)"/>
+  <circle cx="50" cy="50" r="20.5" fill="#FFFFFF"/>
+  <circle cx="50" cy="50" r="15.2" fill="url(#ophel-iris)"/>
+  <circle cx="50" cy="50" r="9.2" fill="url(#ophel-pupil)"/>
+  <circle cx="58.1" cy="41.9" r="5.65" fill="#FFFFFF"/>
+</svg>
