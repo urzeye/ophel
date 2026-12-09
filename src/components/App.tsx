@@ -3597,43 +3597,89 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     fallback: "External",
   })
 
-  const renderSearchResultItem = (item: GlobalSearchResultItem, index: number) => (
-    <GlobalSearchResultItemView
-      key={item.id}
-      item={item}
-      index={index}
-      optionIdPrefix={GLOBAL_SEARCH_OPTION_ID_PREFIX}
-      isActive={index === settingsSearchActiveIndex}
-      highlightTokens={settingsSearchHighlightTokens}
-      outlineRoleLabels={outlineRoleLabels}
-      matchReasonLabels={resolvedGlobalSearchMatchReasonLabels}
-      offsiteConversationLabel={offsiteConversationLabel}
-      onMouseMove={() => {
-        setSettingsSearchNavigationMode("pointer")
+  const settingsSearchHoverLockedRef = useRef(settingsSearchHoverLocked)
+  settingsSearchHoverLockedRef.current = settingsSearchHoverLocked
 
-        if (Date.now() < settingsSearchWheelFreezeUntilRef.current) {
-          return
-        }
+  const handleSearchResultItemMouseMove = useCallback(
+    (index: number) => {
+      setSettingsSearchNavigationMode("pointer")
 
-        if (settingsSearchHoverLocked) {
-          setSettingsSearchHoverLocked(false)
-          return
-        }
-        setSettingsSearchActiveIndex(index)
-      }}
-      onMouseEnter={(event) => {
-        setSettingsSearchNavigationMode("pointer")
-        scheduleGlobalSearchPointerPreview({
-          item,
-          anchorElement: event.currentTarget,
-        })
-      }}
-      onMouseLeave={() => {
-        scheduleHideGlobalSearchPromptPreview()
-      }}
-      onClick={() => navigateToSearchResult(item)}
-    />
+      if (Date.now() < settingsSearchWheelFreezeUntilRef.current) {
+        return
+      }
+
+      if (settingsSearchHoverLockedRef.current) {
+        settingsSearchHoverLockedRef.current = false
+        setSettingsSearchHoverLocked(false)
+        return
+      }
+      setSettingsSearchActiveIndex(index)
+    },
+    [setSettingsSearchActiveIndex, setSettingsSearchHoverLocked, setSettingsSearchNavigationMode],
   )
+
+  const handleSearchResultItemMouseEnter = useCallback(
+    (item: GlobalSearchResultItem, event: React.MouseEvent<HTMLDivElement>) => {
+      setSettingsSearchNavigationMode("pointer")
+      scheduleGlobalSearchPointerPreview({
+        item,
+        anchorElement: event.currentTarget,
+      })
+    },
+    [scheduleGlobalSearchPointerPreview, setSettingsSearchNavigationMode],
+  )
+
+  const handleSearchResultItemMouseLeave = useCallback(() => {
+    scheduleHideGlobalSearchPromptPreview()
+  }, [scheduleHideGlobalSearchPromptPreview])
+
+  const handleSearchResultItemClick = useCallback(
+    (item: GlobalSearchResultItem) => {
+      navigateToSearchResult(item)
+    },
+    [navigateToSearchResult],
+  )
+
+  // GlobalSearchResultItemView 的回调签名为无参/仅 event；按结果集缓存每项绑定闭包，
+  // 避免悬停或键盘上下切换 activeIndex 时为每一行新建回调击穿 React.memo。
+  const searchResultItemHandlers = useMemo(
+    () =>
+      visibleGlobalSearchResults.map((item, index) => ({
+        onMouseMove: () => handleSearchResultItemMouseMove(index),
+        onMouseEnter: (event: React.MouseEvent<HTMLDivElement>) =>
+          handleSearchResultItemMouseEnter(item, event),
+        onClick: () => handleSearchResultItemClick(item),
+      })),
+    [
+      handleSearchResultItemClick,
+      handleSearchResultItemMouseEnter,
+      handleSearchResultItemMouseMove,
+      visibleGlobalSearchResults,
+    ],
+  )
+
+  const renderSearchResultItem = (item: GlobalSearchResultItem, index: number) => {
+    const itemHandlers = searchResultItemHandlers[index]
+    return (
+      <GlobalSearchResultItemView
+        key={item.id}
+        item={item}
+        index={index}
+        optionIdPrefix={GLOBAL_SEARCH_OPTION_ID_PREFIX}
+        isActive={index === settingsSearchActiveIndex}
+        highlightTokens={settingsSearchHighlightTokens}
+        outlineRoleLabels={outlineRoleLabels}
+        matchReasonLabels={resolvedGlobalSearchMatchReasonLabels}
+        offsiteConversationLabel={offsiteConversationLabel}
+        onMouseMove={itemHandlers?.onMouseMove ?? (() => handleSearchResultItemMouseMove(index))}
+        onMouseEnter={
+          itemHandlers?.onMouseEnter ?? ((event) => handleSearchResultItemMouseEnter(item, event))
+        }
+        onMouseLeave={handleSearchResultItemMouseLeave}
+        onClick={itemHandlers?.onClick ?? (() => handleSearchResultItemClick(item))}
+      />
+    )
+  }
 
   if (!adapter || !promptManager || !conversationManager || !outlineManager) {
     return null
@@ -4110,6 +4156,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
             "{count}",
             String(ghostBookmarkCount),
           )}
+          confirmText={t("clear")}
           danger
           onConfirm={() => {
             setIsFloatingToolbarClearOpen(false)

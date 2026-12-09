@@ -28,6 +28,7 @@ export class ReadingHistoryManager {
   private static readonly HYDRATION_TIMEOUT_MS = 5000
   private static readonly SESSION_READY_TIMEOUT_MS = 3000
   private static readonly SESSION_READY_POLL_MS = 100
+  private static readonly SCROLL_SAVE_THROTTLE_MS = 1000
 
   private adapter: SiteAdapter
   private settings: Settings["readingHistory"]
@@ -43,6 +44,7 @@ export class ReadingHistoryManager {
   private restoreStateResetTimer: number | null = null
   private restoreToken: string | null = null
   private lastSaveTime = 0
+  private trailingSaveTimer: number | null = null
   private ignoreScrollUntil = 0 // 初始化冷却期
   private positionKeeperRaF = 0 // 位置保持器的动画帧 ID
 
@@ -146,6 +148,7 @@ export class ReadingHistoryManager {
   stopRecording() {
     this.isRecording = false
     this.currentSessionId = null
+    this.clearTrailingSaveTimer()
 
     if (this.scrollHandler) {
       if (this.listeningContainer) {
@@ -217,6 +220,16 @@ export class ReadingHistoryManager {
         if (isInsideOphelPanel) return
       }
 
+      // 仅在恢复、冷却、位置锁定、未录制或显式导航时接管；正常阅读滚动不重置 lastSaveTime，避免击穿节流
+      const needsTakeover =
+        isExplicitNavigation ||
+        this.isRestoring ||
+        this.restoreAbortController !== null ||
+        this.positionKeeperRaF !== 0 ||
+        this.ignoreScrollUntil > Date.now() ||
+        !this.isRecording
+      if (!needsTakeover) return
+
       this.ignoreScrollUntil = 0
       this.lastSaveTime = 0
       this.cancelRestore()
@@ -267,6 +280,13 @@ export class ReadingHistoryManager {
     this.stopPositionKeeper()
   }
 
+  private clearTrailingSaveTimer() {
+    if (this.trailingSaveTimer !== null) {
+      window.clearTimeout(this.trailingSaveTimer)
+      this.trailingSaveTimer = null
+    }
+  }
+
   restartRecording() {
     this.stopRecording()
     this.startRecording()
@@ -286,15 +306,30 @@ export class ReadingHistoryManager {
     }
 
     const now = Date.now()
+    const elapsed = now - this.lastSaveTime
     // 对于 beforeunload 和 visibilitychange 等退出/切台关键事件，绕过节流立即保存
     if (
       e.type === "beforeunload" ||
       e.type === "visibilitychange" ||
-      now - this.lastSaveTime > 1000
+      elapsed >= ReadingHistoryManager.SCROLL_SAVE_THROTTLE_MS
     ) {
+      this.clearTrailingSaveTimer()
       if (this.saveProgress()) {
         this.lastSaveTime = now
       }
+      return
+    }
+
+    // 节流窗口内收到 scroll 时补一次尾随保存，避免停滚或切会话前丢失最终位置
+    if (this.trailingSaveTimer === null) {
+      const remainingMs = Math.max(0, ReadingHistoryManager.SCROLL_SAVE_THROTTLE_MS - elapsed)
+      this.trailingSaveTimer = window.setTimeout(() => {
+        this.trailingSaveTimer = null
+        if (this.destroyed || !this.settings.persistence) return
+        if (this.saveProgress()) {
+          this.lastSaveTime = Date.now()
+        }
+      }, remainingMs)
     }
   }
 
