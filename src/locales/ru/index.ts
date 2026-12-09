@@ -1144,6 +1144,9 @@ export const ru = {
   exportMetaConvTitle: "Тема",
   exportMetaTime: "Время",
   exportMetaSource: "Источник",
+  exportHtmlOutlineAll: "Все",
+  exportHtmlOutlineQueriesOnly: "Вопросы",
+  exportHtmlCopied: "Скопировано",
   exportNotSupported: "Не работает здесь",
   // Image export
   exportToImage: "Изображение для публикации",

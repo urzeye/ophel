@@ -1156,6 +1156,9 @@ export const fr = {
   exportMetaConvTitle: "Titre",
   exportMetaTime: "Date",
   exportMetaSource: "Origine",
+  exportHtmlOutlineAll: "Tout",
+  exportHtmlOutlineQueriesOnly: "Questions",
+  exportHtmlCopied: "Copié",
   exportNotSupported: "Non supporté ici",
   // Image export
   exportToImage: "Image à partager",

@@ -1261,6 +1261,9 @@ export const it = {
   exportMetaConvTitle: "Titolo",
   exportMetaTime: "Tempo",
   exportMetaSource: "Fonte",
+  exportHtmlOutlineAll: "Tutto",
+  exportHtmlOutlineQueriesOnly: "Domande",
+  exportHtmlCopied: "Copiato",
   exportNotSupported: "Esportazione non supportata su questo sito",
   // Image export
   exportToImage: "Immagine da condividere",

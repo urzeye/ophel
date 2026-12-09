@@ -1215,6 +1215,9 @@ export const en = {
   exportMetaConvTitle: "Title",
   exportMetaTime: "Time",
   exportMetaSource: "Source",
+  exportHtmlOutlineAll: "All",
+  exportHtmlOutlineQueriesOnly: "Questions",
+  exportHtmlCopied: "Copied",
   exportNotSupported: "Export not supported on this site",
   // Image export
   exportToImage: "Share image",

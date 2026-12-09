@@ -1173,6 +1173,9 @@ export const ja = {
   exportMetaConvTitle: "タイトル",
   exportMetaTime: "日時",
   exportMetaSource: "ソース",
+  exportHtmlOutlineAll: "すべて",
+  exportHtmlOutlineQueriesOnly: "質問のみ",
+  exportHtmlCopied: "コピー済み",
   exportNotSupported: "このサイトでは出力がサポートされていません",
   // Image export
   exportToImage: "共有用画像",

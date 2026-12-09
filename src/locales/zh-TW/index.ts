@@ -1048,6 +1048,9 @@ export const zhTW = {
   exportMetaConvTitle: "對話標題",
   exportMetaTime: "匯出時間",
   exportMetaSource: "來源",
+  exportHtmlOutlineAll: "全部",
+  exportHtmlOutlineQueriesOnly: "僅提問",
+  exportHtmlCopied: "已複製",
   exportNotSupported: "目前站點不支援匯出",
   // Image export
   exportToImage: "分享圖片",

@@ -1178,6 +1178,9 @@ export const zhCN = {
   exportMetaConvTitle: "对话标题",
   exportMetaTime: "导出时间",
   exportMetaSource: "来源",
+  exportHtmlOutlineAll: "全部",
+  exportHtmlOutlineQueriesOnly: "仅提问",
+  exportHtmlCopied: "已复制",
   exportNotSupported: "当前站点不支持导出",
   // Image export
   exportToImage: "分享图片",

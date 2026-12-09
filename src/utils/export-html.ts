@@ -1,0 +1,1408 @@
+/**
+ * 独立单文件 HTML 导出引擎
+ *
+ * 产出自包含的离线阅读文档（"The Archival Folio"）：
+ * - 零外部依赖（无字体/图标/CDN），file:// 直接打开即可阅读
+ * - 首屏零闪烁（Zero-FOUC）亮 / 暗 / 跟随系统三态主题
+ * - 构建期静态生成 Ophel 风格 Q + H1~H6 层级目录大纲与确定性唯一锚点
+ * - 与图片导出管线（export-document.ts）严格隔离：所有阅读器外框均位于 .gh-shell 之外
+ */
+
+import { platform } from "~platform"
+import { EXPORT_HTML_CSS, getExportHtmlCss } from "~styles/export-html-inline"
+import { getCurrentLang, t } from "~utils/i18n"
+import { createMarkdownIt } from "~utils/markdown"
+import { cleanOutlineTitle } from "~utils/outline-text"
+
+import {
+  consolidateThoughtBlocks,
+  normalizeExportMessages,
+  type ExportMessage,
+  type ExportMetadata,
+} from "./exporter"
+
+export { EXPORT_HTML_CSS, getExportHtmlCss }
+
+export const HTML_FILE_EXT = "html"
+
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+
+/**
+ * 序列化嵌入内联 <script> 的配置对象，防止 </script> 或行分隔符破坏脚本边界
+ */
+const safeJsonForScript = (value: unknown): string =>
+  JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029")
+
+/**
+ * 将 LaTeX 渲染为 MathML（现代浏览器原生支持，无需内嵌字体）
+ * 渲染失败时回退为等宽文本显示 LaTeX 源码
+ */
+export const renderMathToMathML = (content: string, displayMode: boolean): string =>
+  platform.math.renderKatexToMathML(content, { displayMode })
+
+// ==================== 图标 SVG（纯手绘路径，离线零依赖） ====================
+
+const COPY_ICON_SVG =
+  '<svg class="gh-icon-copy" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>'
+
+const CHECK_ICON_SVG =
+  '<svg class="gh-icon-check" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+
+const CHEVRON_RIGHT_SVG =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>'
+
+const TOC_CHEVRON_SVG =
+  '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>'
+
+const OUTLINE_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="15" y2="12"></line><line x1="4" y1="18" x2="18" y2="18"></line></svg>'
+
+const CLOSE_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>'
+
+const FOLD_COLLAPSE_ICON_SVG =
+  '<svg class="gh-icon-collapse" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"></rect><path d="M8 12h8"></path></svg>'
+
+const FOLD_EXPAND_ICON_SVG =
+  '<svg class="gh-icon-expand" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"></rect><path d="M12 8v8M8 12h8"></path></svg>'
+
+const renderSunIconSvg = (size: number): string =>
+  `<svg class="gh-icon-sun" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4"></path></svg>`
+
+const renderMoonIconSvg = (size: number): string =>
+  `<svg class="gh-icon-moon" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"></path></svg>`
+
+const renderSystemIconSvg = (size: number): string =>
+  `<svg class="gh-icon-auto" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8m-4-4v4"></path></svg>`
+
+const USER_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>'
+
+const ASSISTANT_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.8 5.8 1.9-5.8 1.9L12 18.4l-1.9-5.8L4.3 10.7l5.8-1.9z"></path><path d="M19 3v3"></path><path d="M20.5 4.5h-3"></path></svg>'
+
+// ==================== Markdown 渲染管线 ====================
+
+function wrapCodeBlockHtml(preHtml: string, lang: string): string {
+  const hasLang = lang.length > 0
+  const copyLabel = escapeHtml(t("copy"))
+  return `<div class="gh-code-wrapper" data-has-lang="${hasLang ? "true" : "false"}"><div class="gh-code-header"><span class="gh-code-lang">${escapeHtml(lang)}</span><button class="gh-code-copy-btn" data-copy-code="true" type="button" aria-label="${copyLabel}" title="${copyLabel}">${COPY_ICON_SVG}${CHECK_ICON_SVG}</button></div>${preHtml.trimEnd()}</div>\n`
+}
+
+let htmlExportMarkdownIt: ReturnType<typeof createMarkdownIt> | null = null
+
+const getHtmlExportMarkdownIt = (): ReturnType<typeof createMarkdownIt> => {
+  if (!htmlExportMarkdownIt) {
+    const md = createMarkdownIt(true, false, renderMathToMathML)
+    if (md.renderer?.rules) {
+      const defaultTableOpen = md.renderer.rules.table_open
+      md.renderer.rules.table_open = (tokens, idx, options, env, self) => {
+        const rendered = defaultTableOpen
+          ? defaultTableOpen(tokens, idx, options, env, self)
+          : self.renderToken(tokens, idx, options)
+        return `<div class="gh-table-wrap">${rendered}`
+      }
+
+      const defaultTableClose = md.renderer.rules.table_close
+      md.renderer.rules.table_close = (tokens, idx, options, env, self) => {
+        const rendered = defaultTableClose
+          ? defaultTableClose(tokens, idx, options, env, self)
+          : self.renderToken(tokens, idx, options)
+        return `${rendered}</div>\n`
+      }
+
+      const defaultFence = md.renderer.rules.fence
+      md.renderer.rules.fence = (tokens, idx, options, env, self) => {
+        const rendered = defaultFence
+          ? defaultFence(tokens, idx, options, env, self)
+          : self.renderToken(tokens, idx, options)
+        const rawInfo = tokens[idx].info || ""
+        const unescapedInfo = md.utils?.unescapeAll ? md.utils.unescapeAll(rawInfo) : rawInfo
+        const trimmedInfo = unescapedInfo.trim()
+        const lang = trimmedInfo ? trimmedInfo.split(/\s+/)[0] : ""
+        return wrapCodeBlockHtml(rendered, lang)
+      }
+
+      const defaultCodeBlock = md.renderer.rules.code_block
+      md.renderer.rules.code_block = (tokens, idx, options, env, self) => {
+        const rendered = defaultCodeBlock
+          ? defaultCodeBlock(tokens, idx, options, env, self)
+          : self.renderToken(tokens, idx, options)
+        return wrapCodeBlockHtml(rendered, "")
+      }
+    }
+    htmlExportMarkdownIt = md
+  }
+  return htmlExportMarkdownIt
+}
+
+const VARIABLE_PLACEHOLDER_PATTERN = /\{\{([^\s{}]+)\}\}/g
+const SKIP_VARIABLE_TAG_NAMES = new Set(["pre", "code", "math", "svg", "script", "style"])
+
+/**
+ * 仅在普通文本节点中高亮 {{varName}}，严格跳过 HTML 标签属性及 pre/code/math/svg/script/style 内部
+ */
+function highlightVariablesOutsideCode(html: string): string {
+  if (!html.includes("{{")) return html
+
+  const parts: string[] = []
+  const skipDepth: Record<string, number> = {}
+  let totalSkipDepth = 0
+  let cursor = 0
+
+  while (cursor < html.length) {
+    const tagStart = html.indexOf("<", cursor)
+    if (tagStart === -1) {
+      const text = html.slice(cursor)
+      parts.push(
+        totalSkipDepth === 0
+          ? text.replace(
+              VARIABLE_PLACEHOLDER_PATTERN,
+              '<span class="gh-variable-highlight">{{$1}}</span>',
+            )
+          : text,
+      )
+      break
+    }
+
+    if (tagStart > cursor) {
+      const text = html.slice(cursor, tagStart)
+      parts.push(
+        totalSkipDepth === 0
+          ? text.replace(
+              VARIABLE_PLACEHOLDER_PATTERN,
+              '<span class="gh-variable-highlight">{{$1}}</span>',
+            )
+          : text,
+      )
+    }
+
+    const tagEnd = html.indexOf(">", tagStart + 1)
+    if (tagEnd === -1) {
+      parts.push(html.slice(tagStart))
+      break
+    }
+
+    const tag = html.slice(tagStart, tagEnd + 1)
+    parts.push(tag)
+
+    const tagMatch = /^<(\/)?([a-zA-Z][a-zA-Z0-9-]*)\b[^>]*?(\/)?>$/.exec(tag)
+    if (tagMatch) {
+      const isClosing = Boolean(tagMatch[1])
+      const tagName = tagMatch[2].toLowerCase()
+      const isSelfClosing = Boolean(tagMatch[3])
+      if (SKIP_VARIABLE_TAG_NAMES.has(tagName) && !isSelfClosing) {
+        if (isClosing) {
+          if ((skipDepth[tagName] || 0) > 0) {
+            skipDepth[tagName] -= 1
+            totalSkipDepth -= 1
+          }
+        } else {
+          skipDepth[tagName] = (skipDepth[tagName] || 0) + 1
+          totalSkipDepth += 1
+        }
+      }
+    }
+
+    cursor = tagEnd + 1
+  }
+
+  return parts.join("")
+}
+
+type TopLevelBlockquote = {
+  index: number
+  end: number
+  block: string
+}
+
+/**
+ * 提取渲染后 HTML 中的顶层 blockquote（按标签深度配对，正确处理嵌套）。
+ */
+const findTopLevelBlockquotes = (html: string): TopLevelBlockquote[] => {
+  const blocks: TopLevelBlockquote[] = []
+  let depth = 0
+  let startIndex = -1
+  let cursor = 0
+
+  while (cursor < html.length) {
+    const openIndex = html.indexOf("<blockquote", cursor)
+    const closeIndex = html.indexOf("</blockquote>", cursor)
+
+    if (openIndex === -1 && closeIndex === -1) break
+
+    if (closeIndex === -1 || (openIndex !== -1 && openIndex < closeIndex)) {
+      if (depth === 0) startIndex = openIndex
+      depth += 1
+      cursor = openIndex + "<blockquote".length
+      continue
+    }
+
+    depth -= 1
+    cursor = closeIndex + "</blockquote>".length
+    if (depth === 0 && startIndex !== -1) {
+      blocks.push({ index: startIndex, end: cursor, block: html.slice(startIndex, cursor) })
+      startIndex = -1
+    }
+  }
+
+  return blocks
+}
+
+// 只匹配 blockquote 开头第一个段落里的思维链标记，
+// 避免把正文中偶然出现的 “[Thoughts]” 或嵌套内容误判为思维链标题。
+const leadingThoughtMarkerPattern =
+  /^(<blockquote>\s*<p>\s*)(?:(?:<strong>\s*)?\[(?:Thoughts?|思维链|思考过程)\](?:\s*<\/strong>)?|(?:<strong>\s*)?💭\s*思考过程(?:\s*<\/strong>)?)\s*(?:<br\s*\/?>\s*)?/i
+
+const isThoughtMarker = (block: string): boolean => leadingThoughtMarkerPattern.test(block)
+
+const renderThoughtGroup = (blocks: string[]): string => {
+  const thoughtBody = blocks
+    .map((block) =>
+      block
+        .replace(leadingThoughtMarkerPattern, "$1")
+        .replace(/^<blockquote>\s*<p>\s*<\/p>\s*/i, "<blockquote>"),
+    )
+    .join("\n")
+
+  return `<details class="gh-thought">
+  <summary class="gh-thought-summary"><span class="gh-thought-chevron" aria-hidden="true">${CHEVRON_RIGHT_SVG}</span><span>${escapeHtml(t("exportThoughtCollapsedLabel"))}</span></summary>
+  <div class="gh-thought-body">${thoughtBody}</div>
+</details>`
+}
+
+/**
+ * 渲染单条导出的 Markdown 内容
+ * 复用面板同源的 markdown-it + highlight.js 管线，并在导出实例上处理表格、代码块与变量高亮
+ */
+function renderExportMarkdown(content: string): string {
+  let html = getHtmlExportMarkdownIt().render(consolidateThoughtBlocks(content))
+
+  // 高亮变量占位符 {{varName}}（跳过 code/pre/math/svg 及 HTML 标签属性）
+  html = highlightVariablesOutsideCode(html)
+
+  // 连续的思维链 blockquote 合并为一个折叠块，避免模型分段输出造成多个思维链卡片。
+  // 按标签深度扫描顶层 blockquote，而不是用非贪婪正则匹配：
+  // markdown-it 已转义代码块里的 HTML，因此 indexOf 不会误伤代码内容；
+  // 深度计数能正确处理嵌套 blockquote。
+  const blocks = findTopLevelBlockquotes(html)
+  let renderedThoughts = ""
+  let lastIndex = 0
+  let pendingThoughts: string[] = []
+
+  for (const { index, end, block } of blocks) {
+    const before = html.slice(lastIndex, index)
+    const isAdjacentThought = pendingThoughts.length > 0 && /^\s*$/.test(before)
+
+    if (isThoughtMarker(block) || isAdjacentThought) {
+      if (pendingThoughts.length === 0) renderedThoughts += before
+      pendingThoughts.push(block)
+    } else {
+      if (pendingThoughts.length > 0) {
+        renderedThoughts += renderThoughtGroup(pendingThoughts)
+        pendingThoughts = []
+      }
+      renderedThoughts += before + block
+    }
+
+    lastIndex = end
+  }
+
+  if (pendingThoughts.length > 0) {
+    renderedThoughts += renderThoughtGroup(pendingThoughts)
+  }
+  renderedThoughts += html.slice(lastIndex)
+
+  return renderedThoughts
+}
+
+// ==================== 构建期大纲提取与确定性锚点 ====================
+
+interface OutlineHeading {
+  id: string
+  level: number
+  text: string
+}
+
+interface OutlineTurnGroup {
+  turnNumber: number
+  id: string
+  label: string
+  headings: OutlineHeading[]
+}
+
+const INVISIBLE_OUTLINE_CHARS = /[\u200B-\u200D\u2062\u2063\uFEFF]/g
+const EMPTY_ALT_IMAGE_PATTERN = /!\[\s*\]\([^)]+\)/g
+const MAX_OUTLINE_LABEL_LENGTH = 160
+
+function truncateOutlineLabel(text: string): string {
+  if (text.length <= MAX_OUTLINE_LABEL_LENGTH) return text
+  return `${text.slice(0, MAX_OUTLINE_LABEL_LENGTH - 1).trimEnd()}…`
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_match, hex: string) => {
+      const codePoint = Number.parseInt(hex, 16)
+      return Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : ""
+    })
+    .replace(/&#(\d+);/g, (_match, dec: string) => {
+      const codePoint = Number.parseInt(dec, 10)
+      return Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff
+        ? String.fromCodePoint(codePoint)
+        : ""
+    })
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&amp;/gi, "&")
+}
+
+function stripIdAttribute(attrs: string): string {
+  return attrs.replace(/\s+id=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+}
+
+/**
+ * 去除用户消息中 markdown-it-anchor 自动生成的标题 id，避免跨轮次重复或百分号编码冲突
+ */
+function stripHeadingIds(html: string): string {
+  return html.replace(
+    /<h([1-6])(\s[^>]*)?>/gi,
+    (_match, level: string, attrs: string | undefined) =>
+      `<h${level}${stripIdAttribute(attrs || "")}>`,
+  )
+}
+
+function extractHeadingOutlineText(innerHtml: string): string {
+  // 移除 MathML 内的 <annotation>（原始 LaTeX 备份），避免与可视公式文本重复
+  const withoutAnnotations = innerHtml.replace(/<annotation\b[^>]*>[\s\S]*?<\/annotation>/gi, "")
+  const plainText = decodeHtmlEntities(withoutAnnotations.replace(/<[^>]+>/g, ""))
+  const visible = plainText.replace(INVISIBLE_OUTLINE_CHARS, "").trim()
+  if (!visible) return ""
+  const cleaned = cleanOutlineTitle(visible).replace(INVISIBLE_OUTLINE_CHARS, "").trim()
+  return cleaned ? truncateOutlineLabel(cleaned) : ""
+}
+
+/**
+ * 扫描助手回复的渲染 HTML：
+ * - 跟踪 <details> 与 <blockquote> 嵌套深度，只索引顶层 <h1>~<h6>
+ * - 为每个顶层标题注入确定性唯一 id="gh-h-{turnNumber}-{seq}"
+ * - 清理非索引标题（思维链或引用块内）上的 markdown-it-anchor 冲突 id
+ */
+function indexAssistantHeadings(
+  html: string,
+  turnNumber: number,
+  nextSeq: () => number,
+): { html: string; headings: OutlineHeading[] } {
+  const headings: OutlineHeading[] = []
+  const tagPattern = /<(\/)?(details|blockquote|h([1-6]))(\s[^>]*)?>/gi
+  let detailsDepth = 0
+  let blockquoteDepth = 0
+  let cursor = 0
+  let output = ""
+  let match: RegExpExecArray | null
+
+  while ((match = tagPattern.exec(html)) !== null) {
+    const isClosing = Boolean(match[1])
+    const tagName = match[2].toLowerCase()
+    const headingLevelStr = match[3]
+    const attrs = match[4] || ""
+
+    if (tagName === "details") {
+      if (isClosing) {
+        detailsDepth = Math.max(0, detailsDepth - 1)
+      } else if (!/\/\s*$/.test(attrs)) {
+        detailsDepth += 1
+      }
+      continue
+    }
+
+    if (tagName === "blockquote") {
+      if (isClosing) {
+        blockquoteDepth = Math.max(0, blockquoteDepth - 1)
+      } else if (!/\/\s*$/.test(attrs)) {
+        blockquoteDepth += 1
+      }
+      continue
+    }
+
+    if (!headingLevelStr || isClosing) continue
+
+    const level = Number(headingLevelStr)
+    const openStart = match.index
+    const openEnd = tagPattern.lastIndex
+    const closeTag = `</h${level}>`
+    const closeIndex = html.indexOf(closeTag, openEnd)
+    if (closeIndex === -1) continue
+
+    const innerHtml = html.slice(openEnd, closeIndex)
+    const closeEnd = closeIndex + closeTag.length
+    const cleanAttrs = stripIdAttribute(attrs)
+
+    output += html.slice(cursor, openStart)
+
+    if (detailsDepth === 0 && blockquoteDepth === 0) {
+      const text = extractHeadingOutlineText(innerHtml)
+      if (text) {
+        const id = `gh-h-${turnNumber}-${nextSeq()}`
+        headings.push({ id, level, text })
+        output += `<h${level}${cleanAttrs} id="${id}">${innerHtml}${closeTag}`
+      } else {
+        output += `<h${level}${cleanAttrs}>${innerHtml}${closeTag}`
+      }
+    } else {
+      output += `<h${level}${cleanAttrs}>${innerHtml}${closeTag}`
+    }
+
+    cursor = closeEnd
+    tagPattern.lastIndex = closeEnd
+  }
+
+  output += html.slice(cursor)
+  return { html: output, headings }
+}
+
+function stripFencedCodeBlocks(markdown: string): string {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n")
+  const kept: string[] = []
+  let fenceChar = ""
+  let fenceLength = 0
+
+  for (const line of lines) {
+    const match = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (match) {
+      const marker = match[1]
+      if (fenceLength === 0) {
+        fenceChar = marker[0]
+        fenceLength = marker.length
+        continue
+      }
+      if (marker[0] === fenceChar && marker.length >= fenceLength) {
+        fenceChar = ""
+        fenceLength = 0
+        continue
+      }
+    }
+    if (fenceLength === 0) {
+      kept.push(line)
+    }
+  }
+
+  return kept.join("\n")
+}
+
+function extractUserQueryOutlineLabel(content: string, turnNumber: number): string {
+  const fallback = `Q${turnNumber}`
+  if (!content) return fallback
+
+  const pickFromText = (raw: string): string => {
+    const cleanedLines: string[] = []
+    for (const rawLine of raw.replace(/\r\n?/g, "\n").split("\n")) {
+      const withoutEmptyImages = rawLine
+        .replace(EMPTY_ALT_IMAGE_PATTERN, " ")
+        .replace(INVISIBLE_OUTLINE_CHARS, "")
+      const trimmed = withoutEmptyImages.trim()
+      if (!trimmed) continue
+      if (/^([-*_]\s*){3,}$/.test(trimmed)) continue
+      if (/^(`{3,}|~{3,})/.test(trimmed)) continue
+
+      const cleaned = cleanOutlineTitle(trimmed).replace(INVISIBLE_OUTLINE_CHARS, "").trim()
+      if (cleaned) {
+        cleanedLines.push(cleaned)
+        if (cleanedLines.join(" ").length >= MAX_OUTLINE_LABEL_LENGTH) break
+      }
+    }
+
+    if (cleanedLines.length === 0) return ""
+    return truncateOutlineLabel(cleanedLines.join(" "))
+  }
+
+  // 优先提取代码围栏外的自然语言问题；若整条提问仅为代码块则回退到内容首行
+  const proseLabel = pickFromText(stripFencedCodeBlocks(content))
+  if (proseLabel) return proseLabel
+
+  const fallbackCodeLabel = pickFromText(content)
+  return fallbackCodeLabel || fallback
+}
+
+// ==================== 静态阅读器外框与目录大纲 HTML ====================
+
+function renderThemeSegmentedControl(): string {
+  const groupLabel = escapeHtml(t("toggleTheme"))
+  const autoLabel = escapeHtml(t("themeAuto"))
+  const lightLabel = escapeHtml(t("themeLight"))
+  const darkLabel = escapeHtml(t("themeDark"))
+
+  return `<div class="gh-theme-seg" role="radiogroup" aria-label="${groupLabel}">
+  <button class="gh-theme-seg-btn" type="button" role="radio" data-theme-option="auto" aria-checked="true" tabindex="0" aria-label="${autoLabel}" title="${autoLabel}">${renderSystemIconSvg(14)}</button>
+  <button class="gh-theme-seg-btn" type="button" role="radio" data-theme-option="light" aria-checked="false" tabindex="-1" aria-label="${lightLabel}" title="${lightLabel}">${renderSunIconSvg(14)}</button>
+  <button class="gh-theme-seg-btn" type="button" role="radio" data-theme-option="dark" aria-checked="false" tabindex="-1" aria-label="${darkLabel}" title="${darkLabel}">${renderMoonIconSvg(14)}</button>
+</div>`
+}
+
+function renderHeadingLinksHtml(headings: OutlineHeading[], orphan: boolean): string {
+  if (headings.length === 0) return ""
+  const minLevel = headings.reduce((min, h) => Math.min(min, h.level), 6)
+
+  return headings
+    .map((heading) => {
+      const depth = Math.min(2, Math.max(0, heading.level - minLevel))
+      const escapedText = escapeHtml(heading.text)
+      const linkHtml = `<a class="gh-toc-link gh-toc-link--h" data-depth="${depth}" href="#${heading.id}" data-target="${heading.id}" title="${escapedText}"><span class="gh-toc-text">${escapedText}</span></a>`
+      return orphan ? `<div class="gh-toc-item gh-toc-item--orphan">${linkHtml}</div>` : linkHtml
+    })
+    .join("\n")
+}
+
+function renderOutlineRailHtml(
+  orphanHeadings: OutlineHeading[],
+  turnGroups: OutlineTurnGroup[],
+  totalOutlineNodes: number,
+  userQueryCount: number,
+  assistantHeadingCount: number,
+): string {
+  const outlineLabel = escapeHtml(t("tabOutline"))
+  const closeLabel = escapeHtml(t("close"))
+  const expandLabel = escapeHtml(t("expand"))
+  const collapseLabel = escapeHtml(t("collapse"))
+
+  const collapsibleGroups = turnGroups.filter((group) => group.headings.length > 0)
+  const hasCollapsibleGroups = collapsibleGroups.length > 0
+  const autoCollapseSecondary = totalOutlineNodes > 40
+
+  const collapsedStates = turnGroups.map((group, index) => ({
+    group,
+    collapsed: autoCollapseSecondary && index > 0 && group.headings.length > 0,
+  }))
+  const initialAllCollapsed =
+    hasCollapsibleGroups &&
+    collapsedStates
+      .filter(({ group }) => group.headings.length > 0)
+      .every(({ collapsed }) => collapsed)
+
+  let controlsHtml = ""
+  if (assistantHeadingCount > 0 && userQueryCount > 0) {
+    const allLabel = escapeHtml(t("exportHtmlOutlineAll"))
+    const queriesOnlyLabel = escapeHtml(t("exportHtmlOutlineQueriesOnly"))
+    const foldAllLabel = escapeHtml(
+      initialAllCollapsed ? t("outlineExpandAll") : t("outlineCollapseAll"),
+    )
+    const foldAllBtnHtml = hasCollapsibleGroups
+      ? `<button class="gh-toc-fold-all" type="button" data-all-collapsed="${initialAllCollapsed ? "true" : "false"}" aria-label="${foldAllLabel}" title="${foldAllLabel}">${FOLD_COLLAPSE_ICON_SVG}${FOLD_EXPAND_ICON_SVG}</button>`
+      : ""
+
+    controlsHtml = `  <div class="gh-toc-controls">
+    <div class="gh-toc-filter" role="group" aria-label="${outlineLabel}">
+      <button class="gh-toc-filter-btn" type="button" data-toc-filter="all" aria-pressed="true">${allLabel}</button>
+      <button class="gh-toc-filter-btn" type="button" data-toc-filter="questions" aria-pressed="false">${queriesOnlyLabel}</button>
+    </div>
+    ${foldAllBtnHtml}
+  </div>`
+  }
+
+  const tocSections: string[] = []
+  if (orphanHeadings.length > 0) {
+    tocSections.push(renderHeadingLinksHtml(orphanHeadings, true))
+  }
+
+  for (const { group, collapsed } of collapsedStates) {
+    const hasChildren = group.headings.length > 0
+    const escapedLabel = escapeHtml(group.label)
+    const toggleBtnHtml = hasChildren
+      ? `<button class="gh-toc-toggle" type="button" aria-expanded="${collapsed ? "false" : "true"}" aria-label="${collapsed ? expandLabel : collapseLabel}" title="${collapsed ? expandLabel : collapseLabel}">${TOC_CHEVRON_SVG}</button>`
+      : ""
+    const childrenHtml = hasChildren
+      ? `\n        <div class="gh-toc-children">\n${renderHeadingLinksHtml(group.headings, false)}\n        </div>`
+      : ""
+
+    tocSections.push(
+      `      <div class="gh-toc-group" data-turn="${group.turnNumber}" data-has-children="${hasChildren ? "true" : "false"}"${collapsed ? ' data-collapsed="true"' : ""}>
+        <div class="gh-toc-row">
+          <a class="gh-toc-link gh-toc-link--q" href="#${group.id}" data-target="${group.id}" title="${escapedLabel}"><span class="gh-toc-index" aria-hidden="true">${group.turnNumber}</span><span class="gh-toc-text">${escapedLabel}</span></a>${toggleBtnHtml}
+        </div>${childrenHtml}
+      </div>`,
+    )
+  }
+
+  return `  <aside id="gh-toc" class="gh-toc" data-filter="all" aria-label="${outlineLabel}">
+    <div class="gh-toc-header">
+      <span class="gh-toc-title">${outlineLabel}</span>
+      <span class="gh-toc-count" data-count-all="${totalOutlineNodes}" data-count-questions="${userQueryCount}">${totalOutlineNodes}</span>
+      ${renderThemeSegmentedControl()}
+      <button class="gh-toc-close" type="button" aria-label="${closeLabel}" title="${closeLabel}">${CLOSE_ICON_SVG}</button>
+      <div class="gh-toc-progress" aria-hidden="true"><div class="gh-toc-progress-bar"></div></div>
+    </div>
+${controlsHtml}
+    <nav class="gh-toc-scroll" aria-label="${outlineLabel}">
+      <div class="gh-toc-list">
+${tocSections.join("\n")}
+      </div>
+    </nav>
+  </aside>`
+}
+
+// ==================== 首屏零闪烁主题引导 + 离线交互运行时 ====================
+
+/**
+ * 同步执行于 <head> 内 <style> 之后、<body> 解析之前，消除深色模式首屏闪烁（FOUC）
+ */
+const THEME_BOOTSTRAP_JS =
+  '(function(){var k="gh-export-theme",m="auto";try{var s=localStorage.getItem(k);if(s==="light"||s==="dark"||s==="auto")m=s;}catch(e){}var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-theme-mode",m);})();'
+
+function getExportHtmlJs(): string {
+  const runtimeConfig = safeJsonForScript({
+    themeLabels: {
+      auto: t("themeAuto"),
+      light: t("themeLight"),
+      dark: t("themeDark"),
+    },
+    copiedText: t("exportHtmlCopied"),
+    expandAll: t("outlineExpandAll"),
+    collapseAll: t("outlineCollapseAll"),
+    expand: t("expand"),
+    collapse: t("collapse"),
+  })
+
+  return `(function () {
+  "use strict";
+  var KEY = "gh-export-theme";
+  var DESKTOP_BP = 1180;
+  var CFG = ${runtimeConfig};
+  var MODES = ["auto", "light", "dark"];
+
+  var docEl = document.documentElement;
+  var liveRegion = document.getElementById("gh-live-region");
+  var liveTimer = 0;
+
+  function announce(text) {
+    if (!liveRegion || !text) return;
+    if (liveTimer) clearTimeout(liveTimer);
+    liveRegion.textContent = "";
+    liveTimer = setTimeout(function () {
+      liveRegion.textContent = text;
+    }, 20);
+  }
+
+  // ---------- 1. 主题同步（三态分段 + 移动循环按钮 + 系统实时监听） ----------
+  var segButtons = Array.prototype.slice.call(document.querySelectorAll(".gh-theme-seg-btn"));
+  var cycleBtn = document.getElementById("gh-theme-cycle");
+
+  function normalizeMode(mode) {
+    return mode === "light" || mode === "dark" || mode === "auto" ? mode : "auto";
+  }
+
+  function resolveTheme(mode) {
+    if (mode === "light" || mode === "dark") return mode;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
+    }
+    return "light";
+  }
+
+  function applyTheme(mode, persist) {
+    mode = normalizeMode(mode);
+    docEl.setAttribute("data-theme", resolveTheme(mode));
+    docEl.setAttribute("data-theme-mode", mode);
+
+    for (var i = 0; i < segButtons.length; i++) {
+      var btn = segButtons[i];
+      var selected = btn.getAttribute("data-theme-option") === mode;
+      btn.setAttribute("aria-checked", selected ? "true" : "false");
+      btn.setAttribute("tabindex", selected ? "0" : "-1");
+    }
+
+    if (cycleBtn) {
+      var label = (CFG.themeLabels && CFG.themeLabels[mode]) || CFG.themeLabels.auto;
+      cycleBtn.setAttribute("data-theme-mode", mode);
+      cycleBtn.setAttribute("aria-label", label);
+      cycleBtn.setAttribute("title", label);
+    }
+
+    if (persist) {
+      try {
+        localStorage.setItem(KEY, mode);
+      } catch (err) {
+        /* 隐私或 file:// 限制下仅保持当前页面状态 */
+      }
+    }
+  }
+
+  var initialMode = docEl.getAttribute("data-theme-mode");
+  if (!initialMode) {
+    try {
+      initialMode = localStorage.getItem(KEY);
+    } catch (err) {
+      initialMode = "auto";
+    }
+  }
+  applyTheme(initialMode || "auto", false);
+
+  for (var s = 0; s < segButtons.length; s++) {
+    (function (btn) {
+      btn.addEventListener("click", function () {
+        applyTheme(btn.getAttribute("data-theme-option"), true);
+      });
+    })(segButtons[s]);
+  }
+
+  var segGroups = Array.prototype.slice.call(document.querySelectorAll(".gh-theme-seg"));
+  for (var g = 0; g < segGroups.length; g++) {
+    (function (group) {
+      group.addEventListener("keydown", function (event) {
+        var key = event.key;
+        if (key !== "ArrowRight" && key !== "ArrowDown" && key !== "ArrowLeft" && key !== "ArrowUp") {
+          return;
+        }
+        event.preventDefault();
+        var current = normalizeMode(docEl.getAttribute("data-theme-mode"));
+        var idx = MODES.indexOf(current);
+        var delta = key === "ArrowRight" || key === "ArrowDown" ? 1 : -1;
+        var nextMode = MODES[(idx + delta + MODES.length) % MODES.length];
+        applyTheme(nextMode, true);
+        var targetBtn = group.querySelector('[data-theme-option="' + nextMode + '"]');
+        if (targetBtn) targetBtn.focus();
+      });
+    })(segGroups[g]);
+  }
+
+  if (cycleBtn) {
+    cycleBtn.addEventListener("click", function () {
+      var current = normalizeMode(docEl.getAttribute("data-theme-mode"));
+      var next = current === "light" ? "dark" : current === "dark" ? "auto" : "light";
+      applyTheme(next, true);
+    });
+  }
+
+  if (window.matchMedia) {
+    var darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+    var onSchemeChange = function () {
+      if (docEl.getAttribute("data-theme-mode") === "auto") {
+        applyTheme("auto", false);
+      }
+    };
+    if (darkMedia.addEventListener) darkMedia.addEventListener("change", onSchemeChange);
+    else if (darkMedia.addListener) darkMedia.addListener(onSchemeChange);
+  }
+
+  // ---------- 2. 代码块复制（Clipboard API + execCommand 离线回退） ----------
+  var copyTimers = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  function fallbackCopy(text, onSuccess) {
+    var textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.left = "-9999px";
+    textarea.style.top = "0";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+      if (document.execCommand("copy")) onSuccess();
+    } catch (err) {
+      /* 复制失败时不伪造成功状态 */
+    }
+    document.body.removeChild(textarea);
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    var btn = target && target.closest ? target.closest("[data-copy-code]") : null;
+    if (!btn) return;
+    var wrapper = btn.closest(".gh-code-wrapper");
+    if (!wrapper) return;
+    var codeEl = wrapper.querySelector("pre code") || wrapper.querySelector("pre");
+    if (!codeEl) return;
+    var text = codeEl.textContent || "";
+
+    function markCopied() {
+      btn.setAttribute("data-copied", "true");
+      announce(CFG.copiedText);
+      if (copyTimers) {
+        var prev = copyTimers.get(btn);
+        if (prev) clearTimeout(prev);
+        copyTimers.set(
+          btn,
+          setTimeout(function () {
+            btn.removeAttribute("data-copied");
+            copyTimers["delete"](btn);
+          }, 1600),
+        );
+      } else {
+        setTimeout(function () {
+          btn.removeAttribute("data-copied");
+        }, 1600);
+      }
+    }
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(markCopied)
+        ["catch"](function () {
+          fallbackCopy(text, markCopied);
+        });
+    } else {
+      fallbackCopy(text, markCopied);
+    }
+  });
+
+  // ---------- 3. 顶栏标题显隐、阅读进度与目录大纲交互 ----------
+  var topbar = document.querySelector(".gh-topbar");
+  var docHeading = document.querySelector(".gh-doc-header h1");
+  var toc = document.getElementById("gh-toc");
+  var tocScroll = toc ? toc.querySelector(".gh-toc-scroll") : null;
+  var tocCount = toc ? toc.querySelector(".gh-toc-count") : null;
+  var progressBar = toc ? toc.querySelector(".gh-toc-progress-bar") : null;
+  var foldAllBtn = toc ? toc.querySelector(".gh-toc-fold-all") : null;
+  var filterButtons = toc
+    ? Array.prototype.slice.call(toc.querySelectorAll("[data-toc-filter]"))
+    : [];
+  var collapsibleGroups = toc
+    ? Array.prototype.slice.call(toc.querySelectorAll('.gh-toc-group[data-has-children="true"]'))
+    : [];
+  var tocOpenBtn = document.getElementById("gh-toc-open");
+  var tocCloseBtn = toc ? toc.querySelector(".gh-toc-close") : null;
+  var tocBackdrop = document.getElementById("gh-toc-backdrop");
+
+  var tocEntries = [];
+  if (toc) {
+    var tocLinks = Array.prototype.slice.call(toc.querySelectorAll("a.gh-toc-link[data-target]"));
+    for (var k = 0; k < tocLinks.length; k++) {
+      var link = tocLinks[k];
+      var targetId = link.getAttribute("data-target");
+      var targetEl = targetId ? document.getElementById(targetId) : null;
+      if (!targetEl) continue;
+      tocEntries.push({
+        link: link,
+        targetId: targetId,
+        targetEl: targetEl,
+        rowEl: link.closest(".gh-toc-row"),
+        groupEl: link.closest(".gh-toc-group"),
+        isQuestion: link.classList.contains("gh-toc-link--q"),
+      });
+    }
+  }
+
+  var filterMode = "all";
+  var lastVisibleActiveLink = null;
+  var activeFlashTarget = null;
+  var activeFlashTimer = 0;
+
+  function prefersReducedMotion() {
+    return Boolean(
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+    );
+  }
+
+  function setGroupCollapsed(group, collapsed) {
+    if (collapsed) group.setAttribute("data-collapsed", "true");
+    else group.removeAttribute("data-collapsed");
+    var toggle = group.querySelector(".gh-toc-toggle");
+    if (toggle) {
+      var label = collapsed ? CFG.expand : CFG.collapse;
+      toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      toggle.setAttribute("aria-label", label);
+      toggle.setAttribute("title", label);
+    }
+  }
+
+  function syncFoldAllButton() {
+    if (!foldAllBtn || collapsibleGroups.length === 0) return;
+    var allCollapsed = true;
+    for (var i = 0; i < collapsibleGroups.length; i++) {
+      if (collapsibleGroups[i].getAttribute("data-collapsed") !== "true") {
+        allCollapsed = false;
+        break;
+      }
+    }
+    var label = allCollapsed ? CFG.expandAll : CFG.collapseAll;
+    foldAllBtn.setAttribute("data-all-collapsed", allCollapsed ? "true" : "false");
+    foldAllBtn.setAttribute("aria-label", label);
+    foldAllBtn.setAttribute("title", label);
+  }
+
+  function clearActiveStates() {
+    for (var i = 0; i < tocEntries.length; i++) {
+      var item = tocEntries[i];
+      item.link.classList.remove("is-active", "is-active-ancestor");
+      item.link.removeAttribute("aria-current");
+      if (item.rowEl) item.rowEl.classList.remove("is-active", "is-active-ancestor");
+      if (item.groupEl) item.groupEl.classList.remove("is-active-ancestor");
+    }
+  }
+
+  function ensureTocLinkVisible(link) {
+    if (!tocScroll || !link) return;
+    if (tocScroll.scrollHeight <= tocScroll.clientHeight) return;
+    var containerRect = tocScroll.getBoundingClientRect();
+    var linkRect = link.getBoundingClientRect();
+    var pad = 20;
+    if (linkRect.top < containerRect.top + pad) {
+      tocScroll.scrollTop += linkRect.top - containerRect.top - pad;
+    } else if (linkRect.bottom > containerRect.bottom - pad) {
+      tocScroll.scrollTop += linkRect.bottom - containerRect.bottom + pad;
+    }
+  }
+
+  function applyActiveEntry(entry) {
+    clearActiveStates();
+    if (!entry) {
+      lastVisibleActiveLink = null;
+      return;
+    }
+
+    var visibleLink = null;
+    if (filterMode === "questions") {
+      if (entry.isQuestion) {
+        entry.link.classList.add("is-active");
+        entry.link.setAttribute("aria-current", "location");
+        if (entry.rowEl) entry.rowEl.classList.add("is-active");
+        visibleLink = entry.link;
+      } else if (entry.groupEl) {
+        var parentQ = entry.groupEl.querySelector(".gh-toc-link--q");
+        var parentRow = entry.groupEl.querySelector(".gh-toc-row");
+        if (parentQ) {
+          parentQ.classList.add("is-active");
+          parentQ.setAttribute("aria-current", "location");
+          visibleLink = parentQ;
+        }
+        if (parentRow) parentRow.classList.add("is-active");
+      }
+    } else if (
+      !entry.isQuestion &&
+      entry.groupEl &&
+      entry.groupEl.getAttribute("data-collapsed") === "true"
+    ) {
+      entry.groupEl.classList.add("is-active-ancestor");
+      var collapsedParentRow = entry.groupEl.querySelector(".gh-toc-row");
+      if (collapsedParentRow) collapsedParentRow.classList.add("is-active-ancestor");
+      var collapsedParentQ = entry.groupEl.querySelector(".gh-toc-link--q");
+      if (collapsedParentQ) {
+        collapsedParentQ.classList.add("is-active-ancestor");
+        collapsedParentQ.setAttribute("aria-current", "location");
+        visibleLink = collapsedParentQ;
+      }
+    } else {
+      entry.link.classList.add("is-active");
+      entry.link.setAttribute("aria-current", "location");
+      if (entry.rowEl) entry.rowEl.classList.add("is-active");
+      visibleLink = entry.link;
+    }
+
+    if (visibleLink && visibleLink !== lastVisibleActiveLink) {
+      lastVisibleActiveLink = visibleLink;
+      ensureTocLinkVisible(visibleLink);
+    }
+  }
+
+  function updateScrollState() {
+    if (topbar && docHeading) {
+      var headingBottom = docHeading.getBoundingClientRect().bottom;
+      topbar.classList.toggle("is-scrolled", headingBottom <= 56);
+    }
+
+    if (progressBar) {
+      var maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
+      var ratio = maxScroll > 0 ? Math.min(1, Math.max(0, window.scrollY / maxScroll)) : 1;
+      progressBar.style.transform = "scaleX(" + ratio.toFixed(4) + ")";
+    }
+
+    if (tocEntries.length === 0) return;
+
+    var activeOffset = window.innerWidth < DESKTOP_BP ? 96 : 64;
+    var atBottom =
+      window.scrollY > 0 && window.innerHeight + window.scrollY >= docEl.scrollHeight - 24;
+
+    var activeEntry = null;
+    if (atBottom) {
+      activeEntry = tocEntries[tocEntries.length - 1];
+    } else {
+      for (var i = 0; i < tocEntries.length; i++) {
+        var top = tocEntries[i].targetEl.getBoundingClientRect().top;
+        if (top <= activeOffset) {
+          activeEntry = tocEntries[i];
+        } else {
+          break;
+        }
+      }
+      if (!activeEntry) activeEntry = tocEntries[0];
+    }
+
+    applyActiveEntry(activeEntry);
+  }
+
+  var scrollRaf = 0;
+  function scheduleScrollUpdate() {
+    if (scrollRaf) return;
+    scrollRaf = window.requestAnimationFrame(function () {
+      scrollRaf = 0;
+      updateScrollState();
+    });
+  }
+
+  window.addEventListener("scroll", scheduleScrollUpdate, { passive: true });
+  window.addEventListener("resize", scheduleScrollUpdate, { passive: true });
+
+  // ---------- 4. 移动端目录抽屉（焦点陷阱 + Esc + 滚动锁 + 宽屏复位） ----------
+  var drawerOpen = false;
+
+  function getDrawerFocusable() {
+    if (!toc) return [];
+    var candidates = Array.prototype.slice.call(
+      toc.querySelectorAll('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'),
+    );
+    var visible = [];
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.getClientRects().length > 0 && window.getComputedStyle(el).visibility !== "hidden") {
+        visible.push(el);
+      }
+    }
+    return visible;
+  }
+
+  function openDrawer() {
+    if (!toc || window.innerWidth >= DESKTOP_BP) return;
+    drawerOpen = true;
+    toc.classList.add("is-open");
+    if (tocBackdrop) tocBackdrop.hidden = false;
+    if (tocOpenBtn) tocOpenBtn.setAttribute("aria-expanded", "true");
+    docEl.classList.add("is-toc-open");
+    document.body.classList.add("is-toc-open");
+    var focusTarget = tocCloseBtn || getDrawerFocusable()[0];
+    if (focusTarget) focusTarget.focus();
+  }
+
+  function closeDrawer(restoreFocus) {
+    if (!drawerOpen || !toc) return;
+    drawerOpen = false;
+    toc.classList.remove("is-open");
+    if (tocBackdrop) tocBackdrop.hidden = true;
+    if (tocOpenBtn) tocOpenBtn.setAttribute("aria-expanded", "false");
+    docEl.classList.remove("is-toc-open");
+    document.body.classList.remove("is-toc-open");
+    if (restoreFocus && tocOpenBtn) tocOpenBtn.focus();
+  }
+
+  if (tocOpenBtn) {
+    tocOpenBtn.addEventListener("click", function () {
+      if (drawerOpen) closeDrawer(true);
+      else openDrawer();
+    });
+  }
+  if (tocCloseBtn) {
+    tocCloseBtn.addEventListener("click", function () {
+      closeDrawer(true);
+    });
+  }
+  if (tocBackdrop) {
+    tocBackdrop.addEventListener("click", function () {
+      closeDrawer(true);
+    });
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (!drawerOpen) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDrawer(true);
+      return;
+    }
+    if (event.key === "Tab") {
+      var focusables = getDrawerFocusable();
+      if (focusables.length === 0) return;
+      var first = focusables[0];
+      var last = focusables[focusables.length - 1];
+      var active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !toc.contains(active)) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !toc.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+
+  if (window.matchMedia) {
+    var desktopMedia = window.matchMedia("(min-width: " + DESKTOP_BP + "px)");
+    var onBreakpointChange = function (e) {
+      if (e.matches && drawerOpen) closeDrawer(false);
+    };
+    if (desktopMedia.addEventListener) desktopMedia.addEventListener("change", onBreakpointChange);
+    else if (desktopMedia.addListener) desktopMedia.addListener(onBreakpointChange);
+  }
+
+  // ---------- 5. 目录筛选、分组折叠、一键展开/折叠与平滑跳转 ----------
+  if (toc) {
+    for (var f = 0; f < filterButtons.length; f++) {
+      (function (btn) {
+        btn.addEventListener("click", function () {
+          var nextFilter = btn.getAttribute("data-toc-filter") === "questions" ? "questions" : "all";
+          if (nextFilter === filterMode) return;
+          filterMode = nextFilter;
+          toc.setAttribute("data-filter", filterMode);
+          for (var j = 0; j < filterButtons.length; j++) {
+            var pressed = filterButtons[j].getAttribute("data-toc-filter") === filterMode;
+            filterButtons[j].setAttribute("aria-pressed", pressed ? "true" : "false");
+          }
+          if (tocCount) {
+            var countVal =
+              filterMode === "questions"
+                ? tocCount.getAttribute("data-count-questions")
+                : tocCount.getAttribute("data-count-all");
+            if (countVal !== null) tocCount.textContent = countVal;
+          }
+          updateScrollState();
+        });
+      })(filterButtons[f]);
+    }
+
+    if (foldAllBtn) {
+      foldAllBtn.addEventListener("click", function () {
+        var allCollapsed = foldAllBtn.getAttribute("data-all-collapsed") === "true";
+        var nextCollapsed = !allCollapsed;
+        for (var i = 0; i < collapsibleGroups.length; i++) {
+          setGroupCollapsed(collapsibleGroups[i], nextCollapsed);
+        }
+        syncFoldAllButton();
+        updateScrollState();
+      });
+    }
+
+    toc.addEventListener("click", function (event) {
+      var target = event.target;
+      var toggle = target && target.closest ? target.closest(".gh-toc-toggle") : null;
+      if (toggle) {
+        var group = toggle.closest(".gh-toc-group");
+        if (group) {
+          var isCollapsed = group.getAttribute("data-collapsed") === "true";
+          setGroupCollapsed(group, !isCollapsed);
+          syncFoldAllButton();
+          updateScrollState();
+        }
+        return;
+      }
+
+      var link = target && target.closest ? target.closest("a.gh-toc-link[data-target]") : null;
+      if (!link) return;
+      var targetId = link.getAttribute("data-target");
+      var dest = targetId ? document.getElementById(targetId) : null;
+      if (!dest) return;
+
+      event.preventDefault();
+      if (drawerOpen) closeDrawer(false);
+
+      var reduced = prefersReducedMotion();
+      dest.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+
+      if (!reduced) {
+        if (activeFlashTarget) activeFlashTarget.classList.remove("gh-target-flash");
+        if (activeFlashTimer) clearTimeout(activeFlashTimer);
+        void dest.offsetWidth;
+        dest.classList.add("gh-target-flash");
+        activeFlashTarget = dest;
+        activeFlashTimer = setTimeout(function () {
+          dest.classList.remove("gh-target-flash");
+          if (activeFlashTarget === dest) activeFlashTarget = null;
+          activeFlashTimer = 0;
+        }, 1100);
+      }
+
+      try {
+        history.replaceState(null, "", "#" + targetId);
+      } catch (err) {
+        /* file:// 等受限环境下忽略历史 API 异常 */
+      }
+
+      for (var i = 0; i < tocEntries.length; i++) {
+        if (tocEntries[i].link === link) {
+          applyActiveEntry(tocEntries[i]);
+          break;
+        }
+      }
+    });
+
+    syncFoldAllButton();
+  }
+
+  updateScrollState();
+})();`
+}
+
+// ==================== 消息与整页文档装配 ====================
+
+function formatMessageHtml(
+  msg: ExportMessage,
+  metadata: ExportMetadata,
+  renderedBodyHtml: string,
+  turnNumber?: number,
+  articleId?: string,
+): string {
+  const isUser = msg.role === "user"
+  const isAssistant = msg.role === "assistant"
+  let label = isUser
+    ? metadata.customUserName || t("exportUserLabel")
+    : isAssistant
+      ? metadata.customModelName || metadata.source
+      : msg.role
+
+  if (metadata.showIndex && turnNumber) {
+    label = `${turnNumber}. ${label}`
+  }
+  const icon = isUser ? USER_ICON_SVG : ASSISTANT_ICON_SVG
+  const idAttr = articleId ? ` id="${articleId}"` : ""
+
+  return `<article${idAttr} class="gh-message" data-role="${escapeHtml(msg.role)}">
+  <div class="gh-msg-head">
+    <span class="gh-avatar" aria-hidden="true">${icon}</span>
+    <span class="gh-msg-name">${escapeHtml(label)}</span>
+  </div>
+  <div class="gh-markdown-preview">${renderedBodyHtml}</div>
+</article>`
+}
+
+/**
+ * 格式化为自包含的单文件 HTML
+ */
+export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]): string {
+  const lang = escapeHtml(getCurrentLang() || "en")
+  const title = escapeHtml(metadata.title)
+  const time = escapeHtml(metadata.exportTime)
+  const source = escapeHtml(metadata.source)
+  const normalizedMessages = normalizeExportMessages(messages)
+
+  const orphanHeadings: OutlineHeading[] = []
+  const turnGroups: OutlineTurnGroup[] = []
+  const headingSeqByTurn = new Map<number, number>()
+  const nextHeadingSeq = (turn: number): number => {
+    const next = (headingSeqByTurn.get(turn) || 0) + 1
+    headingSeqByTurn.set(turn, next)
+    return next
+  }
+
+  let turnNumber = 0
+  const messagesHtml = normalizedMessages
+    .map((msg) => {
+      const rendered = renderExportMarkdown(msg.content)
+
+      if (msg.role === "user") {
+        turnNumber += 1
+        const turnId = `gh-turn-${turnNumber}`
+        const queryLabel = extractUserQueryOutlineLabel(msg.content, turnNumber)
+        turnGroups.push({
+          turnNumber,
+          id: turnId,
+          label: queryLabel,
+          headings: [],
+        })
+        return formatMessageHtml(msg, metadata, stripHeadingIds(rendered), turnNumber, turnId)
+      }
+
+      const { html: indexedHtml, headings } = indexAssistantHeadings(rendered, turnNumber, () =>
+        nextHeadingSeq(turnNumber),
+      )
+
+      if (headings.length > 0) {
+        if (turnGroups.length > 0) {
+          turnGroups[turnGroups.length - 1].headings.push(...headings)
+        } else {
+          orphanHeadings.push(...headings)
+        }
+      }
+
+      // 开场 assistant（turnNumber 仍为 0）不传序号，标题不编号
+      return formatMessageHtml(msg, metadata, indexedHtml, turnNumber > 0 ? turnNumber : undefined)
+    })
+    .join("\n")
+
+  const userQueryCount = turnGroups.length
+  const assistantHeadingCount =
+    orphanHeadings.length + turnGroups.reduce((sum, group) => sum + group.headings.length, 0)
+  const totalOutlineNodes = userQueryCount + assistantHeadingCount
+  const hasOutline = userQueryCount >= 2 || totalOutlineNodes >= 3
+
+  const outlineLabel = escapeHtml(t("tabOutline"))
+  const themeAutoLabel = escapeHtml(t("themeAuto"))
+
+  const topbarOpenBtnHtml = hasOutline
+    ? `\n  <button id="gh-toc-open" class="gh-topbar-btn" type="button" aria-label="${outlineLabel}" title="${outlineLabel}" aria-controls="gh-toc" aria-expanded="false">${OUTLINE_ICON_SVG}</button>`
+    : ""
+
+  const topbarHtml = `<header class="gh-topbar" data-has-outline="${hasOutline ? "true" : "false"}">${topbarOpenBtnHtml}
+  <span class="gh-topbar-title" title="${title}">${title}</span>
+  <button id="gh-theme-cycle" class="gh-topbar-btn" type="button" data-theme-mode="auto" aria-label="${themeAutoLabel}" title="${themeAutoLabel}">${renderSunIconSvg(18)}${renderMoonIconSvg(18)}${renderSystemIconSvg(18)}</button>
+</header>`
+
+  const readerToolsHtml = hasOutline
+    ? ""
+    : `<div class="gh-reader-tools">
+  ${renderThemeSegmentedControl()}
+</div>`
+
+  const tocHtml = hasOutline
+    ? `\n${renderOutlineRailHtml(
+        orphanHeadings,
+        turnGroups,
+        totalOutlineNodes,
+        userQueryCount,
+        assistantHeadingCount,
+      )}`
+    : ""
+
+  const tocBackdropHtml = hasOutline
+    ? '\n<div id="gh-toc-backdrop" class="gh-toc-backdrop" hidden></div>'
+    : ""
+
+  return `<!DOCTYPE html>
+<html lang="${lang}" data-theme="auto" data-theme-mode="auto" data-reader="standalone">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${title}</title>
+<style>${getExportHtmlCss()}</style>
+<script>${THEME_BOOTSTRAP_JS}</script>
+</head>
+<body>
+${topbarHtml}${readerToolsHtml ? `\n${readerToolsHtml}` : ""}
+<div class="gh-layout" data-has-outline="${hasOutline ? "true" : "false"}">
+  <main class="gh-shell">
+    <header class="gh-doc-header">
+      <h1>${title}</h1>
+      <div class="gh-doc-meta">
+        <span class="gh-doc-time">${time}</span>
+        <span class="gh-meta-dot" aria-hidden="true">·</span>
+        <span class="gh-doc-source">${source}</span>
+      </div>
+    </header>
+    <section class="gh-conversation">
+${messagesHtml}
+    </section>
+    <footer class="gh-doc-footer">
+      <span>Ophel Atlas</span>
+      <span>${time}</span>
+    </footer>
+  </main>${tocHtml}
+</div>${tocBackdropHtml}
+<div id="gh-live-region" class="gh-sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<script>${getExportHtmlJs()}</script>
+</body>
+</html>`
+}

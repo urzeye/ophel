@@ -247,10 +247,10 @@ export const USERSCRIPT_INLINE_STYLE_SOURCES = [
   "src/core/watermark-remover.ts",
   "src/styles/conversation-sync-review-inline.ts",
   "src/styles/export-document-inline.ts",
+  "src/styles/export-html-inline.ts",
   "src/styles/image-export-inline.ts",
   "src/styles/native-theme-adapters/chatgpt.ts",
   "src/tabs/options/components/CustomStyleEditorDialog.tsx",
-  "src/utils/exporter.ts",
 ] as const
 
 export const USERSCRIPT_HOST_STYLE_SOURCES = ["src/styles/queue-overlay.css"] as const

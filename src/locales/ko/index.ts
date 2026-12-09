@@ -1137,6 +1137,9 @@ export const ko = {
   exportMetaConvTitle: "제목",
   exportMetaTime: "시간",
   exportMetaSource: "소스",
+  exportHtmlOutlineAll: "전체",
+  exportHtmlOutlineQueriesOnly: "질문만",
+  exportHtmlCopied: "복사됨",
   exportNotSupported: "이 사이트에서는 내보내기를 지원하지 않습니다",
   // Image export
   exportToImage: "공유 이미지",
