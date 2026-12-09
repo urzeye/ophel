@@ -63,6 +63,10 @@ export const useGlobalSearchKeyboard = ({
   // 用 ref 持有最新的事件处理函数，避免每次依赖变化都重新注册 listener
   const handleSearchNavigationRef = useRef<((event: KeyboardEvent) => void) | undefined>(undefined)
   handleSearchNavigationRef.current = (event: KeyboardEvent) => {
+    if (event.isComposing || event.keyCode === 229) {
+      return
+    }
+
     if (event.key === "Escape") {
       event.preventDefault()
       event.stopPropagation()

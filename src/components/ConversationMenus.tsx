@@ -93,14 +93,23 @@ export const ContextMenu: React.FC<MenuProps> = ({ anchorEl, anchorPoint, onClos
       }
     }
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+
     // 延迟添加监听，避免立即触发
     const timer = setTimeout(() => {
       document.addEventListener("click", handleClickOutside, true) // 使用捕获阶段
     }, 0)
+    document.addEventListener("keydown", handleKeyDown, true)
 
     return () => {
       clearTimeout(timer)
       document.removeEventListener("click", handleClickOutside, true)
+      document.removeEventListener("keydown", handleKeyDown, true)
     }
   }, [anchorEl, anchorPoint, onClose])
 

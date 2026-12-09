@@ -6,6 +6,7 @@ import type {
   ConversationSegmentedExportMode,
 } from "~core/conversation-manager"
 import { t } from "~utils/i18n"
+import { showToast } from "~utils/toast"
 
 import { DialogOverlay } from "./ui/Dialog"
 
@@ -246,7 +247,7 @@ const SEGMENTED_EXPORT_DIALOG_STYLES = `
   .gh-segmented-export-primary {
     border-color: transparent;
     background: var(--gh-primary, #4285f4);
-    color: white;
+    color: var(--gh-text-on-primary, #ffffff);
   }
   .gh-segmented-export-primary:hover:not(:disabled) {
     background: color-mix(in srgb, var(--gh-primary, #4285f4) 86%, black);
@@ -284,7 +285,7 @@ function parseSegmentRange(value: string, segments: ConversationExportSegment[])
   }
 
   value
-    .split(",")
+    .split(/[,，、]/)
     .map((part) => part.trim())
     .filter(Boolean)
     .forEach((part) => {
@@ -359,7 +360,12 @@ export const SegmentedExportDialog: React.FC<SegmentedExportDialogProps> = ({
   }
 
   const applyRangeSelection = () => {
+    if (!rangeInput.trim()) return
     const next = parseSegmentRange(rangeInput, draft.segments)
+    if (next.size === 0) {
+      showToast(t("segmentedExportNoMatches"))
+      return
+    }
     setSelectedIds(next)
   }
 
@@ -429,6 +435,7 @@ export const SegmentedExportDialog: React.FC<SegmentedExportDialogProps> = ({
           <button
             type="button"
             className="gh-segmented-export-button"
+            disabled={!rangeInput.trim()}
             onClick={applyRangeSelection}>
             {t("segmentedExportApplyRange")}
           </button>

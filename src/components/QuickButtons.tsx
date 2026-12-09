@@ -23,7 +23,7 @@ import type { OutlineManager } from "~core/outline-manager"
 import { useOutlineNavigation } from "~hooks/useOutlineNavigation"
 import { useSettingsStore } from "~stores/settings-store"
 import { loadHistoryUntil } from "~utils/history-loader"
-import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
+import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS, hasOphelEdgePeekOverlay } from "~utils/dom-toolkit"
 import { t } from "~utils/i18n"
 import { getScrollInfo, smartScrollTo, smartScrollToBottom } from "~utils/scroll-helper"
 import {
@@ -197,6 +197,8 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
 
   // 工具菜单状态
   const groupRef = useRef<HTMLDivElement>(null)
+  const toolsTriggerRef = useRef<HTMLButtonElement>(null)
+  const toolsMenuRef = useRef<HTMLDivElement>(null)
   const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false)
   const [viewportSize, setViewportSize] = useState<ViewportSize>(readViewportSize)
   const viewportSizeRef = useRef<ViewportSize>(viewportSize)
@@ -210,17 +212,36 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
     )
   }, [])
 
-  // 点击外部关闭菜单
+  // 点击外部或按 Esc 关闭菜单
   useEffect(() => {
     if (!isToolsMenuOpen) return
     const handleClickOutside = (e: MouseEvent) => {
-      const target = e.target as Node
-      if (groupRef.current && !groupRef.current.contains(target)) {
+      const path = e.composedPath()
+      const isInsideTools =
+        (toolsTriggerRef.current !== null && path.includes(toolsTriggerRef.current)) ||
+        (toolsMenuRef.current !== null && path.includes(toolsMenuRef.current))
+      if (!isInsideTools) {
         setIsToolsMenuOpen(false)
       }
     }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return
+      const rootNode = groupRef.current?.getRootNode()
+      const roots: Array<Element | ShadowRoot> = [
+        ...(document.body ? [document.body] : []),
+        ...(typeof ShadowRoot !== "undefined" && rootNode instanceof ShadowRoot ? [rootNode] : []),
+      ]
+      if (hasOphelEdgePeekOverlay(roots)) return
+      e.preventDefault()
+      e.stopPropagation()
+      setIsToolsMenuOpen(false)
+    }
     document.addEventListener("mousedown", handleClickOutside)
-    return () => document.removeEventListener("mousedown", handleClickOutside)
+    document.addEventListener("keydown", handleKeyDown, true)
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside)
+      document.removeEventListener("keydown", handleKeyDown, true)
+    }
   }, [isToolsMenuOpen])
 
   const [groupPosition, setGroupPosition] = useState<GroupPosition | null>(persistedGroupPosition)
@@ -973,6 +994,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         placement={quickBtnTooltipPlacement}
         disabled={isDragging || isPressing || isToolsMenuOpen}>
         <button
+          ref={isFloatingToolbarBtn ? toolsTriggerRef : undefined}
           id={id === "theme" ? "quick-theme-btn" : undefined}
           className={`quick-prompt-btn gh-interactive ${isPanelOnly ? "panel-only" : ""} ${isPanelBtn ? "panel-btn" : ""} ${isActive ? "active" : ""} ${isFloatingToolbarBtn ? "tools-trigger-btn" : ""} ${isZenModeBtn ? "zen-mode-btn" : ""} ${isAnchorActive ? "has-anchor" : ""}`}
           style={
@@ -1486,6 +1508,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
         {/* 工具菜单 Popover */}
         {isToolsMenuOpen && (
           <div
+            ref={toolsMenuRef}
             className={`quick-menu-popover ${toolsMenuSideClass}`}
             {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
             onPointerDown={(e) => e.stopPropagation()}

@@ -132,7 +132,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({
     marginTop: "8px",
     padding: "8px 20px",
     background: "var(--gh-primary, #4285f4)",
-    color: "white",
+    color: "var(--gh-text-on-primary, #ffffff)",
     border: "none",
     borderRadius: "6px",
     fontSize: "13px",
