@@ -929,7 +929,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     if (!isOpen || !isDrawer) return
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return
       if (isEventFromEscapeLayer(event) || hasOphelInteractionLayer(getPanelInteractionRoots())) {
         return
       }

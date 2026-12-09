@@ -635,7 +635,7 @@ export const ko = {
   inserted: "프롬프트가 삽입되었습니다",
   scrolling: "페이지가 스크롤 중입니다. 잠시만 기다려 주세요...",
   noTextarea: "입력창을 찾을 수 없습니다. 먼저 입력 영역을 클릭하세요",
-  confirmDelete: "이 프롬프트를 삭제하시겠습니까?",
+  confirmDelete: "삭제하시겠습니까?",
   // Settings panel
   settingsTitle: "일반 설정",
   panelSettingsTitle: "패널 설정",
@@ -1339,7 +1339,7 @@ export const ko = {
   webdavSectionTitle: "WebDAV 클라우드 동기화",
   webdavDesc: "데이터를 WebDAV 서버(예: Nextcloud, Owncloud)와 동기화합니다",
   webdavProvider: "공급자",
-  providerJianguoyun: "Nutstore (坚果云)",
+  providerJianguoyun: "Nutstore (Jianguoyun)",
   providerJianguoyunHint:
     "Nutstore 보안 설정에서 서드파티 앱 비밀번호를 생성하세요. 로그인 비밀번호를 사용하지 마세요.",
   providerJianguoyunPasswordPlaceholder: "서드파티 앱 비밀번호",
@@ -1930,7 +1930,7 @@ export const ko = {
   modelLockEnabled: "모델 잠금이 활성화되었습니다",
   modelLockDisabled: "모델 잠금이 비활성화되었습니다",
   modelLockNoKeyword: "No keyword set for this model",
-  toggleTheme: "Toggle Theme",
+  toggleTheme: "테마 전환",
   outlineSettingsTitle: "개요 설정",
   outlineEnabledLabel: "Enable Outline",
   outlineShowUserQueriesLabel: "사용자 질문 표시",

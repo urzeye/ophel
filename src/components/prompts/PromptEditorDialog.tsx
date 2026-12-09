@@ -5,7 +5,7 @@ import { PlatformIcon } from "~components/PlatformIcon"
 import { CheckIcon, ChevronDownIcon, GlobeIcon, SearchIcon } from "~components/icons"
 import { Button } from "~components/ui"
 import { useSupportedAiPlatforms } from "~hooks/useSupportedAiPlatforms"
-import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
+import { OPHEL_ESCAPE_LAYER_PROPS, OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
 import { getHighlightStyles, renderMarkdown } from "~utils/markdown"
 import { showCopySuccess } from "~utils/icons"
 import { t } from "~utils/i18n"
@@ -87,6 +87,10 @@ const PROMPT_EDITOR_STYLES = `
   background: var(--gh-bg-secondary, #f9fafb);
   box-shadow: var(--gh-shadow-sm, 0 8px 20px rgba(0, 0, 0, 0.08));
   animation: gh-prompt-platform-panel-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.gh-prompt-platform-picker-panel:focus {
+  outline: none;
 }
 
 .gh-prompt-platform-search {
@@ -422,8 +426,9 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
       setPlatformSearchQuery("")
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return
       event.preventDefault()
+      event.stopPropagation()
       setIsPlatformPickerOpen(false)
       setPlatformSearchQuery("")
       platformPickerTriggerRef.current?.focus()
@@ -608,7 +613,7 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
             }}>
             {t("promptPlatformLabel")}
           </div>
-          <div ref={platformPickerRef}>
+          <div ref={platformPickerRef} {...(isPlatformPickerOpen ? OPHEL_ESCAPE_LAYER_PROPS : {})}>
             <button
               ref={platformPickerTriggerRef}
               type="button"
@@ -657,7 +662,9 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
                   id="gh-prompt-platform-picker-panel"
                   className="gh-prompt-platform-picker-panel gh-interactive"
                   {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
+                  {...OPHEL_ESCAPE_LAYER_PROPS}
                   role="group"
+                  tabIndex={-1}
                   aria-labelledby="gh-prompt-platform-label"
                   data-placement={platformPickerPosition.placement}
                   style={{
@@ -754,7 +761,9 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
                   background: showPreview
                     ? "var(--gh-primary, #4285f4)"
                     : "var(--gh-hover, #f3f4f6)",
-                  color: showPreview ? "white" : "var(--gh-text-secondary, #6b7280)",
+                  color: showPreview
+                    ? "var(--gh-text-on-primary, #ffffff)"
+                    : "var(--gh-text-secondary, #6b7280)",
                   border: "1px solid var(--gh-border, #d1d5db)",
                   borderRadius: "4px",
                   cursor: "pointer",

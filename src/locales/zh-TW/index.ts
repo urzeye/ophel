@@ -510,7 +510,7 @@ export const zhTW = {
   inserted: "已插入提示詞",
   scrolling: "頁面正在捲動，請稍後...",
   noTextarea: "未找到輸入框，請點擊輸入框後重試",
-  confirmDelete: "確定刪除?",
+  confirmDelete: "確定刪除？",
   // 設置面板
   generalTab: "通用",
   tabSettingsTab: "標籤頁",
@@ -651,7 +651,7 @@ export const zhTW = {
   "themePreset_retro-terminal": "黑客終端",
   "themePreset_eva-unit-01": "代號：暴走",
   themePreset_aurora: "極光行者",
-  toggleTheme: "切换主题",
+  toggleTheme: "切換主題",
   anchorUpdated: "錨點已更新",
   jumpToAnchor: "返回之前位置",
 
@@ -711,7 +711,7 @@ export const zhTW = {
   completionReminderSoundOnlyDesc: "Safari 不支援系統通知；生成完成後可播放提示音。",
   exportPartialSuccess: "文字已匯出，{count} 個附件未能下載，請查看壓縮檔中的清單。",
   showNotificationLabel: "傳送桌面通知",
-  showNotificationDesc: "生成完成時傳送系统通知",
+  showNotificationDesc: "生成完成時傳送系統通知",
   notificationSoundLabel: "通知聲音",
   notificationSoundDesc: "生成完成時播放提示音",
   notificationSoundPresetLabel: "提示音預設",

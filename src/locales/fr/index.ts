@@ -649,7 +649,7 @@ export const fr = {
   inserted: "Prompt inséré",
   scrolling: "Défilement en cours, attendez...",
   noTextarea: "Zone de texte non trouvée",
-  confirmDelete: "Supprimer ce prompt ?",
+  confirmDelete: "Confirmer la suppression ?",
   // Settings panel
   settingsTitle: "Réglages",
   panelSettingsTitle: "Réglages du Panneau",

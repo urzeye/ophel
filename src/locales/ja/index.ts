@@ -642,7 +642,7 @@ export const ja = {
   inserted: "プロンプトを挿入しました",
   scrolling: "ページスクロール中、お待ちください...",
   noTextarea: "入力エリアが見つかりません。まず入力欄をクリックしてください",
-  confirmDelete: "このプロンプトを削除しますか？",
+  confirmDelete: "削除しますか？",
   // Settings panel
   settingsTitle: "基本設定",
   panelSettingsTitle: "パネル設定",

@@ -1,8 +1,9 @@
 import React from "react"
 import { createPortal } from "react-dom"
 
-import { ClearIcon } from "~components/icons"
+import { ClearIcon, CopyIcon, EditIcon } from "~components/icons"
 import { PromptPlatformSummary } from "~components/prompts/PromptPlatformSummary"
+import { Tooltip } from "~components/ui"
 import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
 import { showCopySuccess } from "~utils/icons"
 import { t } from "~utils/i18n"
@@ -15,6 +16,8 @@ interface PromptPreviewModalProps {
   prompt: Prompt | null
   previewRef: React.RefObject<HTMLDivElement>
   onClose: () => void
+  onCopy?: (prompt: Prompt, e: React.MouseEvent<HTMLButtonElement>) => void
+  onEdit?: (prompt: Prompt) => void
   currentPlatformId?: string | null
 }
 
@@ -44,7 +47,7 @@ const PROMPT_PREVIEW_MODAL_STYLES = `
 .gh-prompt-preview-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10001;
+  z-index: 2147483647;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -137,6 +140,14 @@ const PROMPT_PREVIEW_MODAL_STYLES = `
   white-space: nowrap;
 }
 
+.gh-prompt-preview-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gh-prompt-preview-action,
 .gh-prompt-preview-close {
   width: 32px;
   height: 32px;
@@ -144,6 +155,7 @@ const PROMPT_PREVIEW_MODAL_STYLES = `
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 8px;
   background: var(--gh-hover, #f3f4f6);
@@ -156,16 +168,19 @@ const PROMPT_PREVIEW_MODAL_STYLES = `
     transform 0.15s ease;
 }
 
+.gh-prompt-preview-action:hover,
 .gh-prompt-preview-close:hover {
   border-color: color-mix(in srgb, var(--gh-primary, #4285f4) 18%, var(--gh-border, #e5e7eb));
   background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, var(--gh-hover, #f3f4f6));
   color: var(--gh-text, #1f2937);
 }
 
+.gh-prompt-preview-action:active,
 .gh-prompt-preview-close:active {
   transform: translateY(1px);
 }
 
+.gh-prompt-preview-action:focus-visible,
 .gh-prompt-preview-close:focus-visible {
   outline: 2px solid var(--gh-primary, #4285f4);
   outline-offset: 2px;
@@ -228,16 +243,22 @@ const PROMPT_PREVIEW_MODAL_STYLES = `
 
   .gh-prompt-preview-header {
     padding: 14px 15px 13px;
+    gap: 10px;
   }
 
   .gh-prompt-preview-title {
     white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .gh-prompt-preview-title-row {
     align-items: flex-start;
     flex-wrap: wrap;
     gap: 7px;
+  }
+
+  .gh-prompt-preview-actions {
+    gap: 4px;
   }
 
   .gh-prompt-preview-body.gh-markdown-preview {
@@ -251,6 +272,7 @@ const PROMPT_PREVIEW_MODAL_STYLES = `
     animation: none;
   }
 
+  .gh-prompt-preview-action,
   .gh-prompt-preview-close {
     transition: none;
   }
@@ -262,6 +284,8 @@ export const PromptPreviewModal = ({
   prompt,
   previewRef,
   onClose,
+  onCopy,
+  onEdit,
   currentPlatformId,
 }: PromptPreviewModalProps) => {
   if (!isOpen || !prompt) return null
@@ -300,13 +324,39 @@ export const PromptPreviewModal = ({
                 style={{ marginTop: "8px" }}
               />
             </div>
-            <button
-              type="button"
-              className="gh-prompt-preview-close"
-              aria-label={t("close")}
-              onClick={onClose}>
-              <ClearIcon size={16} />
-            </button>
+            <div className="gh-prompt-preview-actions">
+              {onCopy && (
+                <Tooltip content={t("copy")}>
+                  <button
+                    type="button"
+                    className="gh-prompt-preview-action"
+                    aria-label={t("copy")}
+                    onClick={(e) => onCopy(prompt, e)}>
+                    <CopyIcon size={16} />
+                  </button>
+                </Tooltip>
+              )}
+              {onEdit && (
+                <Tooltip content={t("edit")}>
+                  <button
+                    type="button"
+                    className="gh-prompt-preview-action"
+                    aria-label={t("edit")}
+                    onClick={() => onEdit(prompt)}>
+                    <EditIcon size={16} />
+                  </button>
+                </Tooltip>
+              )}
+              <Tooltip content={t("close")}>
+                <button
+                  type="button"
+                  className="gh-prompt-preview-close"
+                  aria-label={t("close")}
+                  onClick={onClose}>
+                  <ClearIcon size={16} />
+                </button>
+              </Tooltip>
+            </div>
           </div>
           {/* 内容区域 */}
           <div

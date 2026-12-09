@@ -397,6 +397,7 @@ const getGlobalSearchScore = ({
   tokens,
   index,
   fields,
+  searchableText,
   enableFuzzySearch,
   baseScoreWhenEmpty = 1000,
 }: {
@@ -404,10 +405,10 @@ const getGlobalSearchScore = ({
   tokens: string[]
   index: number
   fields: GlobalSearchScoreField[]
+  searchableText: string
   enableFuzzySearch: boolean
   baseScoreWhenEmpty?: number
 }): GlobalSearchScoreResult | null => {
-  const searchableText = fields.map((field) => field.value).join(" ")
   const hasAllTokenMatches = tokens.every((token) => searchableText.includes(token))
   const fuzzyMatch =
     enableFuzzySearch && normalizedQuery
@@ -727,6 +728,7 @@ const scoreGlobalSearchIndexEntries = (
       index: entry.index,
       enableFuzzySearch: false,
       fields: entry.fields,
+      searchableText: entry.searchableText,
     })
 
     if (scoreMeta) {
@@ -754,6 +756,7 @@ const scoreGlobalSearchIndexEntries = (
           index: entry.index,
           enableFuzzySearch: true,
           fields: entry.fields,
+          searchableText: entry.searchableText,
         })
 
         if (!scoreMeta) return

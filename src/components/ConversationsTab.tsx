@@ -71,7 +71,7 @@ interface ConversationsTabProps {
 interface SearchResult {
   folderMatches: Set<string>
   conversationMatches: Set<string>
-  conversationFolderMap: Map<string, string>
+  matchedFolderIds: Set<string>
   totalCount: number
 }
 
@@ -201,9 +201,9 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
   // 搜索状态
   const [searchQuery, setSearchQuery] = useState("")
+  const [debouncedQuery, setDebouncedQuery] = useState("")
   const [filterPinned, setFilterPinned] = useState(false)
   const [filterTagIds, setFilterTagIds] = useState<Set<string>>(new Set())
-  const [searchResult, setSearchResult] = useState<SearchResult | null>(null)
   const [showTagFilterMenu, setShowTagFilterMenu] = useState(false)
   const [isFolderSelectOpen, setIsFolderSelectOpen] = useState(false)
   const [isNarrowLayout, setIsNarrowLayout] = useState(false)
@@ -257,61 +257,54 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     return map
   }, [tags])
 
-  // 搜索处理
-  const handleSearch = useCallback(
-    (query: string) => {
-      if (!query && !filterPinned && filterTagIds.size === 0) {
-        setSearchResult(null)
-        return
-      }
+  // 派生搜索与筛选结果（筛选器或数据源变化时即时生效，搜索词经 debouncedQuery 防抖）
+  const searchResult = useMemo<SearchResult | null>(() => {
+    if (!debouncedQuery && !filterPinned && filterTagIds.size === 0) {
+      return null
+    }
 
-      const folderMatches = new Set<string>()
-      const conversationMatches = new Set<string>()
-      const conversationFolderMap = new Map<string, string>()
-      const lowerQuery = query.toLowerCase()
+    const folderMatches = new Set<string>()
+    const conversationMatches = new Set<string>()
+    const matchedFolderIds = new Set<string>()
+    const lowerQuery = debouncedQuery.toLowerCase()
 
+    if (debouncedQuery) {
       folders.forEach((folder) => {
-        if (query && getFolderDisplayName(folder).toLowerCase().includes(lowerQuery)) {
+        if (getFolderDisplayName(folder).toLowerCase().includes(lowerQuery)) {
           folderMatches.add(folder.id)
         }
       })
+    }
 
-      Object.values(conversations).forEach((conv) => {
-        let matched = true
-        if (query) {
-          // 标题或任一标签名命中即算匹配
-          const titleMatch = conv.title.toLowerCase().includes(lowerQuery)
-          const tagMatch = conv.tagIds?.some((tid) => {
-            const tagName = tagMap.get(tid)?.name
-            return tagName ? tagName.toLowerCase().includes(lowerQuery) : false
-          })
-          if (!titleMatch && !tagMatch) matched = false
-        }
-        if (filterPinned && !conv.pinned) matched = false
-        if (filterTagIds.size > 0) {
-          const hasTag = conv.tagIds?.some((tid) => filterTagIds.has(tid))
-          if (!hasTag) matched = false
-        }
-        if (matched) {
-          conversationMatches.add(conv.id)
-          conversationFolderMap.set(conv.id, conv.folderId)
-        }
-      })
+    Object.values(conversations).forEach((conv) => {
+      let matched = true
+      if (debouncedQuery) {
+        // 标题或任一标签名命中即算匹配
+        const titleMatch = conv.title.toLowerCase().includes(lowerQuery)
+        const tagMatch = conv.tagIds?.some((tid) => {
+          const tagName = tagMap.get(tid)?.name
+          return tagName ? tagName.toLowerCase().includes(lowerQuery) : false
+        })
+        if (!titleMatch && !tagMatch) matched = false
+      }
+      if (filterPinned && !conv.pinned) matched = false
+      if (filterTagIds.size > 0) {
+        const hasTag = conv.tagIds?.some((tid) => filterTagIds.has(tid))
+        if (!hasTag) matched = false
+      }
+      if (matched) {
+        conversationMatches.add(conv.id)
+        matchedFolderIds.add(conv.folderId)
+      }
+    })
 
-      setSearchResult({
-        folderMatches,
-        conversationMatches,
-        conversationFolderMap,
-        totalCount: conversationMatches.size,
-      })
-    },
-    [folders, conversations, tagMap, filterPinned, filterTagIds],
-  )
-
-  // 监听筛选条件变化，自动触发搜索
-  useEffect(() => {
-    handleSearch(searchQuery)
-  }, [filterPinned, filterTagIds, handleSearch, searchQuery])
+    return {
+      folderMatches,
+      conversationMatches,
+      matchedFolderIds,
+      totalCount: conversationMatches.size,
+    }
+  }, [debouncedQuery, filterPinned, filterTagIds, folders, conversations, tagMap])
 
   // 监听标签筛选菜单外部点击
   useEffect(() => {
@@ -360,11 +353,31 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     onInteractionStateChange,
   ])
 
-  // 防抖搜索
+  // 组件卸载时清理防抖定时器
+  useEffect(() => {
+    return () => {
+      if (searchTimeoutRef.current) {
+        clearTimeout(searchTimeoutRef.current)
+        searchTimeoutRef.current = null
+      }
+    }
+  }, [])
+
+  // 防抖搜索（清空输入立即生效，避免陈旧定时器回写）
   const handleSearchInput = (value: string) => {
     setSearchQuery(value)
-    if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current)
-    searchTimeoutRef.current = setTimeout(() => handleSearch(value), 150)
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current)
+      searchTimeoutRef.current = null
+    }
+    if (!value) {
+      setDebouncedQuery("")
+      return
+    }
+    searchTimeoutRef.current = setTimeout(() => {
+      searchTimeoutRef.current = null
+      setDebouncedQuery(value)
+    }, 150)
   }
 
   const getCurrentExportConversationId = useCallback(
@@ -649,10 +662,14 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
   // 清除筛选
   const clearFilters = () => {
+    if (searchTimeoutRef.current) {
+      clearTimeout(searchTimeoutRef.current)
+      searchTimeoutRef.current = null
+    }
     setSearchQuery("")
+    setDebouncedQuery("")
     setFilterPinned(false)
     setFilterTagIds(new Set())
-    setSearchResult(null)
   }
 
   const hasFilters = searchQuery || filterPinned || filterTagIds.size > 0
@@ -678,16 +695,22 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
   // 搜索模式下展开多个文件夹时也初始化
   useEffect(() => {
-    if (searchResult) {
-      const folderIds = new Set(searchResult.conversationFolderMap.values())
-      setVisibleCounts((prev) => {
-        const next = { ...prev }
-        for (const fid of folderIds) {
-          if (!(fid in next)) next[fid] = PROGRESSIVE_BATCH_SIZE
+    if (!searchResult) return
+    setVisibleCounts((prev) => {
+      let hasNewKey = false
+      for (const fid of searchResult.matchedFolderIds) {
+        if (!(fid in prev)) {
+          hasNewKey = true
+          break
         }
-        return next
-      })
-    }
+      }
+      if (!hasNewKey) return prev
+      const next = { ...prev }
+      for (const fid of searchResult.matchedFolderIds) {
+        if (!(fid in next)) next[fid] = PROGRESSIVE_BATCH_SIZE
+      }
+      return next
+    })
   }, [searchResult])
 
   // IntersectionObserver 持久化引用，避免每次 visibleCounts 变化时重建
@@ -788,18 +811,30 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
     })
   }
 
-  // 判断文件夹是否应显示
-  const shouldShowFolder = (folder: Folder): boolean => {
-    if (!searchResult) return true
-    const folderMatch = searchResult.folderMatches.has(folder.id)
-    const hasChildren = Array.from(searchResult.conversationFolderMap.values()).includes(folder.id)
-    return folderMatch || hasChildren
-  }
+  const handleConvDragStart = useCallback((convId: string) => {
+    setDraggedConvId(convId)
+    dragOverConvTargetRef.current = null
+  }, [])
+
+  const handleConvDragEnd = useCallback(() => {
+    setDraggedConvId(null)
+    setDragOverFolderForConvId(null)
+    dragOverConvTargetRef.current = null
+  }, [])
+
+  // 当前应显示的文件夹列表
+  const visibleFolders = useMemo(() => {
+    if (!searchResult) return folders
+    return folders.filter(
+      (folder) =>
+        searchResult.folderMatches.has(folder.id) || searchResult.matchedFolderIds.has(folder.id),
+    )
+  }, [folders, searchResult])
 
   // 判断文件夹是否应展开
   const shouldExpandFolder = (folderId: string): boolean => {
     if (searchResult) {
-      return Array.from(searchResult.conversationFolderMap.values()).includes(folderId)
+      return searchResult.matchedFolderIds.has(folderId)
     }
     return expandedFolderId === folderId
   }
@@ -1124,12 +1159,12 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
 
         {/* 文件夹列表 */}
         <div className={`conversations-folder-list ${batchMode ? "is-batch-mode" : ""}`}>
-          {folders.filter(shouldShowFolder).length === 0 ? (
+          {visibleFolders.length === 0 ? (
             <div className="conversations-empty">
               {searchResult ? t("conversationsNoSearchResult") : t("conversationsEmpty")}
             </div>
           ) : (
-            folders.filter(shouldShowFolder).map((folder, index) => {
+            visibleFolders.map((folder, index) => {
               const isExpanded = shouldExpandFolder(folder.id)
               const count = getFolderCount(folder.id)
               const folderName = getFolderDisplayName(folder)
@@ -1250,9 +1285,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                       e.preventDefault()
                       if (draggedFolderId) {
                         if (folder.isDefault || folder.id === draggedFolderId) return
-                        const displayedNonDefault = folders
-                          .filter(shouldShowFolder)
-                          .filter((f) => !f.isDefault)
+                        const displayedNonDefault = visibleFolders.filter((f) => !f.isDefault)
                         const fromIdx = displayedNonDefault.findIndex(
                           (f) => f.id === draggedFolderId,
                         )
@@ -1304,8 +1337,8 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                         showOnlyWhenTruncated
                         triggerStyle={{ minWidth: 0 }}>
                         <span className="conversations-folder-name">
-                          {searchQuery && searchResult?.folderMatches.has(folder.id)
-                            ? highlightText(folderName, searchQuery)
+                          {debouncedQuery && searchResult?.folderMatches.has(folder.id)
+                            ? highlightText(folderName, debouncedQuery)
                             : folderName}
                         </span>
                       </Tooltip>
@@ -1374,22 +1407,14 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
                                   menu?.type === "conversation" && menu.conv.id === conv.id
                                 }
                                 isNarrowLayout={isNarrowLayout}
-                                searchQuery={searchQuery}
-                                searchResult={searchResult}
+                                highlightQuery={debouncedQuery}
                                 tagMap={tagMap}
-                                draggedConvId={draggedConvId}
+                                isDragging={draggedConvId === conv.id}
                                 onConversationClick={handleConversationClick}
                                 onInteractionStateChange={onInteractionStateChange}
                                 onMenuChange={setMenu}
-                                onDragStart={(convId: string) => {
-                                  setDraggedConvId(convId)
-                                  dragOverConvTargetRef.current = null
-                                }}
-                                onDragEnd={() => {
-                                  setDraggedConvId(null)
-                                  setDragOverFolderForConvId(null)
-                                  dragOverConvTargetRef.current = null
-                                }}
+                                onDragStart={handleConvDragStart}
+                                onDragEnd={handleConvDragEnd}
                               />
                             ))}
                             {hasMore && (
@@ -1529,6 +1554,7 @@ export const ConversationsTab: React.FC<ConversationsTabProps> = ({
         <ConfirmDialog
           title={dialog.title}
           message={dialog.message}
+          confirmText={dialog.danger ? t("delete") : undefined}
           danger={dialog.danger}
           onConfirm={dialog.onConfirm}
           onCancel={() => setDialog(null)}
@@ -1743,10 +1769,9 @@ interface ConversationItemProps {
   isSelected: boolean
   isMenuOpen: boolean
   isNarrowLayout: boolean
-  searchQuery: string
-  searchResult: SearchResult | null
+  highlightQuery: string
   tagMap: Map<string, Tag>
-  draggedConvId: string | null
+  isDragging: boolean
   onConversationClick: (conv: Conversation, shiftKey?: boolean) => void
   onInteractionStateChange?: (isActive: boolean) => void
   onMenuChange: React.Dispatch<React.SetStateAction<MenuType>>
@@ -1761,10 +1786,9 @@ const ConversationItem = React.memo<ConversationItemProps>(
     isSelected,
     isMenuOpen,
     isNarrowLayout,
-    searchQuery,
-    searchResult,
+    highlightQuery,
     tagMap,
-    draggedConvId,
+    isDragging,
     onConversationClick,
     onInteractionStateChange,
     onMenuChange,
@@ -1780,7 +1804,7 @@ const ConversationItem = React.memo<ConversationItemProps>(
 
     return (
       <div
-        className={`conversations-item ${draggedConvId === conv.id ? "is-dragging" : ""}`}
+        className={`conversations-item ${isDragging ? "is-dragging" : ""}`}
         data-id={conv.id}
         draggable
         onDragStart={(e) => {
@@ -1838,8 +1862,8 @@ const ConversationItem = React.memo<ConversationItemProps>(
                     }}
                   />
                 )}
-                {searchQuery && searchResult?.conversationMatches.has(conv.id)
-                  ? highlightText(conv.title || t("untitledConversation"), searchQuery)
+                {highlightQuery
+                  ? highlightText(conv.title || t("untitledConversation"), highlightQuery)
                   : conv.title || t("untitledConversation")}
               </span>
             </Tooltip>

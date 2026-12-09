@@ -284,7 +284,7 @@ const ClaudeSettings: React.FC<ClaudeSettingsProps> = ({ siteId }) => {
         sessionKey: result.sessionKey!,
       })
     } catch (error) {
-      showToast(t("claudeKeyCopyFailed") + ": " + (error as Error).message, TOAST_DURATION.LONG)
+      showToast(t("operationFailed") + ": " + (error as Error).message, TOAST_DURATION.LONG)
     }
   }
 

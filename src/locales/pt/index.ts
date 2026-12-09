@@ -645,7 +645,7 @@ export const pt = {
   inserted: "Prompt inserido",
   scrolling: "Rolando, aguarde...",
   noTextarea: "Campo de texto não encontrado",
-  confirmDelete: "Excluir este prompt?",
+  confirmDelete: "Confirmar exclusão?",
   // Settings panel
   settingsTitle: "Ajustes",
   panelSettingsTitle: "Ajustes do Painel",

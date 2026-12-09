@@ -3597,6 +3597,38 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     fallback: "External",
   })
 
+  const settingsSearchHoverLockedRef = useRef(settingsSearchHoverLocked)
+  settingsSearchHoverLockedRef.current = settingsSearchHoverLocked
+
+  const handleSearchResultItemMouseMove = useCallback(
+    (index: number) => {
+      setSettingsSearchNavigationMode("pointer")
+
+      if (Date.now() < settingsSearchWheelFreezeUntilRef.current) {
+        return
+      }
+
+      if (settingsSearchHoverLockedRef.current) {
+        settingsSearchHoverLockedRef.current = false
+        setSettingsSearchHoverLocked(false)
+        return
+      }
+      setSettingsSearchActiveIndex(index)
+    },
+    [setSettingsSearchActiveIndex, setSettingsSearchHoverLocked, setSettingsSearchNavigationMode],
+  )
+
+  const handleSearchResultItemMouseEnter = useCallback(
+    (item: GlobalSearchResultItem, event: React.MouseEvent<HTMLDivElement>) => {
+      setSettingsSearchNavigationMode("pointer")
+      scheduleGlobalSearchPointerPreview({
+        item,
+        anchorElement: event.currentTarget,
+      })
+    },
+    [scheduleGlobalSearchPointerPreview, setSettingsSearchNavigationMode],
+  )
+
   const renderSearchResultItem = (item: GlobalSearchResultItem, index: number) => (
     <GlobalSearchResultItemView
       key={item.id}
@@ -3608,30 +3640,10 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       outlineRoleLabels={outlineRoleLabels}
       matchReasonLabels={resolvedGlobalSearchMatchReasonLabels}
       offsiteConversationLabel={offsiteConversationLabel}
-      onMouseMove={() => {
-        setSettingsSearchNavigationMode("pointer")
-
-        if (Date.now() < settingsSearchWheelFreezeUntilRef.current) {
-          return
-        }
-
-        if (settingsSearchHoverLocked) {
-          setSettingsSearchHoverLocked(false)
-          return
-        }
-        setSettingsSearchActiveIndex(index)
-      }}
-      onMouseEnter={(event) => {
-        setSettingsSearchNavigationMode("pointer")
-        scheduleGlobalSearchPointerPreview({
-          item,
-          anchorElement: event.currentTarget,
-        })
-      }}
-      onMouseLeave={() => {
-        scheduleHideGlobalSearchPromptPreview()
-      }}
-      onClick={() => navigateToSearchResult(item)}
+      onMouseMove={handleSearchResultItemMouseMove}
+      onMouseEnter={handleSearchResultItemMouseEnter}
+      onMouseLeave={scheduleHideGlobalSearchPromptPreview}
+      onClick={navigateToSearchResult}
     />
   )
 
@@ -4110,6 +4122,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
             "{count}",
             String(ghostBookmarkCount),
           )}
+          confirmText={t("clear")}
           danger
           onConfirm={() => {
             setIsFloatingToolbarClearOpen(false)

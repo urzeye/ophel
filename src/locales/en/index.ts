@@ -643,7 +643,7 @@ export const en = {
   inserted: "Prompt inserted",
   scrolling: "Page is scrolling, please wait...",
   noTextarea: "Input not found, please click the input area first",
-  confirmDelete: "Delete this prompt?",
+  confirmDelete: "Confirm delete?",
   // Settings panel
   settingsTitle: "General Settings",
   panelSettingsTitle: "Panel Settings",

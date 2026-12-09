@@ -308,7 +308,7 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({
     injectDialogStyles()
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return
+      if (e.isComposing || e.keyCode === 229) return
       if (closeOnEscape && e.key === "Escape") onClose()
     }
     document.addEventListener("keydown", handleKeyDown)
@@ -532,7 +532,10 @@ export const InputDialog: React.FC<InputDialogProps> = ({
         value={value}
         onChange={(e) => setValue(e.target.value)}
         placeholder={placeholder}
-        onKeyDown={(e) => e.key === "Enter" && handleConfirm()}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+          if (e.key === "Enter") handleConfirm()
+        }}
       />
       <div className="gh-dialog-buttons">
         <button className="gh-dialog-btn gh-dialog-btn-secondary" onClick={onCancel}>

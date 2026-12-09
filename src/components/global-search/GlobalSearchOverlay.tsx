@@ -1,6 +1,6 @@
 import React from "react"
 
-import { SearchIcon } from "~components/icons"
+import { ClearIcon, SearchIcon } from "~components/icons"
 import { Tooltip } from "~components/ui"
 import { attachEditableKeyboardFocusGuard } from "~utils/dom-toolkit"
 import { t } from "~utils/i18n"
@@ -240,6 +240,20 @@ export const GlobalSearchOverlay = <TItem, TCategoryId extends string>(
             }}
             placeholder={inputPlaceholder}
           />
+          {inputValue.length > 0 ? (
+            <button
+              type="button"
+              className="settings-search-clear-btn"
+              aria-label={t("clear")}
+              title={t("clear")}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                onInputChange("")
+                inputRef.current?.focus()
+              }}>
+              <ClearIcon size={14} />
+            </button>
+          ) : null}
           <span className="settings-search-hotkey">⌨ {hotkeyLabel}</span>
           <div className="settings-search-help">
             <button

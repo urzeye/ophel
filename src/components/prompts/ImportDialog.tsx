@@ -41,7 +41,7 @@ export const ImportDialog = ({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        zIndex: 10001,
+        zIndex: 2147483647,
       }}>
       <div
         style={{
@@ -75,23 +75,23 @@ export const ImportDialog = ({
           </ul>
         </div>
         <div style={{ display: "flex", gap: "12px", justifyContent: "flex-end" }}>
-          <Button
-            variant="ghost"
-            onClick={onClose}
-            style={{ background: "var(--gh-hover, #f3f4f6)" }}>
+          <Button variant="secondary" onClick={onClose}>
             {t("cancel")}
           </Button>
           <Button
             variant="ghost"
-            onClick={onMerge}
+            onClick={onOverwrite}
             style={{
-              background: "var(--gh-primary-light, #e3f2fd)",
-              color: "var(--gh-primary, #4285f4)",
+              background: "transparent",
+              // 透明底 + 危险色描边，避免单色主题下与主按钮撞色
+              border:
+                "1px solid color-mix(in srgb, var(--gh-text-danger, #ef4444) 45%, transparent)",
+              color: "var(--gh-text-danger, #ef4444)",
             }}>
-            {t("promptMerge")}
-          </Button>
-          <Button variant="primary" onClick={onOverwrite}>
             {t("promptOverwrite")}
+          </Button>
+          <Button variant="primary" onClick={onMerge}>
+            {t("promptMerge")}
           </Button>
         </div>
       </div>

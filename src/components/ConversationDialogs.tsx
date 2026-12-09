@@ -225,6 +225,7 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({ children, onClose 
     injectDialogStyles()
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === "Escape") onClose()
     }
     document.addEventListener("keydown", handleKeyDown)
@@ -484,7 +485,8 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({ folder, onConfirm, o
                 alignItems: "center",
                 justifyContent: "center",
                 border: "none",
-                background: selectedEmoji === emoji ? "#dbeafe" : "transparent",
+                background:
+                  selectedEmoji === emoji ? "var(--gh-emoji-selected-bg, #dbeafe)" : "transparent",
                 cursor: "pointer",
                 borderRadius: "4px",
                 fontSize: "16px",
@@ -516,7 +518,10 @@ export const FolderDialog: React.FC<FolderDialogProps> = ({ folder, onConfirm, o
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder={t("conversationsFolderNamePlaceholder")}
-          onKeyDown={(e) => e.key === "Enter" && handleConfirm()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === "Enter") handleConfirm()
+          }}
         />
       </div>
 
@@ -577,7 +582,10 @@ export const RenameDialog: React.FC<RenameDialogProps> = ({
           value={value}
           onChange={(e) => setValue(e.target.value)}
           placeholder={placeholder}
-          onKeyDown={(e) => e.key === "Enter" && handleConfirm()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === "Enter") handleConfirm()
+          }}
         />
       </div>
       <div className="conversations-dialog-buttons">
@@ -887,7 +895,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
           }}>
           <span>{conv ? t("conversationsSelectTag") : t("conversationsExistingTags")}</span>
           <span style={{ fontSize: "11px", color: "var(--gh-text-secondary, #9ca3af)" }}>
-            {tags.length} 个
+            {tags.length}
           </span>
         </div>
 
@@ -935,7 +943,7 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={() => {}}
+                        onChange={(e) => handleToggleConvTag(tag.id, e.target.checked)}
                         onClick={(e) => e.stopPropagation()}
                         style={{
                           cursor: "pointer",
@@ -1050,7 +1058,10 @@ export const TagManagerDialog: React.FC<TagManagerDialogProps> = ({
           placeholder={t("conversationsTagName")}
           value={tagName}
           onChange={(e) => setTagName(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === "Enter") handleSubmit()
+          }}
           style={{ marginBottom: "12px" }}
         />
 

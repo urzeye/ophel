@@ -102,7 +102,8 @@ export const VariableInputDialog: React.FC<VariableInputDialogProps> = ({
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+    if (e.key === "Enter" && !e.shiftKey && !(e.target instanceof HTMLSelectElement)) {
       e.preventDefault()
       handleSubmit()
     }
@@ -315,7 +316,7 @@ export const VariableInputDialog: React.FC<VariableInputDialogProps> = ({
               borderRadius: "6px",
               border: "none",
               background: "var(--gh-primary, #4285f4)",
-              color: "white",
+              color: "var(--gh-text-on-primary, #ffffff)",
               fontSize: "14px",
               cursor: "pointer",
               fontWeight: 500,

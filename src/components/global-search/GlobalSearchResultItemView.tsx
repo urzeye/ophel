@@ -20,10 +20,10 @@ interface GlobalSearchResultItemViewProps {
   matchReasonLabels: Record<GlobalSearchMatchReason, string>
   /** 站外对话结果站点名旁的"站外"标注文案 */
   offsiteConversationLabel: string
-  onMouseMove: () => void
-  onMouseEnter: (event: React.MouseEvent<HTMLDivElement>) => void
+  onMouseMove: (index: number) => void
+  onMouseEnter: (item: GlobalSearchResultItem, event: React.MouseEvent<HTMLDivElement>) => void
   onMouseLeave: () => void
-  onClick: () => void
+  onClick: (item: GlobalSearchResultItem) => void
 }
 
 export const GlobalSearchResultItemView = React.memo(
@@ -121,13 +121,13 @@ export const GlobalSearchResultItemView = React.memo(
               : "settings-search-outline-item outline-reply"
             : ""
         } ${isConversationItem ? "conversation-item" : ""}`.trim()}
-        onMouseMove={onMouseMove}
+        onMouseMove={() => onMouseMove(index)}
         onMouseEnter={(event) => {
           if (!isPromptItem) {
             return
           }
 
-          onMouseEnter(event)
+          onMouseEnter(item, event)
         }}
         onMouseLeave={() => {
           if (!isPromptItem) {
@@ -136,7 +136,7 @@ export const GlobalSearchResultItemView = React.memo(
 
           onMouseLeave()
         }}
-        onClick={onClick}>
+        onClick={() => onClick(item)}>
         <div className="settings-search-item-title">
           {isTipItem ? (
             <div className="gs-tip-item-head">

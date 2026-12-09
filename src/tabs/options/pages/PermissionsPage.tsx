@@ -347,7 +347,7 @@ const PermissionsPage: React.FC = () => {
                         e.stopPropagation()
                         requestPermission(perm)
                       }}>
-                      {t("allowRecommended")}
+                      {t("allow")}
                     </button>
                   </>
                 )}
