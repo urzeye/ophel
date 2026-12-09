@@ -25,6 +25,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Claude interface update** — Restored Page Width, User Query Width, Smart Avoidance, Zen Mode, host theme sync, and sidebar conversation titles after Claude's interface update. (#1112)
 - **Dialogs, menus, and IME input fixes** — Fixed unresponsive tag checkboxes, the quick toolbox reopening on a second click, IME composition keys closing dialogs, empty export ranges clearing selections, and inverted prompt import button emphasis. (#1115)
 - **Theme contrast and localization fixes** — Fixed unreadable white button text on light-primary themes, inverted About version badges, mislabeled optional permission buttons, and hardcoded or mistranslated strings across locales. (#1115)
+- **Qianwen theme switching** — Fixed an issue where switching themes on Qianwen bounced back to the previous theme, turned the sidebar white-on-white, or failed to sync system and code block themes. (#1116)
 
 ---
 
