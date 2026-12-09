@@ -664,7 +664,7 @@ export const zhCN = {
   inserted: "已插入提示词",
   scrolling: "页面正在滚动，请稍后...",
   noTextarea: "未找到输入框，请点击输入框后重试",
-  confirmDelete: "确定删除?",
+  confirmDelete: "确定删除？",
   // 设置面板
   settingsTitle: "通用设置",
   panelSettingsTitle: "面板设置",

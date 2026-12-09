@@ -2414,6 +2414,16 @@
   pointer-events: auto !important;
 }
 
+/* 触屏设备无 hover 能力：Hover 收藏模式回退为常驻可见可点，与默认 always 模式保持同布局 */
+.gh-root.is-touch .gh-panel-bookmark-mode-hover .outline-item-bookmark-wrapper:not(.active) {
+  opacity: 0.25;
+  pointer-events: auto;
+}
+
+.gh-root.is-touch .gh-panel-bookmark-mode-hover .outline-item-text {
+  padding-right: 22px;
+}
+
 .gh-panel-bookmark-mode-hidden .outline-item-bookmark-wrapper {
   display: none !important;
 }
@@ -3281,8 +3291,8 @@
 
 /* 手动锚点清除按钮：悬停时变红危险预警 */
 .quick-btn-group .quick-prompt-btn.manual-anchor-btn.clear-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--gh-error) 15%, transparent) !important;
-  color: var(--gh-error) !important;
+  background: color-mix(in srgb, var(--gh-danger, #ef4444) 15%, transparent) !important;
+  color: var(--gh-text-danger, var(--gh-danger, #ef4444)) !important;
 }
 
 /* 分隔线：两端渐隐的羽化微光 */
@@ -3487,12 +3497,12 @@
 }
 
 .quick-menu-btn.danger {
-  color: var(--gh-error, #ef4444);
+  color: var(--gh-text-danger, var(--gh-danger, #ef4444));
 }
 
 .quick-menu-btn.danger:hover {
-  background: color-mix(in srgb, var(--gh-error) 10%, transparent);
-  color: var(--gh-error, #ef4444);
+  background: color-mix(in srgb, var(--gh-danger, #ef4444) 10%, transparent);
+  color: var(--gh-text-danger, var(--gh-danger, #ef4444));
 }
 
 /* Divider */
@@ -3950,7 +3960,7 @@
 .gh-onboarding-tour-btn-primary,
 .gh-onboarding-tour-btn-primary:hover {
   background: var(--gh-primary, #4285f4);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
 }
 
 .gh-onboarding-tour-btn-primary {
@@ -4171,6 +4181,25 @@
   display: none !important;
 }
 
+/* 触屏设备无 hover 能力：卡片底部常驻操作行（不覆盖桌面 hover 规则，且拖拽态仍隐藏） */
+.gh-root.is-touch
+  .prompt-item:not(.dragging):not(.drop-above):not(.drop-below)
+  .prompt-item-actions {
+  position: static !important;
+  display: flex !important;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px !important;
+  margin: 8px 0 0 0 !important;
+  padding: 0 !important;
+  background: none !important;
+}
+
+.gh-root.is-touch .prompt-item .prompt-action-btn {
+  width: 36px;
+  height: 36px;
+}
+
 /* 弹窗动画 */
 @keyframes fadeIn {
   from {
@@ -4245,6 +4274,11 @@
 .prompt-action-btn.active {
   background: color-mix(in srgb, var(--gh-primary, #4285f4) 14%, transparent) !important;
   color: var(--gh-primary-text, var(--gh-primary, #4285f4));
+}
+
+.prompt-action-btn:focus-visible {
+  outline: 2px solid var(--gh-primary, #4285f4);
+  outline-offset: 1px;
 }
 
 .prompt-modal-content {
@@ -4833,7 +4867,7 @@
   margin-top: 8px;
   padding: 8px 20px;
   background: var(--gh-primary, #4285f4);
-  color: white;
+  color: var(--gh-text-on-primary, #ffffff);
   border: none;
   border-radius: 6px;
   font-size: 13px;
@@ -5125,7 +5159,7 @@
 .gh-update-notice-button--primary {
   background: var(--gh-primary, #2563eb);
   box-shadow: 0 8px 20px -6px color-mix(in srgb, var(--gh-primary, #2563eb) 60%, transparent);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
 }
 
 .gh-update-notice-button--primary:hover {
@@ -5235,7 +5269,7 @@
   font-size: 12px;
   font-weight: 600;
   background: var(--gh-primary, #2563eb);
-  color: #ffffff;
+  color: var(--gh-text-on-primary, #ffffff);
   transition:
     background 0.2s,
     box-shadow 0.2s;

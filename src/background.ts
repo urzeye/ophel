@@ -1396,7 +1396,6 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, sender, sendRes
           } else {
             sendResponse({
               success: false,
-              error: "未找到sessionKey Cookie",
             })
           }
         } catch (err) {

@@ -645,7 +645,7 @@ export const de = {
   inserted: "Prompt eingefügt",
   scrolling: "Scrollt, bitte warten...",
   noTextarea: "Textfeld nicht gefunden",
-  confirmDelete: "Diesen Prompt löschen?",
+  confirmDelete: "Wirklich löschen?",
   // Settings panel
   settingsTitle: "Einstellungen",
   panelSettingsTitle: "Panel-Einstellungen",

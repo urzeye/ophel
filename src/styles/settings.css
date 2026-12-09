@@ -4294,7 +4294,14 @@ html[data-theme="dark"] .platform-icon-dark-invert {
   box-shadow: 0 2px 10px rgba(99, 102, 241, 0.05);
 }
 
+/* Options 页与 Shadow DOM 深色模式拆条声明，避免与文档选择器混写导致 Firefox 丢弃规则 */
 html[data-theme="dark"] .about-slogan-badge {
+  background: linear-gradient(135deg, rgba(129, 140, 248, 0.12) 0%, rgba(192, 132, 252, 0.12) 100%);
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.2);
+}
+
+:host([data-theme="dark"]) .about-slogan-badge {
   background: linear-gradient(135deg, rgba(129, 140, 248, 0.12) 0%, rgba(192, 132, 252, 0.12) 100%);
   color: #c4b5fd;
   border-color: rgba(167, 139, 250, 0.2);
@@ -4368,17 +4375,18 @@ html[data-theme="dark"] .about-slogan-badge {
   text-transform: uppercase;
 }
 
-@media (prefers-color-scheme: dark) {
-  .about-hero-version {
-    background: linear-gradient(
-      135deg,
-      rgba(129, 140, 248, 0.15) 0%,
-      rgba(192, 132, 252, 0.15) 100%
-    );
-    color: #c4b5fd;
-    border-color: rgba(167, 139, 250, 0.3);
-    box-shadow: 0 2px 8px rgba(139, 92, 246, 0.15);
-  }
+html[data-theme="dark"] .about-hero-version {
+  background: linear-gradient(135deg, rgba(129, 140, 248, 0.15) 0%, rgba(192, 132, 252, 0.15) 100%);
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.3);
+  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.15);
+}
+
+:host([data-theme="dark"]) .about-hero-version {
+  background: linear-gradient(135deg, rgba(129, 140, 248, 0.15) 0%, rgba(192, 132, 252, 0.15) 100%);
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.3);
+  box-shadow: 0 2px 8px rgba(139, 92, 246, 0.15);
 }
 
 .about-hero-desc {
@@ -4780,7 +4788,7 @@ html[data-theme="dark"] .about-privacy-banner {
 .settings-search-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10001;
+  z-index: 20000;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -4805,7 +4813,7 @@ html[data-theme="dark"] .about-privacy-banner {
 
 .settings-search-prompt-preview-float {
   position: fixed;
-  z-index: 10002;
+  z-index: 20001;
   width: min(420px, calc(100vw - 32px));
   max-height: min(56vh, 420px);
   overflow: auto;
@@ -4859,11 +4867,53 @@ html[data-theme="dark"] .about-privacy-banner {
 
 .settings-search-input {
   flex: 1;
+  min-width: 0;
   border: none;
   outline: none;
   font-size: 14px;
   background: transparent;
   color: var(--gh-text, #1f2937);
+}
+
+.settings-search-clear-btn {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--gh-border, #e5e7eb);
+  background: var(--gh-bg-secondary, #f9fafb);
+  color: var(--gh-text-secondary, #6b7280);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease,
+    transform 0.15s ease;
+}
+
+.settings-search-clear-btn:hover {
+  color: var(--gh-text, #1f2937);
+  border-color: color-mix(in srgb, var(--gh-primary, #4285f4) 30%, var(--gh-border, #e5e7eb));
+  background: var(--gh-hover, #f3f4f6);
+}
+
+.settings-search-clear-btn:active {
+  transform: scale(0.94);
+}
+
+.settings-search-clear-btn:focus-visible {
+  outline: 2px solid var(--gh-primary, #4285f4);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-search-clear-btn {
+    transition: none;
+  }
 }
 
 .settings-search-hotkey {
@@ -4939,9 +4989,9 @@ html[data-theme="dark"] .about-privacy-banner {
 
 .settings-search-help-trigger:hover,
 .settings-search-help-trigger.active {
-  color: var(--gh-primary, #2563eb);
-  border-color: rgba(37, 99, 235, 0.28);
-  background: rgba(37, 99, 235, 0.08);
+  color: var(--gh-primary-text, var(--gh-primary, #4285f4));
+  border-color: color-mix(in srgb, var(--gh-primary, #4285f4) 28%, transparent);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
 }
 
 .settings-search-help-popover {
@@ -5018,8 +5068,8 @@ html[data-theme="dark"] .about-privacy-banner {
 }
 
 .settings-search-help-item:hover {
-  border-color: rgba(37, 99, 235, 0.16);
-  background: rgba(37, 99, 235, 0.08);
+  border-color: color-mix(in srgb, var(--gh-primary, #4285f4) 16%, transparent);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
 }
 
 .settings-search-help-token {
@@ -5123,8 +5173,8 @@ html[data-theme="dark"] .about-privacy-banner {
 
 .settings-search-syntax-suggestion:hover,
 .settings-search-syntax-suggestion.active {
-  border-color: rgba(37, 99, 235, 0.16);
-  background: rgba(37, 99, 235, 0.08);
+  border-color: color-mix(in srgb, var(--gh-primary, #4285f4) 16%, transparent);
+  background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
 }
 
 .settings-search-syntax-suggestion-token {
@@ -5146,8 +5196,9 @@ html[data-theme="dark"] .about-privacy-banner {
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--gh-border, #e5e7eb);
-  background: color-mix(in srgb, var(--gh-bg-secondary, #f8fafc) 78%, #fff4e5 22%);
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--gh-warning, #d97706) 24%, var(--gh-border, #e5e7eb));
+  background: color-mix(in srgb, var(--gh-warning, #d97706) 7%, var(--gh-bg, #ffffff));
 }
 
 .settings-search-syntax-diagnostic {
@@ -5160,9 +5211,25 @@ html[data-theme="dark"] .about-privacy-banner {
 }
 
 .settings-search-syntax-diagnostic-title {
-  color: #b45309;
+  color: color-mix(in srgb, var(--gh-warning, #d97706) 62%, var(--gh-text, #1f2937));
   font-weight: 600;
   white-space: nowrap;
+}
+
+html[data-theme="dark"] .settings-search-syntax-diagnostics {
+  background: color-mix(in srgb, var(--gh-warning, #d97706) 12%, var(--gh-bg, #1e1e1e));
+}
+
+:host([data-theme="dark"]) .settings-search-syntax-diagnostics {
+  background: color-mix(in srgb, var(--gh-warning, #d97706) 12%, var(--gh-bg, #1e1e1e));
+}
+
+html[data-theme="dark"] .settings-search-syntax-diagnostic-title {
+  color: color-mix(in srgb, var(--gh-warning, #d97706) 65%, #ffffff);
+}
+
+:host([data-theme="dark"]) .settings-search-syntax-diagnostic-title {
+  color: color-mix(in srgb, var(--gh-warning, #d97706) 65%, #ffffff);
 }
 
 .settings-search-syntax-diagnostic-detail {
