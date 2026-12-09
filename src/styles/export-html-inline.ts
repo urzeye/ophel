@@ -2152,7 +2152,8 @@ html.gh-ready .gh-toc-link--h::before {
 
 /* 锚点定位偏移与到达轻闪 */
 [id^="gh-turn-"],
-[id^="gh-h-"] {
+[id^="gh-h-"],
+[id^="gh-a-"] {
   scroll-margin-top: var(--gh-scroll-offset, 28px);
 }
 

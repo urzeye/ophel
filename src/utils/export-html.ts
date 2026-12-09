@@ -400,19 +400,148 @@ function decodeHtmlEntities(value: string): string {
     .replace(/&amp;/gi, "&")
 }
 
+const ID_ATTRIBUTE_PATTERN = /\s+id=(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i
+const STRIP_ID_ATTRIBUTE_PATTERN = /\s+id=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
+const ANCHOR_TAG_PATTERN = /<a(?=\s)(?:"[^"]*"|'[^']*'|[^>"'])*>/gi
+const HREF_FRAGMENT_ATTR_PATTERN = /(\s+href=)(?:"(#[^"]*)"|'(#[^']*)'|(#[^\s>]+))/i
+
+function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function extractIdAttribute(attrs: string): string {
+  const match = ID_ATTRIBUTE_PATTERN.exec(attrs)
+  if (!match) return ""
+  const raw = match[1] ?? match[2] ?? match[3] ?? ""
+  return decodeHtmlEntities(raw)
+}
+
 function stripIdAttribute(attrs: string): string {
-  return attrs.replace(/\s+id=(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+  return attrs.replace(STRIP_ID_ATTRIBUTE_PATTERN, "")
+}
+
+function registerAnchorRedirect(map: Map<string, string>, oldId: string, newId: string): void {
+  if (!oldId) return
+  if (!map.has(oldId)) map.set(oldId, newId)
+  const decoded = safeDecodeURIComponent(oldId)
+  if (decoded && decoded !== oldId && !map.has(decoded)) {
+    map.set(decoded, newId)
+  }
+}
+
+function isReferencedFragment(oldId: string, referencedFragments: Set<string>): boolean {
+  if (!oldId || referencedFragments.size === 0) return false
+  if (referencedFragments.has(oldId)) return true
+  const decoded = safeDecodeURIComponent(oldId)
+  return decoded !== oldId && referencedFragments.has(decoded)
+}
+
+function collectReferencedFragments(htmlList: string[]): Set<string> {
+  const fragments = new Set<string>()
+  for (const html of htmlList) {
+    if (!html.includes("#")) continue
+    ANCHOR_TAG_PATTERN.lastIndex = 0
+    let tagMatch: RegExpExecArray | null
+    while ((tagMatch = ANCHOR_TAG_PATTERN.exec(html)) !== null) {
+      const hrefMatch = HREF_FRAGMENT_ATTR_PATTERN.exec(tagMatch[0])
+      if (!hrefMatch) continue
+      const rawHash = hrefMatch[2] ?? hrefMatch[3] ?? hrefMatch[4] ?? ""
+      const fragment = decodeHtmlEntities(rawHash.slice(1))
+      if (!fragment) continue
+      fragments.add(fragment)
+      const decoded = safeDecodeURIComponent(fragment)
+      if (decoded && decoded !== fragment) {
+        fragments.add(decoded)
+      }
+    }
+  }
+  return fragments
+}
+
+function resolveAnchorTarget(
+  fragment: string,
+  localMap: Map<string, string>,
+  fallbackMap: Map<string, string>,
+): string | undefined {
+  const localExact = localMap.get(fragment)
+  if (localExact) return localExact
+  const decoded = safeDecodeURIComponent(fragment)
+  if (decoded !== fragment) {
+    const localDecoded = localMap.get(decoded)
+    if (localDecoded) return localDecoded
+  }
+  const globalExact = fallbackMap.get(fragment)
+  if (globalExact) return globalExact
+  if (decoded !== fragment) {
+    return fallbackMap.get(decoded)
+  }
+  return undefined
 }
 
 /**
- * 去除用户消息中 markdown-it-anchor 自动生成的标题 id，避免跨轮次重复或百分号编码冲突
+ * 将正文内部片段链接（<a href="#old-id">）按旧 ID -> 新 ID 映射同步重写；
+ * 优先匹配同条消息内的标题，未命中时回退至整篇对话的首次同名标题，外链与未改写锚点保持原样。
  */
-function stripHeadingIds(html: string): string {
-  return html.replace(
-    /<h([1-6])(\s[^>]*)?>/gi,
-    (_match, level: string, attrs: string | undefined) =>
-      `<h${level}${stripIdAttribute(attrs || "")}>`,
+function rewriteFragmentLinks(
+  html: string,
+  localMap: Map<string, string>,
+  fallbackMap: Map<string, string>,
+): string {
+  if (!html.includes("#") || (localMap.size === 0 && fallbackMap.size === 0)) {
+    return html
+  }
+
+  return html.replace(ANCHOR_TAG_PATTERN, (tag) =>
+    tag.replace(
+      HREF_FRAGMENT_ATTR_PATTERN,
+      (
+        fullMatch,
+        prefix: string,
+        dq: string | undefined,
+        sq: string | undefined,
+        uq: string | undefined,
+      ) => {
+        const rawHash = dq ?? sq ?? uq ?? ""
+        const fragment = decodeHtmlEntities(rawHash.slice(1))
+        if (!fragment) return fullMatch
+        const targetId = resolveAnchorTarget(fragment, localMap, fallbackMap)
+        if (!targetId) return fullMatch
+        return `${prefix}"#${targetId}"`
+      },
+    ),
   )
+}
+
+/**
+ * 处理用户消息中的标题 id：
+ * - 未被正文锚点引用的标题直接去除 markdown-it-anchor 自动生成的 id，避免跨轮次重复
+ * - 被正文内部锚点引用的标题分配唯一 id="gh-a-{seq}" 并记录映射
+ */
+function rewriteUserHeadings(
+  html: string,
+  referencedFragments: Set<string>,
+  nextFallbackAnchorId: () => string,
+): { html: string; idMap: Map<string, string> } {
+  const idMap = new Map<string, string>()
+  const rewritten = html.replace(
+    /<h([1-6])(\s[^>]*)?>/gi,
+    (_match, level: string, attrs: string | undefined) => {
+      const rawAttrs = attrs || ""
+      const oldId = extractIdAttribute(rawAttrs)
+      const cleanAttrs = stripIdAttribute(rawAttrs)
+      if (oldId && isReferencedFragment(oldId, referencedFragments)) {
+        const anchorId = nextFallbackAnchorId()
+        registerAnchorRedirect(idMap, oldId, anchorId)
+        return `<h${level}${cleanAttrs} id="${anchorId}">`
+      }
+      return `<h${level}${cleanAttrs}>`
+    },
+  )
+  return { html: rewritten, idMap }
 }
 
 function extractHeadingOutlineText(innerHtml: string): string {
@@ -428,15 +557,18 @@ function extractHeadingOutlineText(innerHtml: string): string {
 /**
  * 扫描助手回复的渲染 HTML：
  * - 跟踪 <details> 与 <blockquote> 嵌套深度，只索引顶层 <h1>~<h6>
- * - 为每个顶层标题注入确定性唯一 id="gh-h-{turnNumber}-{seq}"
- * - 清理非索引标题（思维链或引用块内）上的 markdown-it-anchor 冲突 id
+ * - 为每个顶层标题注入确定性唯一 id="gh-h-{turnNumber}-{seq}"，并记录旧 id 映射
+ * - 非索引标题（思维链、引用块或空文案标题）仅在被正文锚点引用时分配唯一 id="gh-a-{seq}"，否则清理冲突 id
  */
 function indexAssistantHeadings(
   html: string,
   turnNumber: number,
   nextSeq: () => number,
-): { html: string; headings: OutlineHeading[] } {
+  referencedFragments: Set<string>,
+  nextFallbackAnchorId: () => string,
+): { html: string; headings: OutlineHeading[]; idMap: Map<string, string> } {
   const headings: OutlineHeading[] = []
+  const idMap = new Map<string, string>()
   const tagPattern = /<(\/)?(details|blockquote|h([1-6]))(\s[^>]*)?>/gi
   let detailsDepth = 0
   let blockquoteDepth = 0
@@ -479,6 +611,7 @@ function indexAssistantHeadings(
 
     const innerHtml = html.slice(openEnd, closeIndex)
     const closeEnd = closeIndex + closeTag.length
+    const oldId = extractIdAttribute(attrs)
     const cleanAttrs = stripIdAttribute(attrs)
 
     output += html.slice(cursor, openStart)
@@ -488,10 +621,19 @@ function indexAssistantHeadings(
       if (text) {
         const id = `gh-h-${turnNumber}-${nextSeq()}`
         headings.push({ id, level, text })
+        registerAnchorRedirect(idMap, oldId, id)
         output += `<h${level}${cleanAttrs} id="${id}">${innerHtml}${closeTag}`
+      } else if (oldId && isReferencedFragment(oldId, referencedFragments)) {
+        const anchorId = nextFallbackAnchorId()
+        registerAnchorRedirect(idMap, oldId, anchorId)
+        output += `<h${level}${cleanAttrs} id="${anchorId}">${innerHtml}${closeTag}`
       } else {
         output += `<h${level}${cleanAttrs}>${innerHtml}${closeTag}`
       }
+    } else if (oldId && isReferencedFragment(oldId, referencedFragments)) {
+      const anchorId = nextFallbackAnchorId()
+      registerAnchorRedirect(idMap, oldId, anchorId)
+      output += `<h${level}${cleanAttrs} id="${anchorId}">${innerHtml}${closeTag}`
     } else {
       output += `<h${level}${cleanAttrs}>${innerHtml}${closeTag}`
     }
@@ -501,7 +643,7 @@ function indexAssistantHeadings(
   }
 
   output += html.slice(cursor)
-  return { html: output, headings }
+  return { html: output, headings, idMap }
 }
 
 function stripFencedCodeBlocks(markdown: string): string {
@@ -1480,32 +1622,23 @@ function getExportHtmlJs(): string {
       }
     });
 
-    function syncHashTarget() {
-      var rawHash = window.location.hash ? window.location.hash.slice(1) : "";
-      if (!rawHash) return;
-      var decodedId = rawHash;
-      try {
-        decodedId = decodeURIComponent(rawHash);
-      } catch (err) {
-        /* 保留原始 hash */
-      }
-      for (var i = 0; i < tocEntries.length; i++) {
-        var entry = tocEntries[i];
-        if (entry.targetId !== decodedId) continue;
-        if (entry.groupEl && entry.groupEl.getAttribute("data-collapsed") === "true") {
-          setGroupCollapsed(entry.groupEl, false);
-          syncFoldAllButton();
-        }
-        lockScrollToEntry(entry);
-        applyActiveEntry(entry);
-        syncTocScrollFade();
-        break;
-      }
-    }
-
-    window.addEventListener("hashchange", syncHashTarget);
     syncFoldAllButton();
-    syncHashTarget();
+  }
+
+  function syncTocHashTarget(decodedId) {
+    if (!toc || !decodedId) return;
+    for (var i = 0; i < tocEntries.length; i++) {
+      var entry = tocEntries[i];
+      if (entry.targetId !== decodedId) continue;
+      if (entry.groupEl && entry.groupEl.getAttribute("data-collapsed") === "true") {
+        setGroupCollapsed(entry.groupEl, false);
+        syncFoldAllButton();
+      }
+      lockScrollToEntry(entry);
+      applyActiveEntry(entry);
+      syncTocScrollFade();
+      break;
+    }
   }
 
   // ---------- 6. 阅读宽度切换与全部思考过程一键展折 ----------
@@ -1602,6 +1735,63 @@ function getExportHtmlJs(): string {
     syncThoughtsButtons();
   }
 
+  function decodeHashFragment(rawHash) {
+    if (!rawHash) return "";
+    try {
+      return decodeURIComponent(rawHash);
+    } catch (err) {
+      return rawHash;
+    }
+  }
+
+  function revealDetailsAncestors(dest) {
+    if (!dest) return false;
+    var openedDetails = false;
+    var openedThought = false;
+    var parent = dest.parentElement;
+    while (parent) {
+      if (parent.tagName === "DETAILS" && !parent.open) {
+        parent.open = true;
+        openedDetails = true;
+        if (parent.classList && parent.classList.contains("gh-thought")) {
+          openedThought = true;
+        }
+      }
+      parent = parent.parentElement;
+    }
+    if (openedThought) syncThoughtsButtons();
+    return openedDetails;
+  }
+
+  function syncHashTarget() {
+    var rawHash = window.location.hash ? window.location.hash.slice(1) : "";
+    if (!rawHash) return;
+    var decodedId = decodeHashFragment(rawHash);
+    var dest = document.getElementById(decodedId);
+    if (dest && revealDetailsAncestors(dest)) {
+      dest.scrollIntoView({ behavior: "auto", block: "start" });
+    }
+    syncTocHashTarget(decodedId);
+  }
+
+  var conversationEl = document.querySelector(".gh-conversation");
+  if (conversationEl) {
+    conversationEl.addEventListener("click", function (event) {
+      var target = event.target;
+      var link = target && target.closest ? target.closest('a[href^="#"]') : null;
+      if (!link) return;
+      var href = link.getAttribute("href") || "";
+      if (href.length <= 1) return;
+      var decodedId = decodeHashFragment(href.slice(1));
+      var dest = document.getElementById(decodedId);
+      if (dest) revealDetailsAncestors(dest);
+      syncTocHashTarget(decodedId);
+    });
+  }
+
+  window.addEventListener("hashchange", syncHashTarget);
+  syncHashTarget();
+
   updateScrollState();
   syncTocScrollFade();
   window.requestAnimationFrame(function () {
@@ -1669,38 +1859,84 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
     return next
   }
 
+  const renderedMessages = normalizedMessages.map((msg) => ({
+    msg,
+    rendered: renderExportMarkdown(msg.content),
+  }))
+  const referencedFragments = collectReferencedFragments(
+    renderedMessages.map((item) => item.rendered),
+  )
+
+  let fallbackAnchorSeq = 0
+  const nextFallbackAnchorId = (): string => {
+    fallbackAnchorSeq += 1
+    return `gh-a-${fallbackAnchorSeq}`
+  }
+
+  const globalAnchorMap = new Map<string, string>()
+  const mergeGlobalAnchors = (idMap: Map<string, string>): void => {
+    for (const [oldId, newId] of idMap) {
+      if (!globalAnchorMap.has(oldId)) {
+        globalAnchorMap.set(oldId, newId)
+      }
+    }
+  }
+
   let turnNumber = 0
-  const messagesHtml = normalizedMessages
-    .map((msg) => {
-      const rendered = renderExportMarkdown(msg.content)
-
-      if (msg.role === "user") {
-        turnNumber += 1
-        const turnId = `gh-turn-${turnNumber}`
-        const queryLabel = extractUserQueryOutlineLabel(msg.content, turnNumber)
-        turnGroups.push({
-          turnNumber,
-          id: turnId,
-          label: queryLabel,
-          headings: [],
-        })
-        return formatMessageHtml(msg, metadata, stripHeadingIds(rendered), turnNumber, turnId)
-      }
-
-      const { html: indexedHtml, headings } = indexAssistantHeadings(rendered, turnNumber, () =>
-        nextHeadingSeq(turnNumber),
+  const preparedMessages = renderedMessages.map(({ msg, rendered }) => {
+    if (msg.role === "user") {
+      turnNumber += 1
+      const turnId = `gh-turn-${turnNumber}`
+      const queryLabel = extractUserQueryOutlineLabel(msg.content, turnNumber)
+      turnGroups.push({
+        turnNumber,
+        id: turnId,
+        label: queryLabel,
+        headings: [],
+      })
+      const { html, idMap } = rewriteUserHeadings(
+        rendered,
+        referencedFragments,
+        nextFallbackAnchorId,
       )
+      mergeGlobalAnchors(idMap)
+      return { msg, html, idMap, turnNumber, articleId: turnId }
+    }
 
-      if (headings.length > 0) {
-        if (turnGroups.length > 0) {
-          turnGroups[turnGroups.length - 1].headings.push(...headings)
-        } else {
-          orphanHeadings.push(...headings)
-        }
+    const { html, headings, idMap } = indexAssistantHeadings(
+      rendered,
+      turnNumber,
+      () => nextHeadingSeq(turnNumber),
+      referencedFragments,
+      nextFallbackAnchorId,
+    )
+    mergeGlobalAnchors(idMap)
+
+    if (headings.length > 0) {
+      if (turnGroups.length > 0) {
+        turnGroups[turnGroups.length - 1].headings.push(...headings)
+      } else {
+        orphanHeadings.push(...headings)
       }
+    }
 
-      // 开场 assistant（turnNumber 仍为 0）不传序号，标题不编号
-      return formatMessageHtml(msg, metadata, indexedHtml, turnNumber > 0 ? turnNumber : undefined)
+    // 开场 assistant（turnNumber 仍为 0）不传序号，标题不编号
+    return {
+      msg,
+      html,
+      idMap,
+      turnNumber: turnNumber > 0 ? turnNumber : undefined,
+      articleId: undefined,
+    }
+  })
+
+  const shouldRewriteFragments = referencedFragments.size > 0 && globalAnchorMap.size > 0
+  const messagesHtml = preparedMessages
+    .map(({ msg, html, idMap, turnNumber: msgTurn, articleId }) => {
+      const finalBodyHtml = shouldRewriteFragments
+        ? rewriteFragmentLinks(html, idMap, globalAnchorMap)
+        : html
+      return formatMessageHtml(msg, metadata, finalBodyHtml, msgTurn, articleId)
     })
     .join("\n")
 
