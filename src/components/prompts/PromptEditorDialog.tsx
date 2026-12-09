@@ -89,6 +89,10 @@ const PROMPT_EDITOR_STYLES = `
   animation: gh-prompt-platform-panel-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+.gh-prompt-platform-picker-panel:focus {
+  outline: none;
+}
+
 .gh-prompt-platform-search {
   min-height: 36px;
   display: flex;
@@ -660,6 +664,7 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
                   {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
                   {...OPHEL_ESCAPE_LAYER_PROPS}
                   role="group"
+                  tabIndex={-1}
                   aria-labelledby="gh-prompt-platform-label"
                   data-placement={platformPickerPosition.placement}
                   style={{

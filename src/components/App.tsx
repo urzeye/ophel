@@ -3629,57 +3629,23 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     [scheduleGlobalSearchPointerPreview, setSettingsSearchNavigationMode],
   )
 
-  const handleSearchResultItemMouseLeave = useCallback(() => {
-    scheduleHideGlobalSearchPromptPreview()
-  }, [scheduleHideGlobalSearchPromptPreview])
-
-  const handleSearchResultItemClick = useCallback(
-    (item: GlobalSearchResultItem) => {
-      navigateToSearchResult(item)
-    },
-    [navigateToSearchResult],
+  const renderSearchResultItem = (item: GlobalSearchResultItem, index: number) => (
+    <GlobalSearchResultItemView
+      key={item.id}
+      item={item}
+      index={index}
+      optionIdPrefix={GLOBAL_SEARCH_OPTION_ID_PREFIX}
+      isActive={index === settingsSearchActiveIndex}
+      highlightTokens={settingsSearchHighlightTokens}
+      outlineRoleLabels={outlineRoleLabels}
+      matchReasonLabels={resolvedGlobalSearchMatchReasonLabels}
+      offsiteConversationLabel={offsiteConversationLabel}
+      onMouseMove={handleSearchResultItemMouseMove}
+      onMouseEnter={handleSearchResultItemMouseEnter}
+      onMouseLeave={scheduleHideGlobalSearchPromptPreview}
+      onClick={navigateToSearchResult}
+    />
   )
-
-  // GlobalSearchResultItemView 的回调签名为无参/仅 event；按结果集缓存每项绑定闭包，
-  // 避免悬停或键盘上下切换 activeIndex 时为每一行新建回调击穿 React.memo。
-  const searchResultItemHandlers = useMemo(
-    () =>
-      visibleGlobalSearchResults.map((item, index) => ({
-        onMouseMove: () => handleSearchResultItemMouseMove(index),
-        onMouseEnter: (event: React.MouseEvent<HTMLDivElement>) =>
-          handleSearchResultItemMouseEnter(item, event),
-        onClick: () => handleSearchResultItemClick(item),
-      })),
-    [
-      handleSearchResultItemClick,
-      handleSearchResultItemMouseEnter,
-      handleSearchResultItemMouseMove,
-      visibleGlobalSearchResults,
-    ],
-  )
-
-  const renderSearchResultItem = (item: GlobalSearchResultItem, index: number) => {
-    const itemHandlers = searchResultItemHandlers[index]
-    return (
-      <GlobalSearchResultItemView
-        key={item.id}
-        item={item}
-        index={index}
-        optionIdPrefix={GLOBAL_SEARCH_OPTION_ID_PREFIX}
-        isActive={index === settingsSearchActiveIndex}
-        highlightTokens={settingsSearchHighlightTokens}
-        outlineRoleLabels={outlineRoleLabels}
-        matchReasonLabels={resolvedGlobalSearchMatchReasonLabels}
-        offsiteConversationLabel={offsiteConversationLabel}
-        onMouseMove={itemHandlers?.onMouseMove ?? (() => handleSearchResultItemMouseMove(index))}
-        onMouseEnter={
-          itemHandlers?.onMouseEnter ?? ((event) => handleSearchResultItemMouseEnter(item, event))
-        }
-        onMouseLeave={handleSearchResultItemMouseLeave}
-        onClick={itemHandlers?.onClick ?? (() => handleSearchResultItemClick(item))}
-      />
-    )
-  }
 
   if (!adapter || !promptManager || !conversationManager || !outlineManager) {
     return null
