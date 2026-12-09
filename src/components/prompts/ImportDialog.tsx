@@ -41,7 +41,7 @@ export const ImportDialog = ({
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        zIndex: 10001,
+        zIndex: 2147483647,
       }}>
       <div
         style={{
