@@ -17,14 +17,14 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### ✨ Improvements
 
 - **HTML export layout and outline navigation** — Redesigned exported HTML light and dark themes and reading layout, adding a right-side outline, reading width modes, one-click expand or collapse for thinking blocks, and copy buttons for tables and formulas. (#1114)
-- **Search, scroll performance, and touch prompt actions** — Reduced repeated work during long-chat scrolling, conversation search, and Global Search; added a Global Search clear button, quick copy/edit in prompt preview, and touch-friendly prompt card actions.
+- **Search, scroll performance, and touch prompt actions** — Reduced repeated work during long-chat scrolling, conversation search, and Global Search; added a Global Search clear button, quick copy/edit in prompt preview, and touch-friendly prompt card actions. (#1115)
 
 ### 🐛 Bug Fixes
 
 - **Grok bookmark and copy button overlap** — Fixed an issue where the inline bookmark icon overlapped the native copy button next to user messages on Grok. (#1106, #1107)
 - **Claude interface update** — Restored Page Width, User Query Width, Smart Avoidance, Zen Mode, host theme sync, and sidebar conversation titles after Claude's interface update.
-- **Dialogs, menus, and IME input fixes** — Fixed unresponsive tag checkboxes, the quick toolbox reopening on a second click, IME composition keys closing dialogs, empty export ranges clearing selections, and inverted prompt import button emphasis.
-- **Theme contrast and localization fixes** — Fixed unreadable white button text on light-primary themes, inverted About version badges, mislabeled optional permission buttons, and hardcoded or mistranslated strings across locales.
+- **Dialogs, menus, and IME input fixes** — Fixed unresponsive tag checkboxes, the quick toolbox reopening on a second click, IME composition keys closing dialogs, empty export ranges clearing selections, and inverted prompt import button emphasis. (#1115)
+- **Theme contrast and localization fixes** — Fixed unreadable white button text on light-primary themes, inverted About version badges, mislabeled optional permission buttons, and hardcoded or mistranslated strings across locales. (#1115)
 
 ---
 
