@@ -40,6 +40,11 @@ type ChatGPTPrivateSelectors = SitePrivateSelectors & {
   conversationMenuItem: string
   codexTaskMarkdown: string
   codexTaskUserQuery: string
+  dotsMessageContainer: string
+  dotsMessageText: string
+  dotsUserMessageActions: string
+  dotsSidebarActiveItem: string
+  dotsProfileTitle: string
   validTextarea: string
   userQueryText: string
   srOnly: string
@@ -92,10 +97,10 @@ export interface ChatGPTSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CHATGPT_CONFIG_VERSION = 11
+export const CHATGPT_CONFIG_VERSION = 12
 
 export const CHATGPT_NEW_UX_SCOPE =
-  'main[data-app-shell-main-surface]:has([data-app-action-timeline-scroll], [data-thread-user-message-navigation-content="true"])'
+  'main[data-app-shell-main-surface]:has([data-app-action-timeline-scroll], [data-thread-user-message-navigation-content="true"], [data-role="messages-scroll"])'
 export const CHATGPT_HOME_COMPOSER_SELECTOR =
   'form[data-composer-placement="home"]:is([data-chatgpt-composer], [data-thread-find-composer="true"])'
 export const CHATGPT_HOME_UX_SCOPE = `main[data-app-shell-main-surface]:has(${CHATGPT_HOME_COMPOSER_SELECTOR})`
@@ -151,9 +156,23 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
   // 消息单元选择器：
   // [LEGACY-CHATGPT-V1] / [CHATGPT-APP-SHELL]: [data-message-author-role="user|assistant"]，待全量后清理
   // [CHATGPT-TURN-KEY]: 新结构无 author-role，改用 data-content-search-unit-key="<turn>:<idx>:<role>"
-  const userMessage = '[data-message-author-role="user"], [data-content-search-unit-key$=":user"]'
-  const assistantMessage =
-    '[data-message-author-role="assistant"], [data-content-search-unit-key$=":assistant"]'
+  // [CHATGPT-DOTS]: /dots/<id>（Orbit/Calpico 消息流）用 article.message-row 区分 .self 与 Dot 消息
+  const dotsMessageContainer = '.messaging-root [data-role="messages-scroll"]'
+  const dotsMessageText = ".message-text"
+  const dotsUserMessage =
+    '.messaging-root article.message-row.self:not(.assistant):not([data-dot-message="true"])[data-message-id] .message-body'
+  const dotsAssistantMessage =
+    '.messaging-root article.message-row:is([data-dot-message="true"], .assistant, :not(.self))[data-message-id] .message-body'
+  const userMessage = [
+    '[data-message-author-role="user"]',
+    '[data-content-search-unit-key$=":user"]',
+    dotsUserMessage,
+  ].join(", ")
+  const assistantMessage = [
+    '[data-message-author-role="assistant"]',
+    '[data-content-search-unit-key$=":assistant"]',
+    dotsAssistantMessage,
+  ].join(", ")
   const userQueryText = ".whitespace-pre-wrap"
   const srOnly = ".sr-only"
   const codexTaskMarkdown = ".markdown.markdown-new-styling"
@@ -181,6 +200,9 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
     'form[data-chatgpt-composer] button[aria-label*="停止"]',
     'form[data-thread-find-composer="true"] button[aria-label*="Stop"]',
     'form[data-thread-find-composer="true"] button[aria-label*="停止"]',
+    // [CHATGPT-DOTS]: Dots 底部 composer 停止按钮
+    '[data-codex-composer-root] button[aria-label*="Stop"]',
+    '[data-codex-composer-root] button[aria-label*="停止"]',
   ]
   const modelSelectorButton = [
     // [LEGACY-CHATGPT-V1]: 旧版模型切换胶囊按钮
@@ -228,6 +250,10 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
         'form[data-thread-find-composer="true"] button[aria-label*="发送"]',
         'form[data-thread-find-composer="true"] button[aria-label*="Send"]',
         "form[data-chatgpt-composer] button.bg-composer-primary",
+        // [CHATGPT-DOTS]: Dots 底部 composer 发送按钮
+        '[data-codex-composer-root] button[aria-label*="发送"]',
+        '[data-codex-composer-root] button[aria-label*="Send"]',
+        "[data-codex-composer-root] button.bg-composer-primary",
       ],
       responseContainer: [
         // [LEGACY-CHATGPT-V1]: 旧版消息容器
@@ -252,6 +278,8 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
         'div[data-app-shell-main-content-layout] [role="main"]',
         // [CHATGPT-TURN-KEY]: 新结构会话滚动容器
         "div[data-app-action-timeline-scroll]",
+        // [CHATGPT-DOTS]: Dots 对话滚动容器
+        dotsMessageContainer,
       ],
       // [LEGACY-CHATGPT-V1]: #history 待全量后清理
       // [CHATGPT-APP-SHELL]: div[data-app-action-sidebar-scroll]
@@ -272,7 +300,13 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
         '[data-active], [data-app-action-sidebar-thread-selected="true"], [aria-current="page"]',
       shadow: false,
     },
-    generating: { existsSelectors: [...stopButton] },
+    generating: {
+      existsSelectors: [
+        ...stopButton,
+        '.messaging-root .typing-indicator[data-visible="true"]',
+        '.messaging-root .working-indicator[data-visible="true"]',
+      ],
+    },
     networkMonitor: {
       urlPatterns: ["backend-api/f/conversation"],
       urlPathEndsWith: ["backend-api/f/conversation"],
@@ -298,8 +332,9 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
     export: {
       userQuerySelector: userMessage,
       assistantResponseSelector: assistantMessage,
-      // [CHATGPT-APP-SHELL]: conversation-turn-N；[CHATGPT-TURN-KEY]: div[data-turn-key]
-      turnSelector: '[data-testid^="conversation-turn"], [data-turn-key]',
+      // [CHATGPT-APP-SHELL]: conversation-turn-N；[CHATGPT-TURN-KEY]: div[data-turn-key]；[CHATGPT-DOTS]: article.message-row[data-message-id]
+      turnSelector:
+        '[data-testid^="conversation-turn"], [data-turn-key], .messaging-root article.message-row[data-message-id]',
       useShadowDOM: false,
     },
     widthSelectors: [
@@ -395,6 +430,12 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       conversationMenuItem: '[role="menuitem"], [data-radix-collection-item][role="menuitem"]',
       codexTaskMarkdown,
       codexTaskUserQuery,
+      dotsMessageContainer,
+      dotsMessageText,
+      dotsUserMessageActions: ".message-inline-actions",
+      dotsSidebarActiveItem:
+        'button[data-sidebar-destination^="builtin:orbit:"][aria-current="page"]',
+      dotsProfileTitle: "[data-orbit-profile-trigger] ~ div .truncate",
       // [LEGACY-CHATGPT-V1] & [CHATGPT-APP-SHELL] 有效输入框
       validTextarea:
         '#prompt-textarea, div[data-composer-markdown][contenteditable="true"], div.ProseMirror[contenteditable="true"], [contenteditable="true"]',
@@ -404,9 +445,9 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       // [CHATGPT-TURN-KEY]: 新结构助手正文容器为 [data-markdown-text-style="assistant-message"]（MarkdownRoot）
       assistantMarkdown:
         '.markdown, .prose, [class*="prose"], [data-markdown-text-style="assistant-message"]',
-      exportCleanup: `${srOnly}, button, [role="button"], svg, [aria-hidden="true"]`,
+      exportCleanup: `${srOnly}, [data-markdown-copy="exclude"], button, [role="button"], svg, [aria-hidden="true"]`,
       exportTurnContainer:
-        'section[data-turn], [data-testid^="conversation-turn"], [data-turn-id-container], [data-turn-key]',
+        'section[data-turn], [data-testid^="conversation-turn"], [data-turn-id-container], [data-turn-key], .messaging-root article.message-row[data-message-id]',
       // [CHATGPT-TURN-KEY]: 新结构无 author-role，挂载态消息单元为 [data-content-search-unit-key]
       exportMountedMessage: "[data-message-author-role], [data-content-search-unit-key]",
       exportImageContainer: '[class*="imagegen-image"], [data-testid*="image-gen"]',
@@ -417,6 +458,7 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       markdownFixerParagraph: [
         '[data-message-author-role="assistant"] p',
         '[data-content-search-unit-key$=":assistant"] p',
+        `${dotsAssistantMessage} ${dotsMessageText} p`,
       ].join(", "),
       userQueryWidthRoot: ":root",
       // [LEGACY-CHATGPT-V1] main#main 待全量后清理

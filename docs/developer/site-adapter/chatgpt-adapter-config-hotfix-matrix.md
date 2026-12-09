@@ -1,15 +1,15 @@
 # ChatGPT 适配器配置热修覆盖矩阵
 
-ChatGPT 是 P3-07 大站批次的第一个配置化站点，当前 `configVersion` 为 `1`。适配器启动时使用内置默认配置，门闩完成后注入通过校验的合并结果；可热修字段均在调用时从 `this.config` 读取。
+ChatGPT 是 P3-07 大站批次的第一个配置化站点，当前 `configVersion` 为 `12`。适配器启动时使用内置默认配置，门闩完成后注入通过校验的合并结果；可热修字段均在调用时从 `this.config` 读取。
 
 ## 可通过 patch 热修
 
 | 范围 | 配置字段 | 影响功能 |
 | --- | --- | --- |
 | 输入与操作按钮 | `selectors.textarea`、`selectors.submitButton`、`selectors.newChatButton`、`selectors.stopButton`、`input.submitKey`、`validTextarea` | 输入框候选与有效性识别、发送、新对话、停止生成和快捷键提交 |
-| 对话侧栏 | `conversation.*`、`selectors.sidebarScrollContainer`、`conversationTitleFallback`、`conversationPinnedTrailingPair`、`conversationPinnedTrailingIcon` | 对话列表、ID、标题、URL、活动/置顶状态、跳转、侧栏滚动容器和观察器 |
+| 对话侧栏 | `conversation.*`、`selectors.sidebarScrollContainer`、`conversationTitleFallback`、`conversationPinnedTrailingPair`、`conversationPinnedTrailingIcon`、`dotsSidebarActiveItem`、`dotsProfileTitle` | 对话列表、ID、标题、URL、活动/置顶状态、跳转、侧栏滚动容器、观察器及 Dots 标题提取 |
 | 对话删除菜单 | `conversationActionButton`、`conversationActionIndicator`、`conversationMenu`、`conversationMenuItem` | 对话操作入口、菜单容器和删除项候选；点击与等待时序保持代码实现 |
-| 消息、Markdown 与大纲 | `selectors.responseContainer`、`selectors.chatContent`、`selectors.userQuery`、`selectors.assistantResponse`、`selectors.scrollContainer`、`codexTaskMarkdown`、`codexTaskUserQuery`、`userQueryText`、`srOnly`、`srOnlyFallback`、`assistantMarkdown`、`markdownFixerParagraph` | 普通对话与 Codex Task 消息识别、最新回复、滚动、大纲、字数统计、用户问题和 AI 正文提取及 Markdown 修复 |
+| 消息、Markdown 与大纲 | `selectors.responseContainer`、`selectors.chatContent`、`selectors.userQuery`、`selectors.assistantResponse`、`selectors.scrollContainer`、`codexTaskMarkdown`、`codexTaskUserQuery`、`dotsMessageContainer`、`dotsMessageText`、`dotsUserMessageActions`、`userQueryText`、`srOnly`、`srOnlyFallback`、`assistantMarkdown`、`markdownFixerParagraph` | 普通对话、Codex Task 与 Dots 消息识别、页内收藏让位、最新回复、滚动、大纲、字数统计、用户问题和 AI 正文提取及 Markdown 修复 |
 | 导出、附件与图片 | `export.*`、`exportCleanup`、`exportTurnContainer`、`exportMountedMessage`、`exportImageContainer`、`exportFileTile`、`exportFileLabel`、`exportFileName`、`deepResearchIframe` | 实时 DOM 导出、虚拟 turn 挂载检测、图片/文件识别和 Deep Research 链接导出 |
 | 原生 TOC | `nativeTocRail`、`nativeTocButton`、`nativeTocHoverAncestor`、`nativeTocTitleElement`、`nativeTocActive` | 原生 TOC 轨道、按钮、标题层、活动项和 hover 目标识别 |
 | 生成与模型 | `generating.existsSelectors`、`networkMonitor.*`、`modelSwitcher.*`、`modelMenu`、`modelMenuItem`、`modelMessageSlug`、`modelNameContainer`、`modelSelectedIndicator`、`modelSelectorName` | 生成检测、网络静默判断、当前模型名称、模型入口和模型锁定 |
