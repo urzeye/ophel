@@ -1181,6 +1181,13 @@ export const zhCN = {
   exportHtmlOutlineAll: "全部",
   exportHtmlOutlineQueriesOnly: "仅提问",
   exportHtmlCopied: "已复制",
+  exportHtmlExpandThoughts: "展开全部思考过程",
+  exportHtmlCollapseThoughts: "折叠全部思考过程",
+  exportHtmlCopyTable: "复制表格 (Markdown)",
+  exportHtmlCopyMath: "复制 LaTeX 公式",
+  exportHtmlWidthStandard: "阅读宽度：标准",
+  exportHtmlWidthWide: "阅读宽度：宽幅",
+  exportHtmlWidthFull: "阅读宽度：展宽",
   exportNotSupported: "当前站点不支持导出",
   // Image export
   exportToImage: "分享图片",

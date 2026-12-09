@@ -1156,6 +1156,13 @@ export const de = {
   exportHtmlOutlineAll: "Alle",
   exportHtmlOutlineQueriesOnly: "Fragen",
   exportHtmlCopied: "Kopiert",
+  exportHtmlExpandThoughts: "Alle Gedankengänge ausklappen",
+  exportHtmlCollapseThoughts: "Alle Gedankengänge einklappen",
+  exportHtmlCopyTable: "Tabelle kopieren (Markdown)",
+  exportHtmlCopyMath: "LaTeX-Formel kopieren",
+  exportHtmlWidthStandard: "Lesebreite: Standard",
+  exportHtmlWidthWide: "Lesebreite: Breit",
+  exportHtmlWidthFull: "Lesebreite: Maximal",
   exportNotSupported: "Hier nicht unterstützt",
   // Image export
   exportToImage: "Bild zum Teilen",

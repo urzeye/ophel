@@ -84,6 +84,15 @@ const FOLD_COLLAPSE_ICON_SVG =
 const FOLD_EXPAND_ICON_SVG =
   '<svg class="gh-icon-expand" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"></rect><path d="M12 8v8M8 12h8"></path></svg>'
 
+const renderThoughtsIconSvg = (size: number): string =>
+  `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6"></path><path d="M10 22h4"></path><path d="M12 2a7 7 0 0 0-4 12.7c.7.6 1 1.3 1 2.3h6c0-1 .3-1.7 1-2.3A7 7 0 0 0 12 2z"></path></svg>`
+
+const WIDTH_EXPAND_ICON_SVG =
+  '<svg class="gh-icon-width-expand" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="7 8 3 12 7 16"></polyline><polyline points="17 8 21 12 17 16"></polyline><line x1="3" y1="12" x2="21" y2="12"></line></svg>'
+
+const WIDTH_COMPRESS_ICON_SVG =
+  '<svg class="gh-icon-width-compress" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 12 9 12"></polyline><polyline points="6 9 9 12 6 15"></polyline><polyline points="20 12 15 12"></polyline><polyline points="18 9 15 12 18 15"></polyline><line x1="12" y1="5" x2="12" y2="19"></line></svg>'
+
 const renderSunIconSvg = (size: number): string =>
   `<svg class="gh-icon-sun" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4"></path></svg>`
 
@@ -107,18 +116,26 @@ function wrapCodeBlockHtml(preHtml: string, lang: string): string {
   return `<div class="gh-code-wrapper" data-has-lang="${hasLang ? "true" : "false"}"><div class="gh-code-header"><span class="gh-code-lang">${escapeHtml(lang)}</span><button class="gh-code-copy-btn" data-copy-code="true" type="button" aria-label="${copyLabel}" title="${copyLabel}">${COPY_ICON_SVG}${CHECK_ICON_SVG}</button></div>${preHtml.trimEnd()}</div>\n`
 }
 
+const renderExportMath = (content: string, displayMode: boolean): string => {
+  const rendered = renderMathToMathML(content, displayMode)
+  if (!displayMode) return rendered
+  const copyMathLabel = escapeHtml(t("exportHtmlCopyMath"))
+  return `<div class="gh-math-wrapper"><button class="gh-code-copy-btn gh-block-copy-btn" data-copy-math="true" type="button" aria-label="${copyMathLabel}" title="${copyMathLabel}">${COPY_ICON_SVG}${CHECK_ICON_SVG}</button>${rendered}</div>`
+}
+
 let htmlExportMarkdownIt: ReturnType<typeof createMarkdownIt> | null = null
 
 const getHtmlExportMarkdownIt = (): ReturnType<typeof createMarkdownIt> => {
   if (!htmlExportMarkdownIt) {
-    const md = createMarkdownIt(true, false, renderMathToMathML)
+    const md = createMarkdownIt(true, false, renderExportMath)
     if (md.renderer?.rules) {
       const defaultTableOpen = md.renderer.rules.table_open
       md.renderer.rules.table_open = (tokens, idx, options, env, self) => {
         const rendered = defaultTableOpen
           ? defaultTableOpen(tokens, idx, options, env, self)
           : self.renderToken(tokens, idx, options)
-        return `<div class="gh-table-wrap">${rendered}`
+        const copyTableLabel = escapeHtml(t("exportHtmlCopyTable"))
+        return `<div class="gh-table-box"><button class="gh-code-copy-btn gh-block-copy-btn" data-copy-table="true" type="button" aria-label="${copyTableLabel}" title="${copyTableLabel}">${COPY_ICON_SVG}${CHECK_ICON_SVG}</button><div class="gh-table-wrap">${rendered}`
       }
 
       const defaultTableClose = md.renderer.rules.table_close
@@ -126,7 +143,7 @@ const getHtmlExportMarkdownIt = (): ReturnType<typeof createMarkdownIt> => {
         const rendered = defaultTableClose
           ? defaultTableClose(tokens, idx, options, env, self)
           : self.renderToken(tokens, idx, options)
-        return `${rendered}</div>\n`
+        return `${rendered}</div></div>\n`
       }
 
       const defaultFence = md.renderer.rules.fence
@@ -562,6 +579,17 @@ function renderThemeSegmentedControl(): string {
 </div>`
 }
 
+function renderThoughtsToggleButton(mobile: boolean): string {
+  const label = escapeHtml(t("exportHtmlExpandThoughts"))
+  const cls = mobile ? "gh-topbar-btn gh-thought-toggle-btn" : "gh-util-btn gh-thought-toggle-btn"
+  return `<button class="${cls}" type="button" data-toggle-thoughts="true" data-thoughts-open="false" aria-pressed="false" aria-label="${label}" title="${label}">${renderThoughtsIconSvg(mobile ? 18 : 14)}</button>`
+}
+
+function renderWidthToggleButton(): string {
+  const label = escapeHtml(t("exportHtmlWidthStandard"))
+  return `<button class="gh-util-btn gh-width-btn" type="button" data-toggle-width="true" data-width-mode="standard" aria-label="${label}" title="${label}">${WIDTH_EXPAND_ICON_SVG}${WIDTH_COMPRESS_ICON_SVG}</button>`
+}
+
 function renderHeadingLinksHtml(headings: OutlineHeading[], orphan: boolean): string {
   if (headings.length === 0) return ""
   const minLevel = headings.reduce((min, h) => Math.min(min, h.level), 6)
@@ -582,6 +610,7 @@ function renderOutlineRailHtml(
   totalOutlineNodes: number,
   userQueryCount: number,
   assistantHeadingCount: number,
+  hasThoughts: boolean,
 ): string {
   const outlineLabel = escapeHtml(t("tabOutline"))
   const closeLabel = escapeHtml(t("close"))
@@ -646,11 +675,13 @@ function renderOutlineRailHtml(
     )
   }
 
+  const tocActionsHtml = `<div class="gh-toc-actions">${hasThoughts ? renderThoughtsToggleButton(false) : ""}${renderWidthToggleButton()}${renderThemeSegmentedControl()}</div>`
+
   return `  <aside id="gh-toc" class="gh-toc" data-filter="all" aria-label="${outlineLabel}">
     <div class="gh-toc-header">
       <span class="gh-toc-title">${outlineLabel}</span>
       <span class="gh-toc-count" data-count-all="${totalOutlineNodes}" data-count-questions="${userQueryCount}">${totalOutlineNodes}</span>
-      ${renderThemeSegmentedControl()}
+      ${tocActionsHtml}
       <button class="gh-toc-close" type="button" aria-label="${closeLabel}" title="${closeLabel}">${CLOSE_ICON_SVG}</button>
       <div class="gh-toc-progress" aria-hidden="true"><div class="gh-toc-progress-bar"></div></div>
     </div>
@@ -663,13 +694,13 @@ ${tocSections.join("\n")}
   </aside>`
 }
 
-// ==================== 首屏零闪烁主题引导 + 离线交互运行时 ====================
+// ==================== 首屏零闪烁主题与宽度引导 + 离线交互运行时 ====================
 
 /**
- * 同步执行于 <head> 内 <style> 之后、<body> 解析之前，消除深色模式首屏闪烁（FOUC）
+ * 同步执行于 <head> 内 <style> 之后、<body> 解析之前，消除深色模式与阅读宽度首屏闪烁（FOUC）
  */
 const THEME_BOOTSTRAP_JS =
-  '(function(){var k="gh-export-theme",m="auto";try{var s=localStorage.getItem(k);if(s==="light"||s==="dark"||s==="auto")m=s;}catch(e){}var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-theme-mode",m);})();'
+  '(function(){var d=document.documentElement,m="auto",w="standard";try{var s=localStorage.getItem("gh-export-theme");if(s==="light"||s==="dark"||s==="auto")m=s;var sw=localStorage.getItem("gh-export-width");if(sw==="standard"||sw==="wide"||sw==="full")w=sw;}catch(e){}var t=m==="auto"?(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):m;d.setAttribute("data-theme",t);d.setAttribute("data-theme-mode",m);d.setAttribute("data-width",w);})();'
 
 function getExportHtmlJs(): string {
   const runtimeConfig = safeJsonForScript({
@@ -678,6 +709,13 @@ function getExportHtmlJs(): string {
       light: t("themeLight"),
       dark: t("themeDark"),
     },
+    widthLabels: {
+      standard: t("exportHtmlWidthStandard"),
+      wide: t("exportHtmlWidthWide"),
+      full: t("exportHtmlWidthFull"),
+    },
+    expandThoughts: t("exportHtmlExpandThoughts"),
+    collapseThoughts: t("exportHtmlCollapseThoughts"),
     copiedText: t("exportHtmlCopied"),
     expandAll: t("outlineExpandAll"),
     collapseAll: t("outlineCollapseAll"),
@@ -688,9 +726,11 @@ function getExportHtmlJs(): string {
   return `(function () {
   "use strict";
   var KEY = "gh-export-theme";
+  var WIDTH_KEY = "gh-export-width";
   var DESKTOP_BP = 1180;
   var CFG = ${runtimeConfig};
   var MODES = ["auto", "light", "dark"];
+  var WIDTH_MODES = ["standard", "wide", "full"];
 
   var docEl = document.documentElement;
   var liveRegion = document.getElementById("gh-live-region");
@@ -806,7 +846,7 @@ function getExportHtmlJs(): string {
     else if (darkMedia.addListener) darkMedia.addListener(onSchemeChange);
   }
 
-  // ---------- 2. 代码块复制（Clipboard API + execCommand 离线回退） ----------
+  // ---------- 2. 代码块 / Markdown 表格 / 块级 LaTeX 公式复制 ----------
   var copyTimers = typeof WeakMap === "function" ? new WeakMap() : null;
 
   function fallbackCopy(text, onSuccess) {
@@ -827,15 +867,8 @@ function getExportHtmlJs(): string {
     document.body.removeChild(textarea);
   }
 
-  document.addEventListener("click", function (event) {
-    var target = event.target;
-    var btn = target && target.closest ? target.closest("[data-copy-code]") : null;
-    if (!btn) return;
-    var wrapper = btn.closest(".gh-code-wrapper");
-    if (!wrapper) return;
-    var codeEl = wrapper.querySelector("pre code") || wrapper.querySelector("pre");
-    if (!codeEl) return;
-    var text = codeEl.textContent || "";
+  function copyWithFeedback(btn, text) {
+    if (!btn || !text) return;
 
     function markCopied() {
       btn.setAttribute("data-copied", "true");
@@ -866,6 +899,120 @@ function getExportHtmlJs(): string {
         });
     } else {
       fallbackCopy(text, markCopied);
+    }
+  }
+
+  function extractTableCellMarkdown(node) {
+    if (!node) return "";
+    if (node.nodeType === 3) return node.nodeValue || "";
+    if (node.nodeType !== 1) return "";
+    var tag = node.tagName ? node.tagName.toLowerCase() : "";
+    if (tag === "br") return "<br>";
+    if (node.hasAttribute && node.hasAttribute("data-math")) {
+      var latex = (node.getAttribute("data-math") || "").trim();
+      if (!latex) return "";
+      return node.classList && node.classList.contains("math-block")
+        ? "$$" + latex + "$$"
+        : "$" + latex + "$";
+    }
+    if (tag === "code") {
+      return "\`" + (node.textContent || "") + "\`";
+    }
+    var out = "";
+    for (var i = 0; i < node.childNodes.length; i++) {
+      out += extractTableCellMarkdown(node.childNodes[i]);
+    }
+    return out;
+  }
+
+  function serializeTableToMarkdown(table) {
+    if (!table) return "";
+    var allRows = Array.prototype.slice.call(table.querySelectorAll("tr"));
+    if (allRows.length === 0) return "";
+
+    var rows = [];
+    var alignments = [];
+    var colCount = 0;
+
+    for (var r = 0; r < allRows.length; r++) {
+      var cells = Array.prototype.slice.call(allRows[r].children).filter(function (el) {
+        var tname = el.tagName ? el.tagName.toLowerCase() : "";
+        return tname === "th" || tname === "td";
+      });
+      if (cells.length === 0) continue;
+      if (cells.length > colCount) colCount = cells.length;
+      var rowValues = [];
+      for (var c = 0; c < cells.length; c++) {
+        var raw = extractTableCellMarkdown(cells[c])
+          .replace(/\\r?\\n+/g, " ")
+          .replace(/\\s+/g, " ")
+          .trim()
+          .replace(/\\|/g, "\\\\|");
+        rowValues.push(raw);
+        if (rows.length === 0) {
+          var align = (cells[c].style && cells[c].style.textAlign) || cells[c].getAttribute("align") || "";
+          align = align.toLowerCase();
+          alignments.push(align === "center" ? ":---:" : align === "right" ? "---:" : "---");
+        }
+      }
+      rows.push(rowValues);
+    }
+    if (rows.length === 0 || colCount === 0) return "";
+
+    function formatRow(values) {
+      var padded = [];
+      for (var i = 0; i < colCount; i++) {
+        padded.push(i < values.length ? values[i] : "");
+      }
+      return "| " + padded.join(" | ") + " |";
+    }
+
+    var sep = [];
+    for (var sIdx = 0; sIdx < colCount; sIdx++) {
+      sep.push(alignments[sIdx] || "---");
+    }
+
+    var lines = [formatRow(rows[0]), "| " + sep.join(" | ") + " |"];
+    for (var b = 1; b < rows.length; b++) {
+      lines.push(formatRow(rows[b]));
+    }
+    return lines.join("\\n");
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.closest) return;
+
+    var codeBtn = target.closest("[data-copy-code]");
+    if (codeBtn) {
+      var codeWrapper = codeBtn.closest(".gh-code-wrapper");
+      if (!codeWrapper) return;
+      var codeEl = codeWrapper.querySelector("pre code") || codeWrapper.querySelector("pre");
+      if (!codeEl) return;
+      copyWithFeedback(codeBtn, codeEl.textContent || "");
+      return;
+    }
+
+    var tableBtn = target.closest("[data-copy-table]");
+    if (tableBtn) {
+      var tableBox = tableBtn.closest(".gh-table-box");
+      var tableEl = tableBox ? tableBox.querySelector("table") : null;
+      if (!tableEl) return;
+      copyWithFeedback(tableBtn, serializeTableToMarkdown(tableEl));
+      return;
+    }
+
+    var mathBtn = target.closest("[data-copy-math]");
+    if (mathBtn) {
+      var mathWrap = mathBtn.closest(".gh-math-wrapper");
+      var mathBlock = mathWrap ? mathWrap.querySelector(".math-block") : null;
+      if (!mathBlock) return;
+      var latex = (mathBlock.getAttribute("data-math") || "").trim();
+      if (!latex) {
+        var ann = mathBlock.querySelector('annotation[encoding="application/x-tex"]');
+        latex = ann && ann.textContent ? ann.textContent.trim() : (mathBlock.textContent || "").trim();
+      }
+      copyWithFeedback(mathBtn, latex);
     }
   });
 
@@ -1358,6 +1505,100 @@ function getExportHtmlJs(): string {
     syncHashTarget();
   }
 
+  // ---------- 6. 阅读宽度切换与全部思考过程一键展折 ----------
+  var widthButtons = Array.prototype.slice.call(document.querySelectorAll("[data-toggle-width]"));
+
+  function normalizeWidthMode(mode) {
+    return mode === "wide" || mode === "full" || mode === "standard" ? mode : "standard";
+  }
+
+  function applyWidthMode(mode, persist) {
+    mode = normalizeWidthMode(mode);
+    docEl.setAttribute("data-width", mode);
+    var label = (CFG.widthLabels && CFG.widthLabels[mode]) || CFG.widthLabels.standard;
+    for (var i = 0; i < widthButtons.length; i++) {
+      var btn = widthButtons[i];
+      btn.setAttribute("data-width-mode", mode);
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(WIDTH_KEY, mode);
+      } catch (err) {
+        /* 存储不可用时仅保持当前页面状态 */
+      }
+    }
+    updateScrollState();
+    syncTocScrollFade();
+  }
+
+  if (widthButtons.length > 0) {
+    var initialWidth = docEl.getAttribute("data-width");
+    if (!initialWidth) {
+      try {
+        initialWidth = localStorage.getItem(WIDTH_KEY);
+      } catch (err) {
+        initialWidth = "standard";
+      }
+    }
+    applyWidthMode(initialWidth || "standard", false);
+    for (var wIdx = 0; wIdx < widthButtons.length; wIdx++) {
+      widthButtons[wIdx].addEventListener("click", function () {
+        var current = normalizeWidthMode(docEl.getAttribute("data-width"));
+        var nextIdx = (WIDTH_MODES.indexOf(current) + 1) % WIDTH_MODES.length;
+        applyWidthMode(WIDTH_MODES[nextIdx], true);
+      });
+    }
+  }
+
+  var thoughtBlocks = Array.prototype.slice.call(document.querySelectorAll("details.gh-thought"));
+  var thoughtToggleButtons = Array.prototype.slice.call(
+    document.querySelectorAll("[data-toggle-thoughts]"),
+  );
+
+  function syncThoughtsButtons() {
+    if (thoughtToggleButtons.length === 0 || thoughtBlocks.length === 0) return;
+    var allOpen = true;
+    for (var i = 0; i < thoughtBlocks.length; i++) {
+      if (!thoughtBlocks[i].open) {
+        allOpen = false;
+        break;
+      }
+    }
+    var label = allOpen ? CFG.collapseThoughts : CFG.expandThoughts;
+    for (var b = 0; b < thoughtToggleButtons.length; b++) {
+      var btn = thoughtToggleButtons[b];
+      btn.setAttribute("data-thoughts-open", allOpen ? "true" : "false");
+      btn.setAttribute("aria-pressed", allOpen ? "true" : "false");
+      btn.setAttribute("aria-label", label);
+      btn.setAttribute("title", label);
+    }
+  }
+
+  if (thoughtBlocks.length > 0 && thoughtToggleButtons.length > 0) {
+    for (var tb = 0; tb < thoughtToggleButtons.length; tb++) {
+      thoughtToggleButtons[tb].addEventListener("click", function () {
+        var allOpen = thoughtToggleButtons[0].getAttribute("data-thoughts-open") === "true";
+        var nextOpen = !allOpen;
+        for (var i = 0; i < thoughtBlocks.length; i++) {
+          thoughtBlocks[i].open = nextOpen;
+        }
+        syncThoughtsButtons();
+        clearScrollLock();
+        updateScrollState();
+        syncTocScrollFade();
+      });
+    }
+    for (var dIdx = 0; dIdx < thoughtBlocks.length; dIdx++) {
+      thoughtBlocks[dIdx].addEventListener("toggle", function () {
+        syncThoughtsButtons();
+        scheduleScrollUpdate();
+      });
+    }
+    syncThoughtsButtons();
+  }
+
   updateScrollState();
   syncTocScrollFade();
   window.requestAnimationFrame(function () {
@@ -1465,6 +1706,7 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
     orphanHeadings.length + turnGroups.reduce((sum, group) => sum + group.headings.length, 0)
   const totalOutlineNodes = userQueryCount + assistantHeadingCount
   const hasOutline = userQueryCount >= 2 || totalOutlineNodes >= 3
+  const hasThoughts = messagesHtml.includes('<details class="gh-thought">')
 
   const outlineLabel = escapeHtml(t("tabOutline"))
   const themeAutoLabel = escapeHtml(t("themeAuto"))
@@ -1472,16 +1714,17 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
   const topbarOpenBtnHtml = hasOutline
     ? `\n  <button id="gh-toc-open" class="gh-topbar-btn" type="button" aria-label="${outlineLabel}" title="${outlineLabel}" aria-controls="gh-toc" aria-expanded="false">${OUTLINE_ICON_SVG}</button>`
     : ""
+  const topbarThoughtsBtnHtml = hasThoughts ? `\n  ${renderThoughtsToggleButton(true)}` : ""
 
   const topbarHtml = `<header class="gh-topbar" data-has-outline="${hasOutline ? "true" : "false"}">${topbarOpenBtnHtml}
-  <span class="gh-topbar-title" title="${title}">${title}</span>
+  <span class="gh-topbar-title" title="${title}">${title}</span>${topbarThoughtsBtnHtml}
   <button id="gh-theme-cycle" class="gh-topbar-btn" type="button" data-theme-mode="auto" aria-label="${themeAutoLabel}" title="${themeAutoLabel}">${renderSunIconSvg(18)}${renderMoonIconSvg(18)}${renderSystemIconSvg(18)}</button>
 </header>`
 
   const readerToolsHtml = hasOutline
     ? ""
     : `<div class="gh-reader-tools">
-  ${renderThemeSegmentedControl()}
+  ${hasThoughts ? renderThoughtsToggleButton(false) : ""}${renderWidthToggleButton()}${renderThemeSegmentedControl()}
 </div>`
 
   const tocHtml = hasOutline
@@ -1491,6 +1734,7 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
         totalOutlineNodes,
         userQueryCount,
         assistantHeadingCount,
+        hasThoughts,
       )}`
     : ""
 
@@ -1499,7 +1743,7 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
     : ""
 
   return `<!DOCTYPE html>
-<html lang="${lang}" data-theme="auto" data-theme-mode="auto" data-reader="standalone">
+<html lang="${lang}" data-theme="auto" data-theme-mode="auto" data-width="standard" data-reader="standalone">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">

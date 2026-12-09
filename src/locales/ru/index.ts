@@ -1147,6 +1147,13 @@ export const ru = {
   exportHtmlOutlineAll: "Все",
   exportHtmlOutlineQueriesOnly: "Вопросы",
   exportHtmlCopied: "Скопировано",
+  exportHtmlExpandThoughts: "Развернуть все размышления",
+  exportHtmlCollapseThoughts: "Свернуть все размышления",
+  exportHtmlCopyTable: "Копировать таблицу (Markdown)",
+  exportHtmlCopyMath: "Копировать формулу LaTeX",
+  exportHtmlWidthStandard: "Ширина чтения: стандартная",
+  exportHtmlWidthWide: "Ширина чтения: широкая",
+  exportHtmlWidthFull: "Ширина чтения: максимальная",
   exportNotSupported: "Не работает здесь",
   // Image export
   exportToImage: "Изображение для публикации",

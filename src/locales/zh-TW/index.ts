@@ -1051,6 +1051,13 @@ export const zhTW = {
   exportHtmlOutlineAll: "全部",
   exportHtmlOutlineQueriesOnly: "僅提問",
   exportHtmlCopied: "已複製",
+  exportHtmlExpandThoughts: "展開全部思考過程",
+  exportHtmlCollapseThoughts: "摺疊全部思考過程",
+  exportHtmlCopyTable: "複製表格 (Markdown)",
+  exportHtmlCopyMath: "複製 LaTeX 公式",
+  exportHtmlWidthStandard: "閱讀寬度：標準",
+  exportHtmlWidthWide: "閱讀寬度：寬幅",
+  exportHtmlWidthFull: "閱讀寬度：展寬",
   exportNotSupported: "目前站點不支援匯出",
   // Image export
   exportToImage: "分享圖片",

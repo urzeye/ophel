@@ -1176,6 +1176,13 @@ export const ja = {
   exportHtmlOutlineAll: "すべて",
   exportHtmlOutlineQueriesOnly: "質問のみ",
   exportHtmlCopied: "コピー済み",
+  exportHtmlExpandThoughts: "すべての思考過程を展開",
+  exportHtmlCollapseThoughts: "すべての思考過程を折りたたむ",
+  exportHtmlCopyTable: "表をコピー (Markdown)",
+  exportHtmlCopyMath: "LaTeX 数式をコピー",
+  exportHtmlWidthStandard: "表示幅：標準",
+  exportHtmlWidthWide: "表示幅：ワイド",
+  exportHtmlWidthFull: "表示幅：最大",
   exportNotSupported: "このサイトでは出力がサポートされていません",
   // Image export
   exportToImage: "共有用画像",

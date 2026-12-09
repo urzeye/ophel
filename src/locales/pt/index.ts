@@ -1153,6 +1153,13 @@ export const pt = {
   exportHtmlOutlineAll: "Tudo",
   exportHtmlOutlineQueriesOnly: "Perguntas",
   exportHtmlCopied: "Copiado",
+  exportHtmlExpandThoughts: "Expandir todos os pensamentos",
+  exportHtmlCollapseThoughts: "Recolher todos os pensamentos",
+  exportHtmlCopyTable: "Copiar tabela (Markdown)",
+  exportHtmlCopyMath: "Copiar fórmula LaTeX",
+  exportHtmlWidthStandard: "Largura de leitura: Padrão",
+  exportHtmlWidthWide: "Largura de leitura: Larga",
+  exportHtmlWidthFull: "Largura de leitura: Máxima",
   exportNotSupported: "Não suportado aqui",
   // Image export
   exportToImage: "Imagem para compartilhar",

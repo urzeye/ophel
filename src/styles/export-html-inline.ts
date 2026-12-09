@@ -279,20 +279,35 @@ html[data-reader="standalone"] .gh-table-wrap::-webkit-scrollbar-thumb:hover {
   }
 }
 
-/* 页面网格：宽屏主阅读栏 + 右侧黏性大纲，短对话自动居中 */
+/* 页面网格：宽屏主阅读栏 + 右侧黏性大纲，支持三档宽度切换与短对话自动居中 */
+html[data-reader="standalone"] {
+  --gh-content-max: 740px;
+  --gh-layout-max: 1140px;
+}
+
+html[data-reader="standalone"][data-width="wide"] {
+  --gh-content-max: 960px;
+  --gh-layout-max: 1360px;
+}
+
+html[data-reader="standalone"][data-width="full"] {
+  --gh-content-max: 1180px;
+  --gh-layout-max: 1580px;
+}
+
 .gh-layout {
   display: grid;
-  grid-template-columns: minmax(0, 740px) 268px;
+  grid-template-columns: minmax(0, var(--gh-content-max, 740px)) 268px;
   gap: clamp(40px, 4.5vw, 68px);
   justify-content: center;
   align-items: start;
-  max-width: 1136px;
+  max-width: var(--gh-layout-max, 1140px);
   margin: 0 auto;
   padding: 48px 32px 32px;
 }
 
 .gh-layout[data-has-outline="false"] {
-  grid-template-columns: minmax(0, 740px);
+  grid-template-columns: minmax(0, var(--gh-content-max, 740px));
 }
 
 /* 主阅读栏：直接平铺于画布上，无外层卡片框线 */
@@ -707,10 +722,15 @@ html[data-reader="standalone"] .gh-message[data-role="user"] .gh-markdown-previe
   font-weight: 500;
 }
 
-/* 表格：独立阅读器由 .gh-table-wrap 承担圆角与横向滚动，编辑级横线布局 */
+/* 表格：独立阅读器由 .gh-table-box 锚定复制按钮、.gh-table-wrap 承担圆角与横向滚动 */
+html[data-reader="standalone"] .gh-table-box {
+  position: relative;
+  margin: 20px 0;
+}
+
 html[data-reader="standalone"] .gh-table-wrap {
   overflow-x: auto;
-  margin: 20px 0;
+  margin: 0;
   border: 1px solid var(--gh-border);
   border-radius: 10px;
   background: var(--gh-bg);
@@ -1127,12 +1147,86 @@ html[data-reader="standalone"] .gh-code-wrapper[data-has-lang="false"] pre code 
   font-weight: 700;
 }
 
+/* 表格与块级公式悬停复制按钮（默认隐藏，仅在独立阅读器内显示，自动与图片导出及打印隔离） */
+.gh-block-copy-btn {
+  display: none;
+}
+
+html[data-reader="standalone"] .gh-block-copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  background: color-mix(in srgb, var(--gh-surface) 90%, transparent);
+  border: 1px solid var(--gh-border);
+  color: var(--gh-text-secondary);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition:
+    opacity 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 120ms ease;
+}
+
+html[data-reader="standalone"] .gh-block-copy-btn:hover {
+  background: var(--gh-hover);
+  border-color: var(--gh-border-strong);
+  color: var(--gh-text);
+}
+
+html[data-reader="standalone"] .gh-block-copy-btn[data-copied="true"] {
+  color: var(--gh-success);
+  border-color: color-mix(in srgb, var(--gh-success) 38%, var(--gh-border));
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  html[data-reader="standalone"] .gh-block-copy-btn {
+    opacity: 0;
+  }
+
+  html[data-reader="standalone"] .gh-table-box:hover .gh-block-copy-btn,
+  html[data-reader="standalone"] .gh-table-box:focus-within .gh-block-copy-btn,
+  html[data-reader="standalone"] .gh-math-wrapper:hover .gh-block-copy-btn,
+  html[data-reader="standalone"] .gh-math-wrapper:focus-within .gh-block-copy-btn,
+  html[data-reader="standalone"] .gh-block-copy-btn[data-copied="true"] {
+    opacity: 1;
+  }
+}
+
+@media (hover: none) {
+  html[data-reader="standalone"] .gh-block-copy-btn {
+    opacity: 0.78;
+  }
+}
+
 /* 数学公式（MathML 浏览器原生排版） */
+html[data-reader="standalone"] .gh-math-wrapper {
+  position: relative;
+  margin: 20px 0;
+}
+
 .math-block {
   display: block;
   margin: 20px 0;
   overflow-x: auto;
   text-align: center;
+}
+
+html[data-reader="standalone"] .gh-math-wrapper .math-block {
+  margin: 0;
+  padding: 10px 44px;
+  border-radius: 10px;
+  transition: background-color 150ms ease;
+}
+
+@media (hover: hover) {
+  html[data-reader="standalone"] .gh-math-wrapper:hover .math-block {
+    background: color-mix(in srgb, var(--gh-surface) 55%, transparent);
+  }
 }
 
 .math-inline {
@@ -1243,7 +1337,7 @@ html:not([data-theme-mode]) #gh-theme-cycle .gh-icon-auto {
   display: block;
 }
 
-/* 宽屏无大纲时的独立主题切换锚位 */
+/* 宽屏无大纲时的独立工具锚位 */
 .gh-reader-tools {
   position: fixed;
   top: 20px;
@@ -1251,6 +1345,88 @@ html:not([data-theme-mode]) #gh-theme-cycle .gh-icon-auto {
   z-index: 30;
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+
+.gh-toc-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.gh-util-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--gh-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease,
+    transform 120ms ease;
+}
+
+.gh-util-btn:hover {
+  background: var(--gh-hover);
+  color: var(--gh-text);
+}
+
+.gh-util-btn:active {
+  transform: scale(0.94);
+}
+
+.gh-util-btn:focus-visible {
+  outline: 2px solid var(--gh-primary);
+  outline-offset: 1px;
+}
+
+.gh-util-btn svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.gh-reader-tools .gh-util-btn {
+  background: color-mix(in srgb, var(--gh-surface) 72%, transparent);
+  border-color: color-mix(in srgb, var(--gh-border) 82%, transparent);
+}
+
+.gh-reader-tools .gh-util-btn:hover {
+  background: var(--gh-hover);
+  border-color: var(--gh-border-strong);
+}
+
+.gh-thought-toggle-btn[data-thoughts-open="true"],
+.gh-width-btn[data-width-mode="wide"],
+.gh-width-btn[data-width-mode="full"] {
+  background: var(--gh-primary-soft);
+  border-color: var(--gh-primary-soft-border);
+  color: var(--gh-primary);
+}
+
+.gh-topbar-btn.gh-thought-toggle-btn[data-thoughts-open="true"] {
+  border: 0;
+}
+
+.gh-width-btn .gh-icon-width-compress {
+  display: none;
+}
+
+.gh-width-btn[data-width-mode="full"] .gh-icon-width-expand {
+  display: none;
+}
+
+.gh-width-btn[data-width-mode="full"] .gh-icon-width-compress {
+  display: block;
 }
 
 /* 三态主题分段开关 */
@@ -2019,6 +2195,7 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
       visibility 0s step-start;
   }
 
+  .gh-toc .gh-toc-actions,
   .gh-toc .gh-theme-seg {
     display: none;
   }
@@ -2098,6 +2275,17 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
 
   html[data-reader="standalone"] .gh-code-wrapper[data-has-lang="false"] pre code {
     padding-right: 52px;
+  }
+
+  html[data-reader="standalone"] .gh-block-copy-btn {
+    top: 2px;
+    right: 2px;
+    width: 44px;
+    height: 44px;
+  }
+
+  html[data-reader="standalone"] .gh-math-wrapper .math-block {
+    padding: 12px 48px 12px 12px;
   }
 
   .gh-toc-row {
@@ -2232,8 +2420,20 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
     overflow: visible;
   }
 
+  html[data-reader="standalone"] .gh-table-box {
+    margin: 16px 0;
+  }
+
   html[data-reader="standalone"] .gh-table-wrap {
     overflow: visible;
+  }
+
+  html[data-reader="standalone"] .gh-math-wrapper {
+    margin: 16px 0;
+  }
+
+  html[data-reader="standalone"] .gh-math-wrapper .math-block {
+    padding: 0;
   }
 
   html[data-reader="standalone"] .gh-markdown-preview th {

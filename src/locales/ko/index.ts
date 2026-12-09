@@ -1140,6 +1140,13 @@ export const ko = {
   exportHtmlOutlineAll: "전체",
   exportHtmlOutlineQueriesOnly: "질문만",
   exportHtmlCopied: "복사됨",
+  exportHtmlExpandThoughts: "모든 사고 과정 펼치기",
+  exportHtmlCollapseThoughts: "모든 사고 과정 접기",
+  exportHtmlCopyTable: "표 복사 (Markdown)",
+  exportHtmlCopyMath: "LaTeX 수식 복사",
+  exportHtmlWidthStandard: "읽기 너비: 표준",
+  exportHtmlWidthWide: "읽기 너비: 넓게",
+  exportHtmlWidthFull: "읽기 너비: 최대",
   exportNotSupported: "이 사이트에서는 내보내기를 지원하지 않습니다",
   // Image export
   exportToImage: "공유 이미지",

@@ -1218,6 +1218,13 @@ export const en = {
   exportHtmlOutlineAll: "All",
   exportHtmlOutlineQueriesOnly: "Questions",
   exportHtmlCopied: "Copied",
+  exportHtmlExpandThoughts: "Expand all thoughts",
+  exportHtmlCollapseThoughts: "Collapse all thoughts",
+  exportHtmlCopyTable: "Copy table (Markdown)",
+  exportHtmlCopyMath: "Copy LaTeX formula",
+  exportHtmlWidthStandard: "Reading width: Standard",
+  exportHtmlWidthWide: "Reading width: Wide",
+  exportHtmlWidthFull: "Reading width: Full",
   exportNotSupported: "Export not supported on this site",
   // Image export
   exportToImage: "Share image",
