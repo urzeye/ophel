@@ -399,6 +399,7 @@ html[data-reader="standalone"] .gh-meta-dot[data-empty="true"] {
 html[data-reader="standalone"] .gh-doc-source {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 2px 9px;
   border-radius: 999px;
   background: var(--gh-surface);
@@ -413,10 +414,30 @@ html[data-reader="standalone"] .gh-doc-source {
     color 140ms ease;
 }
 
+.gh-source-ext-icon {
+  display: none;
+}
+
+html[data-reader="standalone"] .gh-source-ext-icon {
+  display: block;
+  width: 10px;
+  height: 10px;
+  color: var(--gh-text-tertiary);
+  flex-shrink: 0;
+  transition:
+    color 140ms ease,
+    transform 140ms ease;
+}
+
 html[data-reader="standalone"] a.gh-doc-source:hover {
   background: var(--gh-hover);
   border-color: var(--gh-border-strong);
   color: var(--gh-text);
+}
+
+html[data-reader="standalone"] a.gh-doc-source:hover .gh-source-ext-icon {
+  color: var(--gh-text-secondary);
+  transform: translate(1px, -1px);
 }
 
 html[data-reader="standalone"] .gh-doc-source:empty {
@@ -451,7 +472,17 @@ html[data-reader="standalone"] .gh-doc-source:empty {
 }
 
 html[data-reader="standalone"] .gh-message[data-role="user"] {
+  padding: 15px 20px 17px;
+  border-color: var(--gh-border);
+  background: color-mix(in srgb, var(--gh-surface) 84%, var(--gh-primary-soft));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   margin-bottom: 24px;
+}
+
+html[data-reader="standalone"][data-theme="dark"] .gh-message[data-role="user"] {
+  border-color: var(--gh-border);
+  background: var(--gh-surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 html[data-reader="standalone"] .gh-message + .gh-message[data-role="user"] {
@@ -471,7 +502,7 @@ html[data-reader="standalone"] .gh-message + .gh-message[data-role="user"] {
 }
 
 html[data-reader="standalone"] .gh-message[data-role="user"] .gh-msg-head {
-  margin-bottom: 8px;
+  margin-bottom: 9px;
 }
 
 .gh-avatar {
@@ -487,7 +518,17 @@ html[data-reader="standalone"] .gh-message[data-role="user"] .gh-msg-head {
 }
 
 html[data-reader="standalone"] .gh-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   border: 1px solid var(--gh-border);
+  background: var(--gh-surface);
+  color: var(--gh-text);
+}
+
+html[data-reader="standalone"][data-theme="dark"] .gh-avatar {
+  background: var(--gh-surface-elevated);
+  border-color: var(--gh-border-strong);
 }
 
 .gh-avatar svg {
@@ -502,7 +543,16 @@ html[data-reader="standalone"] .gh-avatar {
 }
 
 html[data-reader="standalone"] .gh-message[data-role="user"] .gh-avatar {
+  background: var(--gh-surface-elevated);
   border-color: var(--gh-primary-soft-border);
+  color: var(--gh-primary);
+  box-shadow: 0 1px 2px rgba(44, 94, 168, 0.08);
+}
+
+html[data-reader="standalone"][data-theme="dark"] .gh-message[data-role="user"] .gh-avatar {
+  background: color-mix(in srgb, var(--gh-primary) 15%, var(--gh-surface-elevated));
+  border-color: var(--gh-primary-soft-border);
+  box-shadow: none;
 }
 
 .gh-msg-name {
@@ -512,8 +562,20 @@ html[data-reader="standalone"] .gh-message[data-role="user"] .gh-avatar {
   color: var(--gh-text-secondary);
 }
 
+html[data-reader="standalone"] .gh-msg-name {
+  font-size: 0.84375rem;
+  font-weight: 620;
+  color: var(--gh-text);
+}
+
 .gh-message[data-role="user"] .gh-msg-name {
   font-size: 0.78125rem;
+  color: var(--gh-primary);
+}
+
+html[data-reader="standalone"] .gh-message[data-role="user"] .gh-msg-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
   color: var(--gh-primary);
 }
 
@@ -568,7 +630,7 @@ html[data-reader="standalone"] .gh-message[data-role="user"] .gh-markdown-previe
   line-height: 1.35;
   letter-spacing: -0.015em;
   padding-bottom: 0.45em;
-  border-bottom: 1px solid var(--gh-border);
+  border-bottom: 1px solid color-mix(in srgb, var(--gh-border) 68%, transparent);
 }
 
 .gh-markdown-preview h3 {
@@ -790,6 +852,20 @@ html[data-reader="standalone"] .gh-markdown-preview th {
   overflow: hidden;
 }
 
+html[data-reader="standalone"] .gh-thought:not([open]) {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--gh-surface) 78%, transparent);
+}
+
+html[data-reader="standalone"] .gh-thought[open] {
+  display: block;
+  width: 100%;
+  background: color-mix(in srgb, var(--gh-surface) 62%, transparent);
+}
+
 .gh-thought-summary {
   display: flex;
   align-items: center;
@@ -802,6 +878,12 @@ html[data-reader="standalone"] .gh-markdown-preview th {
   cursor: pointer;
   user-select: none;
   list-style: none;
+}
+
+html[data-reader="standalone"] .gh-thought:not([open]) > .gh-thought-summary {
+  padding: 6px 12px 6px 10px;
+  min-height: 32px;
+  gap: 6px;
 }
 
 html[data-reader="standalone"] .gh-thought-summary {
@@ -2254,7 +2336,8 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
 
 /* 粗指针触控设备保证 >= 44px 点击热区 */
 @media (pointer: coarse) {
-  html[data-reader="standalone"] .gh-thought-summary {
+  html[data-reader="standalone"] .gh-thought-summary,
+  html[data-reader="standalone"] .gh-thought:not([open]) > .gh-thought-summary {
     min-height: 44px;
   }
 
@@ -2403,6 +2486,7 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
   .gh-toc,
   .gh-toc-backdrop,
   .gh-reader-tools,
+  .gh-source-ext-icon,
   .gh-code-copy-btn,
   .gh-code-wrapper[data-has-lang="false"] .gh-code-header {
     display: none !important;
