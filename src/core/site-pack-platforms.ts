@@ -2,6 +2,7 @@ import { resolveSitePackName } from "~adapters/declarative/localization"
 import {
   siteMatchPatternDisplayUrl,
   siteMatchPatternOrigin,
+  siteMatchPatternWithOrigin,
 } from "~adapters/declarative/match-pattern"
 import { createSupportedAiPlatform, type SupportedAiPlatform } from "~constants/defaults"
 
@@ -43,9 +44,17 @@ export const getDynamicPlatforms = (
   language: string,
 ): SupportedAiPlatform[] =>
   packs.map((pack) => {
-    const matchPatterns = Array.from(
-      new Set([...pack.manifest.matches, ...getSitePackBoundOriginPatterns(pack, bindings)]),
-    )
+    const boundOriginPatterns = getSitePackBoundOriginPatterns(pack, bindings)
+    const boundMatchPatterns =
+      pack.manifest.matches.length === 0
+        ? boundOriginPatterns
+        : boundOriginPatterns.flatMap((originPattern) => {
+            const origin = siteMatchPatternOrigin(originPattern)
+            return pack.manifest.matches.map((pattern) =>
+              siteMatchPatternWithOrigin(origin, pattern),
+            )
+          })
+    const matchPatterns = Array.from(new Set([...pack.manifest.matches, ...boundMatchPatterns]))
     const entryUrls = uniqueEntryUrls(matchPatterns)
     const name = resolveSitePackName(pack.manifest, language)
     const faviconUrl = getSitePackFaviconUrl(matchPatterns, pack.manifest.logoUrl)

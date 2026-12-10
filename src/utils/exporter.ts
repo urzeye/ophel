@@ -282,8 +282,13 @@ export function htmlToMarkdown(el: Element): string {
       (child) => child.tagName?.toLowerCase() === "li",
     ) as HTMLElement[]
 
+    let orderedIndex = 0
     const rendered = items
-      .map((item, index) => renderListItem(item, depth, ordered ? index + 1 : null))
+      .map((item) => {
+        const line = renderListItem(item, depth, ordered ? orderedIndex + 1 : null)
+        if (line) orderedIndex += 1
+        return line
+      })
       .filter(Boolean)
       .join("\n")
 
@@ -321,6 +326,9 @@ export function htmlToMarkdown(el: Element): string {
     }
 
     const body = normalizeListItemContent(bodyParts.join(""))
+    if (!body && nestedLists.length === 0) {
+      return ""
+    }
     let result = body
       ? prefixMultilineContent(body, `${indent}${marker} `, `${indent}  `)
       : `${indent}${marker}`
@@ -521,8 +529,11 @@ export function htmlToMarkdown(el: Element): string {
         case "em":
         case "i":
           return `*${renderChildren(element, context)}*`
-        case "a":
-          return `[${renderChildren(element, context)}](${element.getAttribute(EXPORT_MARKDOWN_HREF_ATTR) || (element as HTMLAnchorElement).href || ""})`
+        case "a": {
+          const label = renderChildren(element, context)
+          if (!label.trim()) return ""
+          return `[${label}](${element.getAttribute(EXPORT_MARKDOWN_HREF_ATTR) || (element as HTMLAnchorElement).href || ""})`
+        }
         case "li":
           return renderListItem(
             element,
@@ -547,7 +558,17 @@ export function htmlToMarkdown(el: Element): string {
           const quoted = lines.map((l: string) => (l.trim().length > 0 ? `> ${l}` : ">"))
           return `\n${quoted.join("\n")}\n`
         }
-        default:
+        default: {
+          if (element.getAttribute("role") === "heading") {
+            const rawLevel = element.getAttribute("aria-level")?.trim() ?? ""
+            if (/^[1-6]$/.test(rawLevel)) {
+              const headingText = renderChildren(element, context).trim()
+              if (headingText) {
+                return `\n${"#".repeat(Number.parseInt(rawLevel, 10))} ${headingText}\n`
+              }
+              return ""
+            }
+          }
           // 处理 Shadow DOM
           if ((element as HTMLElement).shadowRoot) {
             return Array.from((element as HTMLElement).shadowRoot!.childNodes)
@@ -555,6 +576,7 @@ export function htmlToMarkdown(el: Element): string {
               .join("")
           }
           return renderChildren(element, context)
+        }
       }
     } catch (err) {
       console.error("Error processing node in htmlToMarkdown:", err)

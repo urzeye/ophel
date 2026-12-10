@@ -1044,6 +1044,10 @@
         },
         "useShadowDOM": {
           "type": "boolean"
+        },
+        "excludeSelectors": {
+          "$ref": "#/definitions/selectorArray",
+          "description": "Optional selectors removed from cloned assistant response nodes before Markdown export."
         }
       }
     },
