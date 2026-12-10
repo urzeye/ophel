@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **ChatGPT New Chat lingering draft** — Fixed an issue where sending a message from a new ChatGPT chat via the send shortcut or prompt actions left the previous prompt in the input box on the next new chat. (#1040, #1118)
+
 ---
 
 ## [1.3.9][1.3.9] - 2026-12-10
