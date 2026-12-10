@@ -1008,6 +1008,15 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 触发提交按钮点击（默认直接调用原生 click()）。
+   * 子类可覆盖以隔离站点特异的同步提交副作用（如 ChatGPT Home composer
+   * 同步 click() 后会额外触发原生 form submit 导致重复提交）。
+   */
+  clickSubmitButton(submitButton: HTMLElement): void {
+    submitButton.click()
+  }
+
+  /**
    * 获取发送消息的快捷键配置
    * 子类可覆盖以适配不同平台的发送键设置
    * @returns 发送键配置：key 为 "Enter" 或 "Ctrl+Enter"
@@ -1028,7 +1037,40 @@ export abstract class SiteAdapter {
         }
       }
     }
+    this.textarea = null
     return null
+  }
+
+  /**
+   * 判断输入框元素当前是否可见。
+   * 常规可见元素优先走 offsetParent 快速路径（兼容 Shadow DOM 与仅 mock offsetParent 的测试环境）；
+   * position: fixed 元素在部分浏览器中即使可见 offsetParent 也为 null，仅此时按需回退计算样式与尺寸，
+   * 同时排除 display: none / visibility: hidden / 0x0 隐藏保留节点（如 ChatGPT App-Shell）。
+   */
+  protected isTextareaVisible(element: HTMLElement): boolean {
+    if (element.offsetParent !== null) return true
+    if (!element.isConnected) return false
+
+    if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+      return false
+    }
+
+    const style = window.getComputedStyle(element)
+    if (
+      style.position !== "fixed" ||
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) {
+      return false
+    }
+
+    if (typeof element.getBoundingClientRect !== "function") {
+      return true
+    }
+
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
   }
 
   /** 验证输入框是否有效 */
@@ -1041,7 +1083,7 @@ export abstract class SiteAdapter {
       )
     )
       return false
-    return element.offsetParent !== null
+    return this.isTextareaVisible(element)
   }
 
   /** 清空输入框；异步实现返回校验结果，既有同步实现保持 void 契约。 */
@@ -1061,10 +1103,12 @@ export abstract class SiteAdapter {
 
   /** 获取输入框元素（用于外部获取输入框位置） */
   getTextareaElement(): HTMLElement | null {
-    // 如果已缓存的输入框仍然有效，直接返回
-    if (this.textarea && this.textarea.isConnected) {
+    // 如果已缓存的输入框仍然连接且有效可见，直接返回；
+    // 避免在 ChatGPT App-Shell 等保留 0x0 隐藏旧路由节点的页面中返回失效输入框
+    if (this.textarea && this.textarea.isConnected && this.isValidTextarea(this.textarea)) {
       return this.textarea
     }
+    this.textarea = null
     // 否则重新查找
     return this.findTextarea()
   }

@@ -878,7 +878,7 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
       return false
 
     // 必须是 contenteditable 或者 ProseMirror
-    const isVisible = element.offsetParent !== null
+    const isVisible = this.isTextareaVisible(element)
     const isContentEditable = element.getAttribute("contenteditable") === "true"
     const isProseMirror = element.classList.contains("ProseMirror")
     return isVisible && (isContentEditable || isProseMirror || element.tagName === "TEXTAREA")

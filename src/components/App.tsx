@@ -3417,7 +3417,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         e.stopPropagation()
         e.stopImmediatePropagation()
 
-        const submitted = promptManager.submitCurrentInputImmediately(promptSubmitShortcut)
+        const submitted = promptManager.submitCurrentInputImmediately(promptSubmitShortcut, editor)
         if (submitted) {
           setSelectedPrompt(null)
         }
