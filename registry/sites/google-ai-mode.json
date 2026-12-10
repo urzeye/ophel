@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "google-ai-mode",
   "version": 1,
-  "minAppVersion": "1.3.9",
+  "minAppVersion": "1.3.10",
   "name": "Google AI Mode",
   "nameI18n": {
     "zh-CN": "Google AI 模式",
@@ -49,17 +49,17 @@
       "[data-xid='aim-mars-input-plate'] button[data-xid='input-plate-send-button']"
     ],
     "responseContainer": "[data-xid='aim-mars-turn-root']",
-    "userQuery": "[data-xid='aim-mars-turn-root'] [role='heading'][aria-level='2']",
+    "userQuery": "[data-xid='aim-mars-turn-root'] div[data-rfsp] span[tabindex='-1']",
     "assistantResponse": "[data-scope-id='turn'] [data-container-id='main-col']",
     "scrollContainer": ["html"],
-    "outlineExclude": ["[data-ignore-copy]"]
+    "outlineExclude": ["[data-ignore-copy]", ":is(h1, h2, h3, h4, h5, h6)[data-rfsp]"]
   },
   "input": {
     "mode": "textarea",
     "submitKey": "Enter"
   },
   "export": {
-    "userQuerySelector": "[role='heading'][aria-level='2']",
+    "userQuerySelector": "div[data-rfsp] span[tabindex='-1']",
     "assistantResponseSelector": "[data-scope-id='turn'] [data-container-id='main-col']",
     "turnSelector": "[data-xid='aim-mars-turn-root'] > [data-tr-rsts]",
     "useShadowDOM": false,
