@@ -124,8 +124,8 @@ export class PromptManager {
       }
       if (!isCurrentRequest()) return false
 
-      // 首次优先复用已缓存的输入框：findTextarea 的可见性校验（offsetParent）会强制同步布局，
-      // 在长对话页面上触发一次全文档样式重算；重试时仍重新查找，保留输入框失效后的恢复能力
+      // 首次优先复用已缓存的输入框（getTextareaElement 仅校验单个缓存节点仍连接可见，
+      // 避免全量重查 DOM/Shadow DOM）；重试时再强制调用 findTextarea() 兜底恢复
       if (index === 0) {
         this.adapter.getTextareaElement()
       } else {
@@ -413,17 +413,23 @@ export class PromptManager {
     return this.dispatchSubmitByKeyboard(editor)
   }
 
-  submitCurrentInputImmediately(submitShortcut?: "enter" | "ctrlEnter"): boolean {
+  submitCurrentInputImmediately(
+    submitShortcut?: "enter" | "ctrlEnter",
+    targetEditor?: HTMLElement | null,
+  ): boolean {
     if (!this.adapter.supportsPromptSubmit()) return false
 
     this.syncAiStudioSubmitShortcut(submitShortcut ?? "enter")
 
     const submitSelectors = this.adapter.getSubmitButtonSelectors()
-    const editor = this.adapter.getTextareaElement() || this.adapter.findTextarea()
+    const editor =
+      targetEditor && targetEditor.isConnected
+        ? targetEditor
+        : this.adapter.getTextareaElement() || this.adapter.findTextarea()
     const submitButton = this.findBestSubmitButton(submitSelectors, editor)
 
     if (submitButton && !this.isElementDisabled(submitButton)) {
-      submitButton.click()
+      this.adapter.clickSubmitButton(submitButton)
       return true
     }
 
@@ -496,7 +502,7 @@ export class PromptManager {
       }
 
       if (submitButton && !this.isElementDisabled(submitButton)) {
-        submitButton.click()
+        this.adapter.clickSubmitButton(submitButton)
         clickedButton = submitButton
         triggered = true
       }

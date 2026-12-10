@@ -1249,7 +1249,7 @@ export class GrokAdapter extends SiteAdapter {
   }
 
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
+    if (!this.isTextareaVisible(element)) return false
     if (element.closest(".gh-main-panel")) return false
     // 必须是 contenteditable 的元素
     return element.getAttribute("contenteditable") === "true"

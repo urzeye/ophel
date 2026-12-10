@@ -482,7 +482,7 @@ export class AIStudioAdapter extends SiteAdapter {
   }
 
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
+    if (!this.isTextareaVisible(element)) return false
     if (element.closest(".gh-main-panel")) return false
     return (
       this.config.input.mode === "textarea" &&

@@ -434,7 +434,7 @@ export class KimiAdapter extends SiteAdapter {
   }
 
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
+    if (!this.isTextareaVisible(element)) return false
     if (!element.isContentEditable) return false
     if (element.closest(".gh-main-panel") || element.closest(".gh-queue-panel")) return false
     return !!element.closest(this.config.sitePrivateSelectors.inputScope)

@@ -151,6 +151,8 @@ const KNOWN_LANGUAGES = new Set([
 ])
 
 const CHATGPT_MODEL_LOCK_REENTRY_COOLDOWN_MS = 1_200
+const CHATGPT_HOME_SUBMIT_FORM_SELECTOR =
+  'form[data-chatgpt-composer][data-composer-placement="home"]'
 
 // ==================== 导出快照 ====================
 // ChatGPT 长对话采用虚拟滚动：滚出视口的消息内容会被卸载，
@@ -1400,8 +1402,56 @@ export class ChatGPTAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
+  private resolveHomeSubmitFormToSuppress(submitButton: HTMLElement): HTMLFormElement | null {
+    const button =
+      submitButton.tagName.toUpperCase() === "BUTTON"
+        ? submitButton
+        : (submitButton.closest("button") as HTMLElement | null)
+    if (!button) return null
+
+    const explicitType = (button as Partial<HTMLButtonElement>).type || button.getAttribute("type")
+    if (explicitType && explicitType.toLowerCase() !== "submit") {
+      return null
+    }
+
+    const associatedForm = (button as Partial<HTMLButtonElement>).form ?? button.closest("form")
+    if (!associatedForm || !associatedForm.matches(CHATGPT_HOME_SUBMIT_FORM_SELECTOR)) {
+      return null
+    }
+
+    return associatedForm
+  }
+
+  /**
+   * 点击提交按钮。
+   * ChatGPT 新版 App-Shell 首页（data-composer-placement="home"）中，发送按钮的 React onClick
+   * 会直接调用 submitControlPrompt 且未 preventDefault()；同步 JS click() 在非空调用栈上运行，
+   * 浏览器会紧接着同步派发原生 form submit，导致二次空提交并损坏首页草稿锁（#1040）。
+   * 注意：已有会话页（data-composer-placement="thread"）与旧版 composer 依赖 form submit 发送，
+   * 因此仅在首页 composer 的 submit 按钮同步 click 期间临时拦截 form submit，并在 finally 立即移除。
+   */
+  clickSubmitButton(submitButton: HTMLElement): void {
+    const homeForm = this.resolveHomeSubmitFormToSuppress(submitButton)
+    if (!homeForm) {
+      submitButton.click()
+      return
+    }
+
+    const suppressFormSubmit = (event: Event) => {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+
+    homeForm.addEventListener("submit", suppressFormSubmit, true)
+    try {
+      submitButton.click()
+    } finally {
+      homeForm.removeEventListener("submit", suppressFormSubmit, true)
+    }
+  }
+
   isValidTextarea(element: HTMLElement): boolean {
-    if (element.offsetParent === null) return false
+    if (!this.isTextareaVisible(element)) return false
     if (element.closest(".gh-main-panel")) return false
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }
