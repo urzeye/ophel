@@ -25,6 +25,15 @@ export { EXPORT_HTML_CSS, getExportHtmlCss }
 
 export const HTML_FILE_EXT = "html"
 
+const OPHEL_BRAND_NAME = "Ophel Atlas"
+const OPHEL_WEBSITE_HOST = "ophel.app"
+const OPHEL_WEBSITE_URL_EN = "https://ophel.app"
+const OPHEL_WEBSITE_URL_ZH = "https://ophel.app/zh/"
+
+function getOphelBrandUrl(lang: string): string {
+  return lang.trim().toLowerCase().startsWith("zh") ? OPHEL_WEBSITE_URL_ZH : OPHEL_WEBSITE_URL_EN
+}
+
 const SAFE_HTTP_URL_PATTERN = /^https?:\/\/[^\s"'<>]+$/i
 
 function getSafeExternalUrl(value: string | undefined): string {
@@ -93,8 +102,63 @@ const WIDTH_EXPAND_ICON_SVG =
 const WIDTH_COMPRESS_ICON_SVG =
   '<svg class="gh-icon-width-compress" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 12 9 12"></polyline><polyline points="6 9 9 12 6 15"></polyline><polyline points="20 12 15 12"></polyline><polyline points="18 9 15 12 18 15"></polyline><line x1="12" y1="5" x2="12" y2="19"></line></svg>'
 
-const EXTERNAL_LINK_ICON_SVG =
-  '<svg class="gh-source-ext-icon" viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h6.5V10"></path><path d="M12.5 3.5L5.5 10.5"></path></svg>'
+const renderExternalLinkIconSvg = (className: string): string =>
+  `<svg class="${className}" viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h6.5V10"></path><path d="M12.5 3.5L5.5 10.5"></path></svg>`
+
+const EXTERNAL_LINK_ICON_SVG = renderExternalLinkIconSvg("gh-source-ext-icon")
+const BRAND_EXTERNAL_LINK_ICON_SVG = renderExternalLinkIconSvg("gh-brand-ext-icon")
+
+// 忠实源自 docs/media/badges/logos/ophel.svg：利用 4/8 重旋转对称与两段三次贝塞尔无损压缩，
+// 每次渲染使用独立渐变 ID 前缀，避免同文档多处复用与隐藏容器产生 SVG ID 冲突。
+const OPHEL_LOGO_SG0_PATH =
+  "M31.89 42.5C33.29 39.22 33.24 35.66 33.58 32.19C34.11 24.66 35.85 17.18 38.99 10.3"
+const OPHEL_LOGO_SG1_PATH =
+  "M42.5 31.89C46.09 30.41 48.83 27.63 51.83 25.27C57.22 20.84 63.32 17.24 69.89 14.84"
+const OPHEL_LOGO_PG0_PATH =
+  "M32.38 41.41C34.83 36.43 36.27 31.03 38.81 26.09C42.58 18.45 48.37 11.87 55.29 6.92"
+const OPHEL_LOGO_GLINT_PATHS: ReadonlyArray<{ angle: number; key: string; d: string }> = [
+  { angle: 0, key: "g0", d: "M45.48 15.94C48.27 12.63 51.5 9.69 55 7.13" },
+  { angle: 90, key: "g2", d: "M78.28 41.26C82.1 43.65 85.58 46.56 88.64 49.86" },
+  { angle: 180, key: "g4", d: "M60.24 75.73C58.04 79.71 55.33 83.41 52.15 86.67" },
+]
+
+function renderOphelLogoSvg(idPrefix: string, size: number): string {
+  const p = idPrefix
+  const secondaryPaths = [0, 90, 180, 270]
+    .map(
+      (deg) =>
+        `<path d="${OPHEL_LOGO_SG0_PATH}" stroke="url(#${p}s0)" stroke-width="2.85"${deg ? ` transform="rotate(${deg} 50 50)"` : ""}/>`,
+    )
+    .concat(
+      [0, 90, 180, 270].map(
+        (deg) =>
+          `<path d="${OPHEL_LOGO_SG1_PATH}" stroke="url(#${p}s1)" stroke-width="2.85"${deg ? ` transform="rotate(${deg} 50 50)"` : ""}/>`,
+      ),
+    )
+    .join("")
+
+  const primaryPaths = [0, 45, 90, 135, 180, 225, 270, 315]
+    .map((deg) => {
+      const base = `<path d="${OPHEL_LOGO_PG0_PATH}" stroke="url(#${p}p0)" stroke-width="3.05"${deg ? ` transform="rotate(${deg} 50 50)"` : ""}/>`
+      const glint = OPHEL_LOGO_GLINT_PATHS.find((item) => item.angle === deg)
+      return glint
+        ? `${base}<path d="${glint.d}" stroke="url(#${p}${glint.key})" stroke-width="2.93"/>`
+        : base
+    })
+    .join("")
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="${p}d" x1=".82" y1=".1" x2=".18" y2=".9"><stop offset="0" stop-color="#D392F9"/><stop offset=".34" stop-color="#9C60F2"/><stop offset=".7" stop-color="#6D37E0"/><stop offset="1" stop-color="#5321C7"/></linearGradient><radialGradient id="${p}h" cx=".72" cy=".22" r=".52"><stop offset="0" stop-color="#F0B5FF" stop-opacity=".42"/><stop offset=".55" stop-color="#C882FA" stop-opacity=".12"/><stop offset="1" stop-color="#9C60F2" stop-opacity="0"/></radialGradient><radialGradient id="${p}e" cx=".5" cy=".5" r=".5"><stop offset=".76" stop-color="#3B1494" stop-opacity=".34"/><stop offset=".92" stop-color="#3B1494" stop-opacity=".1"/><stop offset="1" stop-color="#3B1494" stop-opacity="0"/></radialGradient><linearGradient id="${p}i" x1=".22" y1=".18" x2=".78" y2=".86"><stop offset="0" stop-color="#A667FA"/><stop offset=".52" stop-color="#854AF2"/><stop offset="1" stop-color="#6B37DF"/></linearGradient><radialGradient id="${p}u" cx=".42" cy=".38" r=".68"><stop offset="0" stop-color="#7742D8"/><stop offset=".72" stop-color="#6533D1"/><stop offset="1" stop-color="#5828C8"/></radialGradient><linearGradient id="${p}s0" gradientUnits="userSpaceOnUse" x1="31.89" y1="42.5" x2="38.99" y2="10.3"><stop offset="0" stop-color="#DFC7FF" stop-opacity=".22"/><stop offset=".55" stop-color="#EAD9FF" stop-opacity=".44"/><stop offset="1" stop-color="#F0E4FF" stop-opacity=".5"/></linearGradient><linearGradient id="${p}s1" gradientUnits="userSpaceOnUse" x1="42.5" y1="31.89" x2="69.89" y2="14.84"><stop offset="0" stop-color="#DFC7FF" stop-opacity=".22"/><stop offset=".55" stop-color="#EAD9FF" stop-opacity=".44"/><stop offset="1" stop-color="#F0E4FF" stop-opacity=".5"/></linearGradient><linearGradient id="${p}p0" gradientUnits="userSpaceOnUse" x1="32.38" y1="41.41" x2="55.29" y2="6.92"><stop offset="0" stop-color="#E7D1FF" stop-opacity=".48"/><stop offset=".42" stop-color="#F1E4FF" stop-opacity=".82"/><stop offset="1" stop-color="#F8F1FF" stop-opacity=".9"/></linearGradient><linearGradient id="${p}g0" gradientUnits="userSpaceOnUse" x1="45.48" y1="15.94" x2="55" y2="7.13"><stop offset="0" stop-color="#FFF" stop-opacity="0"/><stop offset=".32" stop-color="#FFF" stop-opacity=".96"/><stop offset=".72" stop-color="#FFF" stop-opacity=".96"/><stop offset="1" stop-color="#FFF" stop-opacity=".92"/></linearGradient><linearGradient id="${p}g2" gradientUnits="userSpaceOnUse" x1="78.28" y1="41.26" x2="88.64" y2="49.86"><stop offset="0" stop-color="#FFF" stop-opacity="0"/><stop offset=".32" stop-color="#FFF" stop-opacity=".96"/><stop offset=".72" stop-color="#FFF" stop-opacity=".96"/><stop offset="1" stop-color="#FFF" stop-opacity="0"/></linearGradient><linearGradient id="${p}g4" gradientUnits="userSpaceOnUse" x1="60.24" y1="75.73" x2="52.15" y2="86.67"><stop offset="0" stop-color="#FFF" stop-opacity="0"/><stop offset=".32" stop-color="#FFF" stop-opacity=".96"/><stop offset=".72" stop-color="#FFF" stop-opacity=".96"/><stop offset="1" stop-color="#FFF" stop-opacity="0"/></linearGradient><clipPath id="${p}c"><circle cx="50" cy="50" r="48"/></clipPath></defs><circle cx="50" cy="50" r="48" fill="url(#${p}d)"/><circle cx="50" cy="50" r="48" fill="url(#${p}h)"/><g clip-path="url(#${p}c)" fill="none" stroke-linecap="round" stroke-linejoin="round">${secondaryPaths}${primaryPaths}</g><circle cx="50" cy="50" r="24.5" fill="url(#${p}e)"/><circle cx="50" cy="50" r="20.5" fill="#FFF"/><circle cx="50" cy="50" r="15.2" fill="url(#${p}i)"/><circle cx="50" cy="50" r="9.2" fill="url(#${p}u)"/><circle cx="58.1" cy="41.9" r="5.65" fill="#FFF"/></svg>`
+}
+
+const OPHEL_FAVICON_DATA_URI = `data:image/svg+xml,${renderOphelLogoSvg("op-f-", 64)
+  .replace(/%/g, "%25")
+  .replace(/#/g, "%23")
+  .replace(/"/g, "'")
+  .replace(/</g, "%3C")
+  .replace(/>/g, "%3E")}`
+
+const OPHEL_HEADER_LOGO_SVG = renderOphelLogoSvg("op-hd-", 16)
+const OPHEL_FOOTER_LOGO_SVG = renderOphelLogoSvg("op-ft-", 18)
 
 const renderSunIconSvg = (size: number): string =>
   `<svg class="gh-icon-sun" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4"></path></svg>`
@@ -1864,7 +1928,10 @@ function formatMessageHtml(
  * 格式化为自包含的单文件 HTML
  */
 export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]): string {
-  const lang = escapeHtml(getCurrentLang() || "en")
+  const rawLang = getCurrentLang() || "en"
+  const lang = escapeHtml(rawLang)
+  const brandUrl = getOphelBrandUrl(rawLang)
+  const brandTitle = escapeHtml(`${OPHEL_BRAND_NAME} (${brandUrl})`)
   const title = escapeHtml(metadata.title)
   const rawTime = metadata.exportTime?.trim() || ""
   const rawSource = metadata.source?.trim() || ""
@@ -1872,10 +1939,13 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
   const source = escapeHtml(rawSource)
   const safeSourceUrl = getSafeExternalUrl(metadata.url)
   const hideMetaDot = !rawTime || !rawSource
+  const hasLeadingMeta = Boolean(rawTime || rawSource)
   const sourceNodeHtml =
     rawSource && safeSourceUrl
       ? `<a class="gh-doc-source" href="${escapeHtml(safeSourceUrl)}" target="_blank" rel="noopener noreferrer"><span>${source}</span>${EXTERNAL_LINK_ICON_SVG}</a>`
       : `<span class="gh-doc-source">${source}</span>`
+  const headerBrandHtml = `<a class="gh-doc-brand gh-doc-brand--header" href="${brandUrl}" target="_blank" rel="noopener noreferrer" title="${brandTitle}"${hasLeadingMeta ? "" : ' data-solo="true"'}><span class="gh-brand-logo" aria-hidden="true">${OPHEL_HEADER_LOGO_SVG}</span><span class="gh-doc-brand-name">${OPHEL_BRAND_NAME}</span>${BRAND_EXTERNAL_LINK_ICON_SVG}</a>`
+  const footerBrandHtml = `<a class="gh-doc-brand gh-doc-brand--footer" href="${brandUrl}" target="_blank" rel="noopener noreferrer" title="${brandTitle}"><span class="gh-brand-logo" aria-hidden="true">${OPHEL_FOOTER_LOGO_SVG}</span><span class="gh-doc-brand-name">${OPHEL_BRAND_NAME}</span><span class="gh-doc-brand-sep" aria-hidden="true">·</span><span class="gh-doc-brand-host">${OPHEL_WEBSITE_HOST}</span>${BRAND_EXTERNAL_LINK_ICON_SVG}</a>`
   const normalizedMessages = normalizeExportMessages(messages)
 
   const orphanHeadings: OutlineHeading[] = []
@@ -2015,6 +2085,7 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
+<link rel="icon" type="image/svg+xml" href="${OPHEL_FAVICON_DATA_URI}">
 <style>${getExportHtmlCss()}</style>
 <script>${THEME_BOOTSTRAP_JS}</script>
 </head>
@@ -2028,13 +2099,14 @@ ${topbarHtml}${readerToolsHtml ? `\n${readerToolsHtml}` : ""}
         <span class="gh-doc-time">${time}</span>
         <span class="gh-meta-dot" aria-hidden="true"${hideMetaDot ? ' data-empty="true"' : ""}>·</span>
         ${sourceNodeHtml}
+        ${headerBrandHtml}
       </div>
     </header>
     <section class="gh-conversation">
 ${messagesHtml}
     </section>
     <footer class="gh-doc-footer">
-      <span>Ophel Atlas</span>${rawTime ? `\n      <span>${time}</span>` : ""}
+      ${footerBrandHtml}${rawTime ? `\n      <span class="gh-doc-footer-time">${time}</span>` : ""}
     </footer>
   </main>${tocHtml}
 </div>${tocBackdropHtml}
