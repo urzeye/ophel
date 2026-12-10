@@ -444,138 +444,6 @@ html[data-reader="standalone"] .gh-doc-source:empty {
   display: none;
 }
 
-.gh-doc-brand,
-.gh-brand-ext-icon {
-  display: none;
-}
-
-html[data-reader="standalone"] .gh-doc-brand {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  color: var(--gh-text-secondary);
-  text-decoration: none;
-  line-height: 1.4;
-  transition:
-    background-color 150ms ease,
-    border-color 150ms ease,
-    color 150ms ease,
-    transform 120ms ease;
-}
-
-html[data-reader="standalone"] .gh-doc-brand:hover {
-  background: var(--gh-surface);
-  border-color: var(--gh-border);
-  color: var(--gh-text);
-}
-
-html[data-reader="standalone"] .gh-doc-brand:active {
-  transform: scale(0.97);
-}
-
-html[data-reader="standalone"] .gh-doc-brand:focus-visible {
-  outline: 2px solid var(--gh-primary);
-  outline-offset: 2px;
-}
-
-html[data-reader="standalone"] .gh-doc-brand--header {
-  margin-left: auto;
-  margin-right: -8px;
-  padding: 2px 8px 2px 5px;
-  font-size: 0.75rem;
-  font-weight: 560;
-}
-
-html[data-reader="standalone"] .gh-doc-brand--header[data-solo="true"] {
-  margin-left: -5px;
-  margin-right: 0;
-}
-
-html[data-reader="standalone"] .gh-doc-brand--footer {
-  gap: 7px;
-  margin-left: -6px;
-  padding: 4px 10px 4px 6px;
-  border-radius: 8px;
-  font-size: 0.78125rem;
-}
-
-html[data-reader="standalone"] .gh-brand-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-}
-
-html[data-reader="standalone"] .gh-doc-brand--footer .gh-brand-logo {
-  width: 18px;
-  height: 18px;
-}
-
-html[data-reader="standalone"] .gh-brand-logo svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-
-@media (hover: hover) {
-  html[data-reader="standalone"] .gh-doc-brand:hover .gh-brand-logo svg {
-    transform: rotate(28deg);
-  }
-}
-
-html[data-reader="standalone"] .gh-doc-brand-name {
-  font-weight: 600;
-  letter-spacing: -0.005em;
-  color: var(--gh-text-secondary);
-  white-space: nowrap;
-  transition: color 150ms ease;
-}
-
-html[data-reader="standalone"] .gh-doc-brand:hover .gh-doc-brand-name {
-  color: var(--gh-text);
-}
-
-html[data-reader="standalone"] .gh-doc-brand-sep {
-  color: var(--gh-border-strong);
-  user-select: none;
-}
-
-html[data-reader="standalone"] .gh-doc-brand-host {
-  color: var(--gh-text-tertiary);
-  font-weight: 450;
-  white-space: nowrap;
-  transition: color 150ms ease;
-}
-
-html[data-reader="standalone"] .gh-doc-brand:hover .gh-doc-brand-host {
-  color: var(--gh-text-secondary);
-}
-
-html[data-reader="standalone"] .gh-brand-ext-icon {
-  display: block;
-  width: 10px;
-  height: 10px;
-  color: var(--gh-text-tertiary);
-  flex-shrink: 0;
-  transition:
-    color 150ms ease,
-    transform 140ms ease;
-}
-
-html[data-reader="standalone"] .gh-doc-brand:hover .gh-brand-ext-icon {
-  color: var(--gh-text-secondary);
-  transform: translate(1px, -1px);
-}
-
 /* 对话流：用户提问用克制浅底带锚定轮次，助手回答无边框直铺画布 */
 .gh-conversation {
   margin-top: 36px;
@@ -1469,6 +1337,115 @@ math {
 
 .gh-doc-footer-time {
   white-space: nowrap;
+}
+
+.gh-doc-brand,
+.gh-brand-ext-icon {
+  display: none;
+}
+
+html[data-reader="standalone"] .gh-doc-brand {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: -6px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: var(--gh-text-secondary);
+  font-size: 0.78125rem;
+  text-decoration: none;
+  line-height: 1.4;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    transform 120ms ease;
+}
+
+html[data-reader="standalone"] .gh-doc-brand:hover {
+  background: var(--gh-surface);
+  border-color: var(--gh-border);
+  color: var(--gh-text);
+}
+
+html[data-reader="standalone"] .gh-doc-brand:active {
+  transform: scale(0.97);
+}
+
+html[data-reader="standalone"] .gh-doc-brand:focus-visible {
+  outline: 2px solid var(--gh-primary);
+  outline-offset: 2px;
+}
+
+html[data-reader="standalone"] .gh-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+html[data-reader="standalone"] .gh-brand-logo svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (hover: hover) {
+  html[data-reader="standalone"] .gh-doc-brand:hover .gh-brand-logo svg {
+    transform: rotate(28deg);
+  }
+}
+
+html[data-reader="standalone"] .gh-doc-brand-name {
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--gh-text-secondary);
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+html[data-reader="standalone"] .gh-doc-brand:hover .gh-doc-brand-name {
+  color: var(--gh-text);
+}
+
+html[data-reader="standalone"] .gh-doc-brand-sep {
+  color: var(--gh-border-strong);
+  user-select: none;
+}
+
+html[data-reader="standalone"] .gh-doc-brand-host {
+  color: var(--gh-text-tertiary);
+  font-weight: 450;
+  white-space: nowrap;
+  transition: color 150ms ease;
+}
+
+html[data-reader="standalone"] .gh-doc-brand:hover .gh-doc-brand-host {
+  color: var(--gh-text-secondary);
+}
+
+html[data-reader="standalone"] .gh-brand-ext-icon {
+  display: block;
+  width: 10px;
+  height: 10px;
+  color: var(--gh-text-tertiary);
+  flex-shrink: 0;
+  transition:
+    color 150ms ease,
+    transform 140ms ease;
+}
+
+html[data-reader="standalone"] .gh-doc-brand:hover .gh-brand-ext-icon {
+  color: var(--gh-text-secondary);
+  transform: translate(1px, -1px);
 }
 
 /* 窄屏黏性顶栏（宽屏 >= 1180px 隐藏） */
@@ -2474,11 +2451,6 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
 
 /* 粗指针触控设备保证 >= 44px 点击热区 */
 @media (pointer: coarse) {
-  html[data-reader="standalone"] a.gh-doc-source {
-    position: relative;
-  }
-
-  html[data-reader="standalone"] a.gh-doc-source::after,
   html[data-reader="standalone"] .gh-doc-brand::after {
     content: "";
     position: absolute;
@@ -2643,19 +2615,11 @@ html[data-reader="standalone"] .gh-message[data-role="user"].gh-target-flash {
   }
 
   html[data-reader="standalone"] .gh-doc-brand {
+    margin-left: 0;
     border-color: transparent;
     background: transparent;
     padding-left: 0;
     padding-right: 0;
-  }
-
-  html[data-reader="standalone"] .gh-doc-brand--header {
-    margin-right: 0;
-  }
-
-  html[data-reader="standalone"] .gh-doc-brand--header[data-solo="true"],
-  html[data-reader="standalone"] .gh-doc-brand--footer {
-    margin-left: 0;
   }
 
   .gh-code-header {

@@ -157,7 +157,6 @@ const OPHEL_FAVICON_DATA_URI = `data:image/svg+xml,${renderOphelLogoSvg("op-f-",
   .replace(/</g, "%3C")
   .replace(/>/g, "%3E")}`
 
-const OPHEL_HEADER_LOGO_SVG = renderOphelLogoSvg("op-hd-", 16)
 const OPHEL_FOOTER_LOGO_SVG = renderOphelLogoSvg("op-ft-", 18)
 
 const renderSunIconSvg = (size: number): string =>
@@ -1939,13 +1938,11 @@ export function formatToHTML(metadata: ExportMetadata, messages: ExportMessage[]
   const source = escapeHtml(rawSource)
   const safeSourceUrl = getSafeExternalUrl(metadata.url)
   const hideMetaDot = !rawTime || !rawSource
-  const hasLeadingMeta = Boolean(rawTime || rawSource)
   const sourceNodeHtml =
     rawSource && safeSourceUrl
       ? `<a class="gh-doc-source" href="${escapeHtml(safeSourceUrl)}" target="_blank" rel="noopener noreferrer"><span>${source}</span>${EXTERNAL_LINK_ICON_SVG}</a>`
       : `<span class="gh-doc-source">${source}</span>`
-  const headerBrandHtml = `<a class="gh-doc-brand gh-doc-brand--header" href="${brandUrl}" target="_blank" rel="noopener noreferrer" title="${brandTitle}"${hasLeadingMeta ? "" : ' data-solo="true"'}><span class="gh-brand-logo" aria-hidden="true">${OPHEL_HEADER_LOGO_SVG}</span><span class="gh-doc-brand-name">${OPHEL_BRAND_NAME}</span>${BRAND_EXTERNAL_LINK_ICON_SVG}</a>`
-  const footerBrandHtml = `<a class="gh-doc-brand gh-doc-brand--footer" href="${brandUrl}" target="_blank" rel="noopener noreferrer" title="${brandTitle}"><span class="gh-brand-logo" aria-hidden="true">${OPHEL_FOOTER_LOGO_SVG}</span><span class="gh-doc-brand-name">${OPHEL_BRAND_NAME}</span><span class="gh-doc-brand-sep" aria-hidden="true">·</span><span class="gh-doc-brand-host">${OPHEL_WEBSITE_HOST}</span>${BRAND_EXTERNAL_LINK_ICON_SVG}</a>`
+  const footerBrandHtml = `<a class="gh-doc-brand" href="${brandUrl}" target="_blank" rel="noopener noreferrer" title="${brandTitle}"><span class="gh-brand-logo" aria-hidden="true">${OPHEL_FOOTER_LOGO_SVG}</span><span class="gh-doc-brand-name">${OPHEL_BRAND_NAME}</span><span class="gh-doc-brand-sep" aria-hidden="true">·</span><span class="gh-doc-brand-host">${OPHEL_WEBSITE_HOST}</span>${BRAND_EXTERNAL_LINK_ICON_SVG}</a>`
   const normalizedMessages = normalizeExportMessages(messages)
 
   const orphanHeadings: OutlineHeading[] = []
@@ -2099,7 +2096,6 @@ ${topbarHtml}${readerToolsHtml ? `\n${readerToolsHtml}` : ""}
         <span class="gh-doc-time">${time}</span>
         <span class="gh-meta-dot" aria-hidden="true"${hideMetaDot ? ' data-empty="true"' : ""}>·</span>
         ${sourceNodeHtml}
-        ${headerBrandHtml}
       </div>
     </header>
     <section class="gh-conversation">

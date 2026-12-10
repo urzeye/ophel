@@ -217,7 +217,7 @@ export async function prepareExportDocument(
   if (!shell) throw new ExportDocumentError("render", "Document content is missing")
   root.append(document.importNode(shell, true))
   root
-    .querySelectorAll(".gh-toolbar, .gh-code-copy-btn, .gh-doc-footer, .gh-kicker, .gh-doc-brand")
+    .querySelectorAll(".gh-toolbar, .gh-code-copy-btn, .gh-doc-footer, .gh-kicker")
     .forEach((node) => node.remove())
   // 先由 formatToHTML 基于完整对话计算轮次编号，再按选项隐藏用户提问节点，避免开启消息编号时序号丢失。
   if (options.includeQuestions === false) {
