@@ -112,6 +112,8 @@ export interface ExportConfig {
   assistantResponseSelector: string
   turnSelector: string | null
   useShadowDOM: boolean
+  /** 导出前在助手回复克隆节点中移除的干扰元素选择器（如底部操作栏、隐藏提示等） */
+  excludeSelectors?: string[]
 }
 
 export interface ExportLifecycleContext {

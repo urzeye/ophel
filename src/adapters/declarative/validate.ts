@@ -1502,7 +1502,13 @@ const validateExport = (
     value,
     path,
     context,
-    ["userQuerySelector", "assistantResponseSelector", "turnSelector", "useShadowDOM"],
+    [
+      "userQuerySelector",
+      "assistantResponseSelector",
+      "turnSelector",
+      "useShadowDOM",
+      "excludeSelectors",
+    ],
     ["userQuerySelector", "assistantResponseSelector", "turnSelector", "useShadowDOM"],
     mode,
   )
@@ -1520,6 +1526,9 @@ const validateExport = (
   }
   if (exportConfig.useShadowDOM !== undefined) {
     validateBoolean(exportConfig.useShadowDOM, `${path}.useShadowDOM`, context, mode)
+  }
+  if (exportConfig.excludeSelectors !== undefined) {
+    validateSelectorArray(exportConfig.excludeSelectors, `${path}.excludeSelectors`, context, mode)
   }
 }
 

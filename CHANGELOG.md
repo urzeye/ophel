@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🚀 New Features
+
+- **Google AI Mode SitePack** — Added a SitePack for Google Search AI Mode with outlines, top and bottom scrolling, clean conversation export, prompt insertion, and path-scoped custom domain bindings. (#1117)
+
 ### 🐛 Bug Fixes
 
 - **ChatGPT New Chat lingering draft** — Fixed an issue where sending a message from a new ChatGPT chat via the send shortcut or prompt actions left the previous prompt in the input box on the next new chat. (#1040, #1118)

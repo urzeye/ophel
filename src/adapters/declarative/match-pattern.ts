@@ -97,6 +97,21 @@ export const siteMatchPatternMatchesUrl = (url: URL, pattern: string): boolean =
   return createWildcardRegExp(pathPattern).test(`${url.pathname}${url.search}`)
 }
 
+/** 仅按已校验 match pattern 的路径与查询串匹配 URL（供显式自定义域名复用路径/参数过滤）。 */
+export const siteMatchPatternMatchesPathAndSearch = (url: URL, pattern: string): boolean => {
+  if (url.protocol !== "https:" && url.protocol !== "http:") return false
+
+  const { pathPattern } = parseSiteMatchPattern(pattern)
+  return createWildcardRegExp(pathPattern).test(`${url.pathname}${url.search}`)
+}
+
+/** 将已校验 match pattern 的路径与查询串套用到指定 origin 上。 */
+export const siteMatchPatternWithOrigin = (origin: string, pattern: string): string => {
+  const normalizedOrigin = new URL(origin).origin
+  const { pathPattern } = parseSiteMatchPattern(pattern)
+  return `${normalizedOrigin}${pathPattern}`
+}
+
 /** 从已校验 match pattern 取得可展示/取 favicon 的具体 origin。 */
 export const siteMatchPatternOrigin = (pattern: string): string => {
   const { scheme, authority } = parseSiteMatchPattern(pattern)
@@ -104,17 +119,29 @@ export const siteMatchPatternOrigin = (pattern: string): string => {
   return new URL(`${scheme}://${concreteAuthority}/`).origin
 }
 
-/** 从已校验 match pattern 取得入口 URL，仅保留首个通配符之前的固定路径前缀。 */
+/** 从已校验 match pattern 取得入口 URL，保留固定路径前缀与不含通配符的查询参数。 */
 export const siteMatchPatternDisplayUrl = (pattern: string): string => {
   const { scheme, authority, pathPattern } = parseSiteMatchPattern(pattern)
   const concreteAuthority = authority.startsWith("*.") ? authority.slice(2) : authority
-  let cleanPath = pathPattern.split("*", 1)[0]
-  if (cleanPath === "/" || cleanPath === "") {
-    return new URL(`${scheme}://${concreteAuthority}/`).origin
-  }
+  const origin = new URL(`${scheme}://${concreteAuthority}/`).origin
+
+  const queryIndex = pathPattern.indexOf("?")
+  const rawPath = queryIndex === -1 ? pathPattern : pathPattern.slice(0, queryIndex)
+  const rawQuery = queryIndex === -1 ? "" : pathPattern.slice(queryIndex + 1)
+
+  const hasPathWildcard = rawPath.includes("*")
+  let cleanPath = rawPath.split("*", 1)[0]
   if (!cleanPath.startsWith("/")) cleanPath = `/${cleanPath}`
   cleanPath = cleanPath.replace(/\/+$/, "")
-  return `${scheme}://${concreteAuthority}${cleanPath}`
+
+  const literalQueryParts =
+    !hasPathWildcard && rawQuery
+      ? rawQuery.split("&").filter((part) => part.length > 0 && !part.includes("*"))
+      : []
+  const cleanQuery = literalQueryParts.length > 0 ? `?${literalQueryParts.join("&")}` : ""
+
+  if (!cleanPath && !cleanQuery) return origin
+  return `${origin}${cleanPath || "/"}${cleanQuery}`
 }
 
 /** 检查动态授权页收到的值是否为受支持的 origin 级匹配。 */
