@@ -18,6 +18,8 @@ import {
   type ExportAssetCollector,
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
+import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import { hashOutlineText, stripMarkdownInline } from "~utils/outline-heading-cache"
 import { hashTextForCache } from "~utils/text-hash"
 
 import {
@@ -42,6 +44,12 @@ import {
   parseChatGPTHistoryPage,
   type ChatGPTHistoryExportMessage,
 } from "./chatgpt-history-export"
+import {
+  parseChatGPTHistoryOutline,
+  type ChatGPTHistoryOutlineData,
+  type ChatGPTHistoryOutlineHeading,
+  type ChatGPTHistoryOutlineQuery,
+} from "./chatgpt-history-outline"
 import {
   CHATGPT_CONFIG,
   CHATGPT_CONFIG_VERSION,
@@ -181,6 +189,14 @@ const CHATGPT_EXPORT_MOUNTED_TURN_SELECTOR =
 const CHATGPT_API_PAGE_TURNS = 100
 const CHATGPT_API_EXPORT_MAX_PAGES = 50
 
+// conversations 接口大纲：翻页上限、拉取最小间隔与解析失败熔断次数
+const CHATGPT_API_OUTLINE_MAX_PAGES = 20
+const CHATGPT_API_OUTLINE_MIN_INTERVAL_MS = 60_000
+const CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT = 3
+// 接口回填条目跳转：每次滚动后等待虚拟列表重挂载的时长与最大尝试次数
+const CHATGPT_API_OUTLINE_PROBE_SETTLE_MS = 220
+const CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS = 6
+
 interface ChatGPTExportMessageSnapshot {
   role: "user" | "assistant"
   /** 去重键：优先用 turnId */
@@ -212,6 +228,16 @@ export class ChatGPTAdapter extends SiteAdapter {
   private lastKnownModelSlugContextKey = ""
   private lastKnownModelSlugObservedAt = 0
   private outlineWordCountCache = new WeakMap<Element, ChatGPTOutlineWordCountCacheEntry>()
+
+  // 接口数据源大纲：新版 DOM 虚拟滚动，离屏轮次整体卸载，纯 DOM 扫描只能拿到
+  // 当前挂载窗口；conversations 接口拿全量历史补齐未挂载的提问与回复标题。
+  private apiOutlineData: ChatGPTHistoryOutlineData | null = null
+  private apiOutlineFetchPromise: Promise<void> | null = null
+  private apiOutlineLastFetchAt = 0
+  private apiOutlineParseFailures = 0
+  private apiOutlineSessionId = ""
+  private apiOutlineWasGenerating = false
+  private apiOutlineForceRefetch = false
 
   // 导出快照（参考 deepseek / aistudio 方案）：避免虚拟滚动导致漏抓或重复抓取
   private exportSnapshotRoot: HTMLElement | null = null
@@ -3161,6 +3187,8 @@ export class ChatGPTAdapter extends SiteAdapter {
     const container = this.getOutlineExtractionContainer()
     if (!container) return outline
 
+    this.maybeRefreshApiOutline()
+
     // 辅助函数：生成标题的稳定 ID
     // 格式: msgId::h2-标题文本-0
     // 需要在遍历过程中维护计数器
@@ -3462,7 +3490,432 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (isUserQuery) seenUserQueries += 1
     })
 
+    const apiData = this.apiOutlineData
+    if (apiData && apiData.sessionId === this.getSessionId()) {
+      try {
+        return this.mergeApiOutline(outline, apiData, {
+          maxLevel,
+          includeUserQueries,
+          showWordCount,
+        })
+      } catch (error) {
+        console.warn("[ChatGPTAdapter] Failed to merge api outline:", error)
+      }
+    }
+
     return outline
+  }
+
+  // ==================== 接口数据源大纲 ====================
+
+  /**
+   * 拉取闸门：会话切换、生成结束后立即重拉，其余情况按最小间隔兜底刷新
+   * （编辑/重新生成会切换分支，接口缓存需要跟上）。单飞 + 解析失败熔断。
+   */
+  private maybeRefreshApiOutline(): void {
+    if (!this.isStandardConversationApiPage()) return
+
+    const sessionId = this.getSessionId()
+    if (!sessionId) return
+
+    if (sessionId !== this.apiOutlineSessionId) {
+      this.apiOutlineSessionId = sessionId
+      this.apiOutlineParseFailures = 0
+      this.apiOutlineLastFetchAt = 0
+      this.apiOutlineData = null
+      this.apiOutlineForceRefetch = true
+    }
+
+    const generating = this.isGenerating()
+    if (this.apiOutlineWasGenerating && !generating) {
+      this.apiOutlineForceRefetch = true
+    }
+    this.apiOutlineWasGenerating = generating
+
+    // 生成中响应未入库，拉到的回复不完整；等生成结束后再拉
+    if (generating || this.apiOutlineFetchPromise) return
+    if (this.apiOutlineParseFailures >= CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT) return
+    if (
+      !this.apiOutlineForceRefetch &&
+      Date.now() - this.apiOutlineLastFetchAt < CHATGPT_API_OUTLINE_MIN_INTERVAL_MS
+    ) {
+      return
+    }
+
+    this.apiOutlineLastFetchAt = Date.now()
+    this.apiOutlineForceRefetch = false
+    this.apiOutlineFetchPromise = this.fetchApiOutline(sessionId)
+      .then((result) => {
+        if (sessionId !== this.apiOutlineSessionId) return
+        if (result === "parse-failed") {
+          this.apiOutlineParseFailures += 1
+          return
+        }
+        if (result === "unavailable") return
+        this.apiOutlineParseFailures = 0
+        if (result === "changed") {
+          window.postMessage({ type: EVENT_OUTLINE_DATA_UPDATED }, "*")
+        }
+      })
+      .catch((error) => {
+        console.warn("[ChatGPTAdapter] Failed to fetch api outline:", error)
+      })
+      .finally(() => {
+        this.apiOutlineFetchPromise = null
+        if (sessionId !== this.apiOutlineSessionId) this.maybeRefreshApiOutline()
+      })
+  }
+
+  private async fetchApiOutline(
+    sessionId: string,
+  ): Promise<"changed" | "unchanged" | "parse-failed" | "unavailable"> {
+    const pages: unknown[] = []
+    let cursor: string | undefined
+    let reachedHistoryStart = false
+
+    for (let pageIndex = 0; pageIndex < CHATGPT_API_OUTLINE_MAX_PAGES; pageIndex += 1) {
+      const payload = await this.fetchConversationApiPage(sessionId, cursor)
+      // token 缺失：未登录态，不计入解析失败（退化为纯 DOM 扫描）
+      if (payload === null) return "unavailable"
+      const page = parseChatGPTHistoryPage(payload)
+      if (!page || page.sessionId !== sessionId) return "parse-failed"
+      pages.push(payload)
+      if (!page.pageInfo.hasPreviousPage) {
+        reachedHistoryStart = true
+        break
+      }
+      cursor = page.pageInfo.startCursor
+    }
+
+    // 达到翻页上限仍有更早历史：无法证明数据完整，放弃接口大纲
+    if (!reachedHistoryStart) return "parse-failed"
+
+    const parsed = parseChatGPTHistoryOutline(pages)
+    if (!parsed || parsed.sessionId !== sessionId) return "parse-failed"
+    if (this.apiOutlineSessionId !== sessionId || this.getSessionId() !== sessionId) {
+      return "unavailable"
+    }
+
+    const previous = this.apiOutlineData
+    this.apiOutlineData = parsed
+    return !previous ||
+      previous.sessionId !== parsed.sessionId ||
+      previous.maxMessageId !== parsed.maxMessageId ||
+      JSON.stringify(previous.branchMessageIds) !== JSON.stringify(parsed.branchMessageIds) ||
+      JSON.stringify(previous.userQueries) !== JSON.stringify(parsed.userQueries) ||
+      JSON.stringify([...previous.headingsByMessageId]) !==
+        JSON.stringify([...parsed.headingsByMessageId]) ||
+      JSON.stringify([...previous.replyWordCountByMessageId]) !==
+        JSON.stringify([...parsed.replyWordCountByMessageId])
+      ? "changed"
+      : "unchanged"
+  }
+
+  /**
+   * 接口数据可用时的大纲：顺序与内容以接口为准（完整、不随滚动变化），
+   * 已挂载条目沿用 DOM 元素与真实文本，未挂载条目回填为无位置条目；
+   * 接口里还没有的新消息（刚发送/生成中）保留 DOM 条目追加在末尾。
+   */
+  private mergeApiOutline(
+    domItems: OutlineItem[],
+    data: ChatGPTHistoryOutlineData,
+    options: { maxLevel: number; includeUserQueries: boolean; showWordCount: boolean },
+  ): OutlineItem[] {
+    const { maxLevel, includeUserQueries, showWordCount } = options
+
+    const domQueries = domItems.filter((item) => item.isUserQuery && item.level === 0)
+    const domHeadings = domItems.filter((item) => !item.isUserQuery)
+    const usedItems = new Set<OutlineItem>()
+
+    const takeQuery = (entry: ChatGPTHistoryOutlineQuery): OutlineItem | null => {
+      const byTurn = domQueries.find(
+        (item) => !usedItems.has(item) && this.getChatGPTTurnId(item.element) === entry.turnId,
+      )
+      if (byTurn) {
+        usedItems.add(byTurn)
+        return byTurn
+      }
+      // turn id 对不上（结构变更）时按归一化文本兜底，容忍大纲条目的截断
+      const key = this.normalizeOutlineMatchText(entry.text)
+      if (!key) return null
+      const byText = domQueries.find((item) => {
+        if (usedItems.has(item) || !item.element) return false
+        const text = this.normalizeOutlineMatchText(this.extractUserQueryText(item.element))
+        return !!text && (text === key || text.startsWith(key) || key.startsWith(text))
+      })
+      if (byText) {
+        usedItems.add(byText)
+        return byText
+      }
+      return null
+    }
+
+    const takeHeading = (
+      turnId: string,
+      heading: ChatGPTHistoryOutlineHeading,
+    ): OutlineItem | null => {
+      const key = `${heading.level}:${heading.text}`
+      const candidates = domHeadings.filter((item) => !usedItems.has(item))
+      const matched =
+        candidates.find(
+          (item) =>
+            this.getChatGPTTurnId(item.element) === turnId &&
+            `${item.level}:${(item.text || "").trim()}` === key,
+        ) ?? candidates.find((item) => `${item.level}:${(item.text || "").trim()}` === key)
+      if (matched) usedItems.add(matched)
+      return matched ?? null
+    }
+
+    const queryByMessageId = new Map<string, ChatGPTHistoryOutlineQuery>()
+    for (const query of data.userQueries) {
+      queryByMessageId.set(query.messageId, query)
+    }
+
+    const merged: OutlineItem[] = []
+    // turn -> 已输出条目中该轮最后一条的下标（未匹配 DOM 条目按轮次归位用）
+    const turnInsertAfter = new Map<string, number>()
+    for (const messageId of data.branchMessageIds) {
+      const query = queryByMessageId.get(messageId)
+      if (query) {
+        if (includeUserQueries) {
+          const mounted = takeQuery(query)
+          merged.push(mounted ?? this.createApiQueryOutlineItem(query, data, showWordCount))
+        }
+      } else {
+        const headings = data.headingsByMessageId.get(messageId)
+        if (headings) {
+          const turnId = data.turnIdByMessageId.get(messageId) ?? messageId
+          headings.forEach((heading, orderInMessage) => {
+            if (heading.level > maxLevel) return
+            const mounted = takeHeading(turnId, heading)
+            if (mounted) {
+              merged.push(mounted)
+              return
+            }
+            const id = `chatgpt:api-h:${messageId}:${heading.level}:${orderInMessage}:${hashOutlineText(heading.text)}`
+            merged.push({
+              level: heading.level,
+              text: heading.text,
+              element: null,
+              id,
+              navigationId: id,
+              wordCount: showWordCount ? heading.wordCount : undefined,
+            })
+          })
+        }
+      }
+      if (merged.length > 0) {
+        const turnId = data.turnIdByMessageId.get(messageId) ?? messageId
+        turnInsertAfter.set(turnId, merged.length - 1)
+      }
+    }
+
+    // 未匹配的 DOM 条目：能定位到轮次的插回该轮末尾（接口 markdown 里没有的
+    // setext/HTML 标题等），定位不到的（刚发送/生成中的新消息）追加在末尾
+    const insertAfter = new Map<number, OutlineItem[]>()
+    const appended: OutlineItem[] = []
+    for (const item of domItems) {
+      if (usedItems.has(item)) continue
+      const turnId = this.getChatGPTTurnId(item.element)
+      const position = turnId ? turnInsertAfter.get(turnId) : undefined
+      if (position === undefined) {
+        appended.push(item)
+        continue
+      }
+      const bucket = insertAfter.get(position)
+      if (bucket) bucket.push(item)
+      else insertAfter.set(position, [item])
+    }
+
+    if (insertAfter.size === 0) {
+      merged.push(...appended)
+      return merged
+    }
+
+    const result: OutlineItem[] = []
+    merged.forEach((item, index) => {
+      result.push(item)
+      const bucket = insertAfter.get(index)
+      if (bucket) result.push(...bucket)
+    })
+    result.push(...appended)
+    return result
+  }
+
+  private createApiQueryOutlineItem(
+    query: ChatGPTHistoryOutlineQuery,
+    data: ChatGPTHistoryOutlineData,
+    showWordCount: boolean,
+  ): OutlineItem {
+    const isTruncated = query.text.length > 200
+    const id = `chatgpt:api-u:${query.messageId}`
+    let wordCount: number | undefined
+    if (showWordCount) {
+      // 提问条目的字数口径 = 对应回复的文本长度，未挂载时取接口估算值
+      const assistantId = data.assistantIdByQueryIndex.get(query.queryIndex)
+      wordCount =
+        assistantId !== undefined ? data.replyWordCountByMessageId.get(assistantId) ?? 0 : 0
+    }
+    return {
+      level: 0,
+      text: isTruncated ? query.text.substring(0, 200) : query.text,
+      element: null,
+      isUserQuery: true,
+      isTruncated,
+      id,
+      navigationId: id,
+      wordCount,
+    }
+  }
+
+  private normalizeOutlineMatchText(text: string): string {
+    return stripMarkdownInline(text).replace(/\s+/g, " ").trim()
+  }
+
+  private parseApiOutlineRef(id?: string): { kind: "query" | "heading"; messageId: string } | null {
+    if (!id) return null
+    const queryMatch = id.match(/^chatgpt:api-u:([^:]+)$/)
+    if (queryMatch) return { kind: "query", messageId: queryMatch[1] }
+    const headingMatch = id.match(/^chatgpt:api-h:([^:]+):\d+:\d+:[0-9a-f]+$/)
+    if (headingMatch) return { kind: "heading", messageId: headingMatch[1] }
+    return null
+  }
+
+  async resolveOutlineTarget(
+    item: Pick<OutlineItem, "level" | "text" | "isUserQuery" | "id" | "navigationId">,
+    queryIndex?: number,
+  ): Promise<Element | null> {
+    const ref = this.parseApiOutlineRef(item.navigationId || item.id)
+    if (ref && this.apiOutlineData?.sessionId === this.getSessionId()) {
+      const target = await this.resolveApiOutlineTarget(ref, item)
+      if (target) return target
+    }
+    return super.resolveOutlineTarget(item, queryIndex)
+  }
+
+  /**
+   * 接口回填条目没有 DOM 元素：按分支序号估算目标位置，滚动把对应轮次挂载出来
+   * 后再按 turn id / 文本定位。虚拟列表位置估算不精确时逐步逼近，找不到返回 null。
+   */
+  private async resolveApiOutlineTarget(
+    ref: { kind: "query" | "heading"; messageId: string },
+    item: Pick<OutlineItem, "level" | "text" | "isUserQuery">,
+  ): Promise<Element | null> {
+    const data = this.apiOutlineData
+    const container = this.getScrollContainer()
+    if (!data || !container) return null
+
+    const turnId = data.turnIdByMessageId.get(ref.messageId)
+    if (!turnId) return null
+
+    const findTarget = (): Element | null =>
+      ref.kind === "query"
+        ? this.findMountedUserQueryElement(turnId, item.text)
+        : this.findMountedHeadingElement(turnId, item.level, item.text)
+
+    const immediate = findTarget()
+    if (immediate) return immediate
+
+    const targetIndex = data.branchMessageIds.indexOf(ref.messageId)
+    if (targetIndex < 0) return null
+
+    for (let attempt = 0; attempt < CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS; attempt += 1) {
+      const estimate = this.estimateScrollTopForMessageIndex(container, data, targetIndex)
+      if (Math.abs(estimate - container.scrollTop) < 8) break
+      container.scrollTop = estimate
+      await this.sleep(CHATGPT_API_OUTLINE_PROBE_SETTLE_MS)
+      const found = findTarget()
+      if (found) return found
+    }
+
+    return null
+  }
+
+  /** 用当前挂载轮次的位置锚点估算分支序号对应的 scrollTop。 */
+  private estimateScrollTopForMessageIndex(
+    container: HTMLElement,
+    data: ChatGPTHistoryOutlineData,
+    targetIndex: number,
+  ): number {
+    const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight)
+    const total = Math.max(1, data.branchMessageIds.length)
+    const fallback = Math.min(
+      maxScrollTop,
+      Math.max(0, (container.scrollHeight * targetIndex) / total - container.clientHeight / 2),
+    )
+
+    const turnIndex = new Map<string, number>()
+    data.branchMessageIds.forEach((messageId, index) => {
+      const turnId = data.turnIdByMessageId.get(messageId) ?? messageId
+      if (!turnIndex.has(turnId)) turnIndex.set(turnId, index)
+    })
+
+    const containerRect = container.getBoundingClientRect()
+    const anchors: { index: number; top: number }[] = []
+    container
+      .querySelectorAll("[data-turn-key], [data-content-search-turn-key], [data-turn-id]")
+      .forEach((turn) => {
+        const turnId = this.getChatGPTTurnId(turn)
+        if (!turnId) return
+        const index = turnIndex.get(turnId)
+        if (index === undefined) return
+        const rect = turn.getBoundingClientRect()
+        if (rect.height <= 0) return
+        anchors.push({ index, top: rect.top - containerRect.top + container.scrollTop })
+      })
+    if (anchors.length === 0) return fallback
+
+    anchors.sort((a, b) => a.index - b.index)
+    const before = [...anchors].reverse().find((anchor) => anchor.index <= targetIndex)
+    const after = anchors.find((anchor) => anchor.index >= targetIndex)
+    if (before && after && before.index !== after.index) {
+      const ratio = (targetIndex - before.index) / (after.index - before.index)
+      return Math.min(maxScrollTop, Math.max(0, before.top + (after.top - before.top) * ratio))
+    }
+    if (before) {
+      const perIndex = container.scrollHeight / total
+      return Math.min(
+        maxScrollTop,
+        Math.max(0, before.top + (targetIndex - before.index) * perIndex),
+      )
+    }
+    if (after) {
+      const perIndex = container.scrollHeight / total
+      return Math.min(maxScrollTop, Math.max(0, after.top - (after.index - targetIndex) * perIndex))
+    }
+    return fallback
+  }
+
+  private findMountedUserQueryElement(turnId: string, text: string): Element | null {
+    const root: ParentNode = this.findCurrentResponseContainer() || document
+    const selector = this.getUserQuerySelector()
+    if (!selector) return null
+    const candidates = Array.from(root.querySelectorAll(selector))
+    const byTurn = candidates.find((element) => this.getChatGPTTurnId(element) === turnId)
+    if (byTurn) return byTurn
+
+    const key = this.normalizeOutlineMatchText(text)
+    if (!key) return null
+    return (
+      candidates.find((element) => {
+        const current = this.normalizeOutlineMatchText(this.extractUserQueryText(element))
+        return !!current && (current === key || current.startsWith(key) || key.startsWith(current))
+      }) ?? null
+    )
+  }
+
+  private findMountedHeadingElement(turnId: string, level: number, text: string): Element | null {
+    const root: ParentNode =
+      document.querySelector(
+        `[data-turn-key="${turnId}"], [data-content-search-turn-key="${turnId}"]`,
+      ) ||
+      this.findCurrentResponseContainer() ||
+      document
+    const headings = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
+      (heading) => Number(heading.tagName.slice(1)) === level,
+    )
+    const target = text.trim()
+    return headings.find((heading) => (heading.textContent || "").trim() === target) ?? null
   }
 
   // ==================== 生成状态检测 ====================

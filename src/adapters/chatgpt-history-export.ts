@@ -193,8 +193,7 @@ export function parseChatGPTHistoryPage(payload: unknown): ChatGPTHistoryPage | 
  * - 每页都通过结构硬校验且 sessionId 一致；
  * - 首页 current_node 存在；
  * - 末页 has_previous_page === false（已到达历史起点）；
- * - 分页间消息 id 无重叠（翻页游标失效会拉回重复页，据此识别游标链断裂）；
- * - 每个 turn 都有 user 消息（assistant 允许缺失：生成中断场景）。
+ * - 分页间消息 id 无重叠（翻页游标失效会拉回重复页，据此识别游标链断裂）。
  * thoughts / reasoning_recap / tool 消息不参与导出（与 DOM 导出口径一致）。
  */
 export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExportData | null {
@@ -228,19 +227,26 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
 
   type TurnGroup = {
     userMessage: ChatGPTHistoryNormalizedMessage | null
-    assistantMessage: ChatGPTHistoryNormalizedMessage | null
+    assistantMessages: ChatGPTHistoryNormalizedMessage[]
     /** 生成图挂在 tool 消息上（图像生成工具结果），assistant 正文可能完全为空 */
     generatedImages: ChatGPTHistoryImagePointer[]
   }
 
+  const createTurn = (userMessage: ChatGPTHistoryNormalizedMessage | null): TurnGroup => ({
+    userMessage,
+    assistantMessages: [],
+    generatedImages: [],
+  })
+
   const applyToTurn = (turn: TurnGroup, message: ChatGPTHistoryNormalizedMessage): void => {
-    // 同 turn 可能有多条 assistant/text（工具调用后追答），导出口径取末条；
+    // 同 turn 可能有多条 assistant/text（工具调用后追答）：DOM 导出按顺序拼接 turn 内全部
+    // 正文，接口路径必须同口径，只留末条会让长会话丢掉大部分回复。
     // multimodal_text 同样承载正文（生成图片场景）
     if (
       message.role === "assistant" &&
       (message.contentType === "text" || message.contentType === "multimodal_text")
     ) {
-      turn.assistantMessage = message
+      turn.assistantMessages.push(message)
     }
     if (message.role === "tool" && message.imageAssetPointers.length > 0) {
       turn.generatedImages.push(
@@ -255,16 +261,15 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
   // turn 分组：新版响应每条消息带 metadata.turn_exchange_id，按 id 首次出现
   // 顺序分组；老版响应没有该字段，改按消息序边界分组——system 消息跳过
   // （系统提示，不参与导出），user 消息开启新 turn，assistant/tool 归入当前
-  // turn。老版结构里 user 之前出现其它角色说明结构不符预期，返回 null 回退
-  // 滚动收集。
+  // turn。user 之前出现的 assistant/tool 归入一个无提问的前导 turn。
   const useExchangeIds = allMessages.every((message) => message.turnExchangeId)
-  const turns: TurnGroup[] = []
+  let turns: TurnGroup[] = []
   if (useExchangeIds) {
     const byExchangeId = new Map<string, TurnGroup>()
     for (const message of allMessages) {
       let turn = byExchangeId.get(message.turnExchangeId)
       if (!turn) {
-        turn = { userMessage: null, assistantMessage: null, generatedImages: [] }
+        turn = createTurn(null)
         byExchangeId.set(message.turnExchangeId, turn)
         turns.push(turn)
       }
@@ -278,33 +283,57 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     for (const message of allMessages) {
       if (message.role === "system") continue
       if (message.role === "user") {
-        current = { userMessage: message, assistantMessage: null, generatedImages: [] }
+        current = createTurn(message)
         turns.push(current)
         continue
       }
-      if (!current) return null
+      if (!current) {
+        current = createTurn(null)
+        turns.push(current)
+      }
       applyToTurn(current, message)
     }
   }
 
+  // 没有 user 的 exchange 分组是续答（工具驱动或连续生成），并入上一组。
+  // 此前是整批返回 null 退回 DOM 采集，而 ChatGPT 虚拟滚动下 DOM 只能拿到当前
+  // 挂载的一小段，等于把完整接口数据换成残缺结果。
+  const mergedTurns: TurnGroup[] = []
+  for (const turn of turns) {
+    const previous = mergedTurns[mergedTurns.length - 1]
+    if (!turn.userMessage && previous) {
+      previous.assistantMessages.push(...turn.assistantMessages)
+      previous.generatedImages.push(...turn.generatedImages)
+      continue
+    }
+    mergedTurns.push(turn)
+  }
+  turns = mergedTurns
+
   const messages: ChatGPTHistoryExportMessage[] = []
   for (const turn of turns) {
-    if (!turn.userMessage) return null
     const user = turn.userMessage
-    const userText = user.text.trim()
-    // 纯附件提问（无文本）也要导出附件
-    if (userText || user.attachments.length > 0 || user.imageAssetPointers.length > 0) {
-      messages.push({
-        role: "user",
-        text: userText,
-        attachments: user.attachments,
-        imageAssetPointers: user.imageAssetPointers,
-      })
+    if (user) {
+      const userText = user.text.trim()
+      // 纯附件提问（无文本）也要导出附件
+      if (userText || user.attachments.length > 0 || user.imageAssetPointers.length > 0) {
+        messages.push({
+          role: "user",
+          text: userText,
+          attachments: user.attachments,
+          imageAssetPointers: user.imageAssetPointers,
+        })
+      }
     }
-    const assistant = turn.assistantMessage
-    const assistantText = assistant?.text.trim() ?? ""
-    const assistantImages = [...(assistant?.imageAssetPointers ?? []), ...turn.generatedImages]
-    const assistantAttachments = assistant?.attachments ?? []
+    const assistantText = turn.assistantMessages
+      .map((message) => message.text.trim())
+      .filter(Boolean)
+      .join("\n\n")
+    const assistantImages = [
+      ...turn.assistantMessages.flatMap((message) => message.imageAssetPointers),
+      ...turn.generatedImages,
+    ]
+    const assistantAttachments = turn.assistantMessages.flatMap((message) => message.attachments)
     if (assistantText || assistantAttachments.length > 0 || assistantImages.length > 0) {
       messages.push({
         role: "assistant",
