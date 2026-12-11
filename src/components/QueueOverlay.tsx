@@ -567,11 +567,10 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       }
     } else {
       // AI 空闲且队列为空 -> 直接发送；若插入或提交失败（且编辑器未清空），
-      // 登记为 failed 项供用户重试或移除，避免提示词静默丢失
-      const sent = await dispatcher.sendImmediately(content, submitShortcut)
-      if (!sent) {
-        dispatcher.markImmediateSendFailed(content)
-      }
+      // 在调度临界区内直接登记为 failed 项并关联插入前编辑器快照，避免提示词丢失或残缺文本卡死重试/移除
+      await dispatcher.sendImmediately(content, submitShortcut, undefined, {
+        recordFailureInQueue: true,
+      })
     }
   }, [adapter, dispatcher, submitShortcut, updateInputValue])
 

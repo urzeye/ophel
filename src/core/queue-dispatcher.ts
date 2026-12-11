@@ -489,11 +489,13 @@ export class QueueDispatcher {
     content: string,
     submitShortcut?: "enter" | "ctrlEnter",
     metadata?: QueueItem["metadata"],
+    options?: { recordFailureInQueue?: boolean },
   ): Promise<boolean> {
     if (this.isDispatching) return false
 
     this.isDispatching = true
     this.idleCount = 0
+    let editorBeforeInsert: string | undefined
     try {
       const visibleContent = stripQuickQuoteMarkers(content)
       rememberQuickQuoteReferenceForContent(visibleContent, metadata?.quoteRef)
@@ -503,8 +505,14 @@ export class QueueDispatcher {
         metadata?.quoteRef,
         markerKind ? { kind: markerKind } : undefined,
       )
+      editorBeforeInsert = this.promptManager.getCurrentEditorContent()
       const insertOk = await this.promptManager.insertPrompt(contentToSend)
-      if (!insertOk) return false
+      if (!insertOk) {
+        if (options?.recordFailureInQueue) {
+          this.markImmediateSendFailed(content, metadata, editorBeforeInsert)
+        }
+        return false
+      }
 
       const submitOk = await this.promptManager.submitPrompt(submitShortcut)
       if (submitOk) {
@@ -517,9 +525,15 @@ export class QueueDispatcher {
         return true
       }
 
+      if (options?.recordFailureInQueue) {
+        this.markImmediateSendFailed(content, metadata, editorBeforeInsert)
+      }
       return false
     } catch (error) {
       console.error("[QueueDispatcher] 立即发送失败:", error)
+      if (options?.recordFailureInQueue) {
+        this.markImmediateSendFailed(content, metadata, editorBeforeInsert)
+      }
       return false
     } finally {
       this.isDispatching = false
@@ -584,10 +598,14 @@ export class QueueDispatcher {
    * 将一次直接发送失败的内容登记为 failed 队列项并提示用户，避免用户输入静默丢失。
    * 置于队列头部以维持提交顺序：即使发送期间用户又入队了后续提示词，重试时仍优先发出本条。
    */
-  markImmediateSendFailed(content: string, metadata?: QueueItem["metadata"]): QueueItem {
+  markImmediateSendFailed(
+    content: string,
+    metadata?: QueueItem["metadata"],
+    editorBeforeInsert?: string,
+  ): QueueItem {
     const store = useQueueStore.getState()
     const item = store.enqueueFront(content, metadata)
-    this.markItemFailed(item.id, "立即发送失败")
+    this.markItemFailed(item.id, "立即发送失败", editorBeforeInsert)
     if (!this.isRunning()) {
       this.start()
     }
