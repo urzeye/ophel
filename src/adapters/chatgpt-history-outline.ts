@@ -39,6 +39,10 @@ export interface ChatGPTHistoryOutlineData extends ApiOutlineSourceData {
   maxMessageId: string
   /** messageId -> 所属轮次 id */
   turnIdByMessageId: Map<string, string>
+  /** DOM turn 标识别名 -> 规范 turnId（exchange id）。新外壳的 data-turn-key 随版本
+   *  可能是 exchange id 或该轮首条 user 消息 id，两种形态都归一到 exchange id；
+   *  老结构 data-turn-id 是展示元数据（可能被虚拟渲染省略），不作身份依据 */
+  turnIdAliases: Map<string, string>
   /** assistant messageId -> 标题列表（text 已清洗，wordCount 为估算值） */
   headingsByMessageId: Map<string, ChatGPTHistoryOutlineHeading[]>
   /** assistant messageId -> 回复正文纯文本长度（未挂载提问条目的字数统计用） */
@@ -79,6 +83,7 @@ export function parseChatGPTHistoryOutline(
 
   const branchMessageIds: string[] = []
   const turnIdByMessageId = new Map<string, string>()
+  const turnIdAliases = new Map<string, string>()
   const headingsByMessageId = new Map<string, ChatGPTHistoryOutlineHeading[]>()
   const replyWordCountByMessageId = new Map<string, number>()
   const replyWordCountByQueryIndex = new Map<number, number>()
@@ -92,9 +97,12 @@ export function parseChatGPTHistoryOutline(
     branchMessageIds.push(message.id)
     const turnId = message.turnExchangeId || message.id
     turnIdByMessageId.set(message.id, turnId)
+    turnIdAliases.set(turnId, turnId)
 
     if (message.role === "user") {
       queryCount += 1
+      // 该轮首条 user 消息 id 是 data-turn-key 的另一种形态，登记为别名
+      turnIdAliases.set(message.id, turnId)
       // 纯附件提问没有文本：回退首个附件名，与页面展示口径一致
       const text =
         stripMarkdownInline(message.text.trim()) || firstAttachmentName(message.attachments)
@@ -137,6 +145,7 @@ export function parseChatGPTHistoryOutline(
     branchMessageIds,
     maxMessageId: branchMessageIds[branchMessageIds.length - 1],
     turnIdByMessageId,
+    turnIdAliases,
     headingsByMessageId,
     replyWordCountByMessageId,
     replyWordCountByQueryIndex,

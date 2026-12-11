@@ -195,7 +195,8 @@ const CHATGPT_API_OUTLINE_MIN_INTERVAL_MS = 60_000
 const CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT = 3
 // 接口回填条目跳转：每次滚动后等待虚拟列表重挂载的时长与最大尝试次数
 const CHATGPT_API_OUTLINE_PROBE_SETTLE_MS = 220
-const CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS = 6
+// 远距离跳转需要 ChatGPT 向服务端翻页加载旧轮次，挂载延迟可能超过一秒
+const CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS = 8
 
 interface ChatGPTExportMessageSnapshot {
   role: "user" | "assistant"
@@ -3639,7 +3640,10 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const takeQuery = (entry: ChatGPTHistoryOutlineQuery): OutlineItem | null => {
       const byTurn = domQueries.find(
-        (item) => !usedItems.has(item) && this.getChatGPTTurnId(item.element) === entry.turnId,
+        (item) =>
+          !usedItems.has(item) &&
+          this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(item.element), data) ===
+            entry.turnId,
       )
       if (byTurn) {
         usedItems.add(byTurn)
@@ -3672,7 +3676,9 @@ export class ChatGPTAdapter extends SiteAdapter {
       const candidates = domHeadings.filter((item) => !usedItems.has(item))
       const matched =
         candidates.find(
-          (item) => this.getChatGPTTurnId(item.element) === turnId && itemKey(item) === key,
+          (item) =>
+            this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(item.element), data) ===
+              turnId && itemKey(item) === key,
         ) ?? candidates.find((item) => itemKey(item) === key)
       if (matched) usedItems.add(matched)
       return matched ?? null
@@ -3728,7 +3734,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const appended: OutlineItem[] = []
     for (const item of domItems) {
       if (usedItems.has(item)) continue
-      const turnId = this.getChatGPTTurnId(item.element)
+      const turnId = this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(item.element), data)
       const position = turnId ? turnInsertAfter.get(turnId) : undefined
       if (position === undefined) {
         appended.push(item)
@@ -3783,6 +3789,37 @@ export class ChatGPTAdapter extends SiteAdapter {
     return stripMarkdownInline(text).replace(/\s+/g, " ").trim()
   }
 
+  /**
+   * 大纲匹配用的 DOM turn 标识：优先新外壳的 data-turn-key 系（transcript 身份），
+   * 再退到 data-turn-id 系（展示元数据，可能被虚拟渲染省略，仅作兜底）。
+   * 与 getChatGPTTurnId 的优先级不同是有意的：那里服务导出快照去重，这里服务
+   * 与接口数据（exchange id 体系）的对齐。
+   */
+  private getOutlineDomTurnKey(element: Element | null): string | null {
+    if (!element) return null
+    const keyed = element.closest("[data-turn-key], [data-content-search-turn-key]")
+    const key =
+      keyed?.getAttribute("data-turn-key") || keyed?.getAttribute("data-content-search-turn-key")
+    if (key) return key
+    const legacy = element.closest("[data-turn-id], [data-turn-id-container]")
+    return (
+      legacy?.getAttribute("data-turn-id") || legacy?.getAttribute("data-turn-id-container") || null
+    )
+  }
+
+  /**
+   * DOM turn 标识归一到接口大纲的规范 turnId（exchange id）。新外壳的
+   * data-turn-key 随版本可能是 exchange id 或该轮首条 user 消息 id，
+   * turnIdAliases 两种形态都收录；归不了（老结构展示 id 等）返回 null。
+   */
+  private normalizeApiOutlineTurnId(
+    domTurnKey: string | null,
+    data: ChatGPTHistoryOutlineData,
+  ): string | null {
+    if (!domTurnKey) return null
+    return data.turnIdAliases.get(domTurnKey) ?? null
+  }
+
   private parseApiOutlineRef(id?: string): { kind: "query" | "heading"; messageId: string } | null {
     if (!id) return null
     const queryMatch = id.match(/^chatgpt:api-u:([^:]+)$/)
@@ -3822,8 +3859,8 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const findTarget = (): Element | null =>
       ref.kind === "query"
-        ? this.findMountedUserQueryElement(turnId, item.text)
-        : this.findMountedHeadingElement(turnId, item.level, item.text)
+        ? this.findMountedUserQueryElement(turnId, item.text, data)
+        : this.findMountedHeadingElement(turnId, item.level, item.text, data)
 
     const immediate = findTarget()
     if (immediate) return immediate
@@ -3832,6 +3869,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     if (targetIndex < 0) return null
 
     const originScrollTop = container.scrollTop
+    let lastProbeScrollTop: number | null = null
 
     for (let attempt = 0; attempt < CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS; attempt += 1) {
       const estimate = this.estimateScrollTopForMessageIndex(container, data, targetIndex)
@@ -3840,13 +3878,18 @@ export class ChatGPTAdapter extends SiteAdapter {
       // 窗口都留给虚拟列表完成挂载
       if (Math.abs(estimate - container.scrollTop) >= 8) {
         container.scrollTop = estimate
+        lastProbeScrollTop = estimate
       }
       await this.sleep(CHATGPT_API_OUTLINE_PROBE_SETTLE_MS)
       const found = findTarget()
       if (found) return found
     }
 
-    container.scrollTop = originScrollTop
+    // 用户可能在探测期间手动滚动了页面：仅当滚动位置仍停在我们最后一次
+    // 探测值附近时才还原，避免把用户拽回旧位置
+    if (lastProbeScrollTop === null || Math.abs(container.scrollTop - lastProbeScrollTop) < 8) {
+      container.scrollTop = originScrollTop
+    }
     return null
   }
 
@@ -3872,9 +3915,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     const containerRect = container.getBoundingClientRect()
     const anchors: { index: number; top: number }[] = []
     container
-      .querySelectorAll("[data-turn-key], [data-content-search-turn-key], [data-turn-id]")
+      .querySelectorAll("[data-turn-key], [data-content-search-turn-key]")
       .forEach((turn) => {
-        const turnId = this.getChatGPTTurnId(turn)
+        const turnId = this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(turn), data)
         if (!turnId) return
         const index = turnIndex.get(turnId)
         if (index === undefined) return
@@ -3905,12 +3948,19 @@ export class ChatGPTAdapter extends SiteAdapter {
     return fallback
   }
 
-  private findMountedUserQueryElement(turnId: string, text: string): Element | null {
+  private findMountedUserQueryElement(
+    turnId: string,
+    text: string,
+    data: ChatGPTHistoryOutlineData,
+  ): Element | null {
     const root: ParentNode = this.findCurrentResponseContainer() || document
     const selector = this.getUserQuerySelector()
     if (!selector) return null
     const candidates = Array.from(root.querySelectorAll(selector))
-    const byTurn = candidates.find((element) => this.getChatGPTTurnId(element) === turnId)
+    const byTurn = candidates.find(
+      (element) =>
+        this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(element), data) === turnId,
+    )
     if (byTurn) return byTurn
 
     const key = this.normalizeOutlineMatchText(text)
@@ -3923,13 +3973,30 @@ export class ChatGPTAdapter extends SiteAdapter {
     )
   }
 
-  private findMountedHeadingElement(turnId: string, level: number, text: string): Element | null {
-    const escapedTurnId = CSS.escape(turnId)
+  private findMountedHeadingElement(
+    turnId: string,
+    level: number,
+    text: string,
+    data: ChatGPTHistoryOutlineData,
+  ): Element | null {
+    // turn 选择器覆盖 data-turn-key 的两种形态（exchange id / 该轮首条 user 消息 id）
+    const turnKeys: string[] = []
+    data.turnIdAliases.forEach((canonical, alias) => {
+      if (canonical === turnId) turnKeys.push(alias)
+    })
+    const turnSelector = turnKeys
+      .flatMap((key) => {
+        const escaped = CSS.escape(key)
+        return [`[data-turn-key="${escaped}"]`, `[data-content-search-turn-key="${escaped}"]`]
+      })
+      .join(", ")
+    // 旧会话 surface 会隐藏保留在 DOM 里，命中多处时优先当前可见容器内的
+    const container = this.findCurrentResponseContainer()
+    const matches = turnSelector ? Array.from(document.querySelectorAll(turnSelector)) : []
     const root: ParentNode =
-      document.querySelector(
-        `[data-turn-key="${escapedTurnId}"], [data-content-search-turn-key="${escapedTurnId}"], [data-turn-id="${escapedTurnId}"], [data-turn-id-container="${escapedTurnId}"]`,
-      ) ||
-      this.findCurrentResponseContainer() ||
+      (container && matches.find((element) => container.contains(element))) ||
+      matches[0] ||
+      container ||
       document
     const headings = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
       (heading) => Number(heading.tagName.slice(1)) === level,
