@@ -1920,6 +1920,8 @@ export const zhTW = {
   queueItemFailed: "傳送失敗，請重試或移除",
   queueRetry: "重試",
   queueForceSend: "強制發送",
+  queueMoveToFront: "優先發送",
+  queueMovedToFront: "已設為下一則優先發送",
   queueBatchImport: "批次加入",
   queueBatchImportTitle: "批次加入隊列",
   queueBatchImportDesc: "貼上多條提示詞後，依所選規則拆分並加入隊列。",

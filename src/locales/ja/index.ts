@@ -2007,6 +2007,8 @@ export const ja = {
   queueItemFailed: "送信に失敗しました。再試行または削除してください。",
   queueRetry: "再試行",
   queueForceSend: "強制送信",
+  queueMoveToFront: "次に送信",
+  queueMovedToFront: "次に送信するよう設定しました",
   queueBatchImport: "一括追加",
   queueBatchImportTitle: "キューに一括追加",
   queueBatchImportDesc: "複数のプロンプトを貼り付け、選択したルールで分割してキューに追加します。",

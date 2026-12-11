@@ -62,6 +62,7 @@ interface QueueState {
   enqueue: (content: string, metadata?: QueueItemMetadata) => QueueItem
   enqueueFront: (content: string, metadata?: QueueItemMetadata) => QueueItem
   enqueueMany: (contents: Array<string | QueueEnqueueInput>) => QueueItem[]
+  moveToFront: (id: string) => boolean
   dequeue: () => QueueItem | null
   remove: (id: string) => void
   removeWithUndo: (id: string) => boolean
@@ -103,6 +104,36 @@ const adjustUndoEntriesAfterRemove = (
     }
   }
   return adjusted
+}
+
+const adjustUndoEntriesAfterInsert = (
+  entries: QueueUndoEntry[],
+  insertedIndex: number,
+): QueueUndoEntry[] => {
+  const adjusted = new Array<QueueUndoEntry>(entries.length)
+  let cursor = insertedIndex
+  // 按撤销回放顺序（逆序）同步索引：位于插入位置之前的项让光标后移，位于插入位置及之后的项后移一位
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]
+    if (entry.index < cursor) {
+      adjusted[i] = entry
+      cursor++
+    } else {
+      adjusted[i] = { ...entry, index: entry.index + 1 }
+    }
+  }
+  return adjusted
+}
+
+const removeUndoEntriesByItemId = (entries: QueueUndoEntry[], itemId: string): QueueUndoEntry[] => {
+  let nextEntries = entries
+  for (let i = nextEntries.length - 1; i >= 0; i--) {
+    if (nextEntries[i].item.id !== itemId) continue
+    const removedEntry = nextEntries[i]
+    const adjustedPrefix = adjustUndoEntriesAfterRemove(nextEntries.slice(0, i), removedEntry.index)
+    nextEntries = [...adjustedPrefix, ...nextEntries.slice(i + 1)]
+  }
+  return nextEntries
 }
 
 const createQueueItem = (content: string, metadata?: QueueItemMetadata): QueueItem => ({
@@ -147,10 +178,7 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
       undoBatch: state.undoBatch
         ? {
             ...state.undoBatch,
-            entries: state.undoBatch.entries.map((entry) => ({
-              ...entry,
-              index: entry.index + 1,
-            })),
+            entries: adjustUndoEntriesAfterInsert(state.undoBatch.entries, 0),
           }
         : null,
     }))
@@ -172,6 +200,35 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
     return items
   },
 
+  moveToFront: (id) => {
+    let moved = false
+    set((state) => {
+      const fromIndex = state.items.findIndex((item) => item.id === id && item.status === "pending")
+      if (fromIndex === -1) return state
+
+      const firstPendingIndex = state.items.findIndex((item) => item.status === "pending")
+      if (firstPendingIndex === -1 || fromIndex <= firstPendingIndex) return state
+
+      moved = true
+      const target = state.items[fromIndex]
+      const nextItems = state.items.filter((item) => item.id !== id)
+      nextItems.splice(firstPendingIndex, 0, target)
+
+      if (!state.undoBatch) return { items: nextItems }
+
+      const afterRemove = adjustUndoEntriesAfterRemove(state.undoBatch.entries, fromIndex)
+      const afterInsert = adjustUndoEntriesAfterInsert(afterRemove, firstPendingIndex)
+      return {
+        items: nextItems,
+        undoBatch: {
+          ...state.undoBatch,
+          entries: afterInsert,
+        },
+      }
+    })
+    return moved
+  },
+
   dequeue: () => {
     const { items } = get()
     const next = items.find((item) => item.status === "pending")
@@ -188,17 +245,29 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
   remove: (id) =>
     set((state) => {
       const removedIndex = state.items.findIndex((item) => item.id === id)
-      if (removedIndex === -1) return state
+      const hasInUndo = Boolean(state.undoBatch?.entries.some((entry) => entry.item.id === id))
+      if (removedIndex === -1 && !hasInUndo) return state
 
-      const nextItems = state.items.filter((item) => item.id !== id)
-      if (!state.undoBatch) return { items: nextItems }
+      const nextItems =
+        removedIndex === -1 ? state.items : state.items.filter((item) => item.id !== id)
+      const hasActive = nextItems.some(isActiveQueueItem)
+
+      let nextUndoBatch = state.undoBatch
+      if (nextUndoBatch) {
+        let nextEntries = nextUndoBatch.entries
+        if (removedIndex !== -1) {
+          nextEntries = adjustUndoEntriesAfterRemove(nextEntries, removedIndex)
+        }
+        if (hasInUndo) {
+          nextEntries = removeUndoEntriesByItemId(nextEntries, id)
+        }
+        nextUndoBatch = nextEntries.length > 0 ? { ...nextUndoBatch, entries: nextEntries } : null
+      }
 
       return {
         items: nextItems,
-        undoBatch: {
-          ...state.undoBatch,
-          entries: adjustUndoEntriesAfterRemove(state.undoBatch.entries, removedIndex),
-        },
+        isProcessing: state.isProcessing && hasActive,
+        undoBatch: nextUndoBatch,
       }
     }),
 

@@ -180,6 +180,35 @@ export class QueueDispatcher {
     }
   }
 
+  private hasQueueItem(itemId: string): boolean {
+    return useQueueStore.getState().items.some((entry) => entry.id === itemId)
+  }
+
+  /**
+   * 派发期间若条目已被用户删除/清空，取消后续提交并尽力清理本次写入残留，
+   * 避免已删条目被继续发出或残余文本阻塞后续队列。
+   */
+  private async cleanupCancelledInsert(
+    item: QueueItem,
+    editorBeforeInsert?: string,
+  ): Promise<void> {
+    const currentEditorText = this.promptManager.getCurrentEditorContent()
+    const normalizedCurrent = this.normalizeContent(currentEditorText)
+    if (!normalizedCurrent) return
+
+    const insertedByOphel =
+      this.isItemContentInEditor(item) ||
+      (editorBeforeInsert !== undefined &&
+        normalizedCurrent !== this.normalizeContent(editorBeforeInsert))
+    if (!insertedByOphel) return
+
+    try {
+      await this.promptManager.clearEditor()
+    } catch (error) {
+      console.error("[QueueDispatcher] 取消已删条目时清理宿主编辑器失败:", error)
+    }
+  }
+
   private completeItem(itemId: string): void {
     this.sendingRetryCounts.delete(itemId)
     if (this.ownedEditorDraft?.itemId === itemId) {
@@ -194,6 +223,7 @@ export class QueueDispatcher {
     this.sendingRetryCounts.delete(itemId)
     const store = useQueueStore.getState()
     const item = store.items.find((entry) => entry.id === itemId)
+    if (!item) return
     this.updateOwnedEditorDraftOnFailure(itemId, item, editorBeforeInsert)
     console.warn(`[QueueDispatcher] ${reason}，已标记失败:`, itemId)
     store.updateStatus(itemId, "failed")
@@ -296,6 +326,10 @@ export class QueueDispatcher {
 
       const { contentToSend } = this.preparePromptContent(item.content, item.metadata)
       const { ok: insertOk, editorBeforeInsert } = await this.insertWithSnapshot(contentToSend)
+      if (!this.hasQueueItem(item.id)) {
+        await this.cleanupCancelledInsert(item, editorBeforeInsert)
+        return
+      }
       if (!insertOk) {
         this.markItemFailed(item.id, "插入提示词失败", editorBeforeInsert)
         return
@@ -308,11 +342,12 @@ export class QueueDispatcher {
 
       const submitOk = await this.promptManager.submitPrompt(this.getSubmitShortcut())
       if (!submitOk) {
-        if (this.isItemContentInEditor(item)) {
+        if (!this.hasQueueItem(item.id)) {
+          await this.cleanupCancelledInsert(item, editorBeforeInsert)
+        } else if (this.isItemContentInEditor(item)) {
           store.updateStatus(item.id, "sending")
         } else {
-          this.completeItem(item.id)
-          this.startPostSubmitWait()
+          this.dropDivergedSendingItem(item.id)
         }
         this.idleCount = 0
         return
@@ -368,8 +403,14 @@ export class QueueDispatcher {
       // 若缺少 quote marker、发送按钮持续不可用或已进入二次重试，重新插入以同步框架输入态
       const needsResync =
         missingQuoteMarker || !this.promptManager.hasEnabledSubmitButton() || attempt > 1
+      let resyncEditorBeforeInsert: string | undefined
       if (needsResync && contentToSend) {
         const { ok: insertOk, editorBeforeInsert } = await this.insertWithSnapshot(contentToSend)
+        resyncEditorBeforeInsert = editorBeforeInsert
+        if (!this.hasQueueItem(item.id)) {
+          await this.cleanupCancelledInsert(item, editorBeforeInsert)
+          return
+        }
         if (!insertOk) {
           // 绝不提交未通过插入校验的内容；编辑器内容偏离原项或达到重试上限时立即标 failed
           if (!this.isItemContentInEditor(item) || attempt >= this.MAX_SENDING_RECOVER_ATTEMPTS) {
@@ -388,6 +429,11 @@ export class QueueDispatcher {
       if (submitOk) {
         this.completeItem(item.id)
         this.startPostSubmitWait()
+        return
+      }
+
+      if (!this.hasQueueItem(item.id)) {
+        await this.cleanupCancelledInsert(item, resyncEditorBeforeInsert)
         return
       }
 
@@ -539,12 +585,25 @@ export class QueueDispatcher {
   }
 
   /**
-   * 强行发送队列中指定条目（插队），保持原位：成功移除并等待回复，失败原位标 failed。
+   * 强行发送队列中指定条目（插队）：
+   * - AI 正在生成或调度器忙碌时，直接将该项置顶为下一条优先发送，不强撞宿主发送按钮也不冻结队列；
+   * - AI 空闲时立即插入并提交：成功移除并等待回复，失败原位标 failed。
    */
   async forceSendItem(itemId: string, submitShortcut?: "enter" | "ctrlEnter"): Promise<boolean> {
-    if (this.isDispatching) return false
-
     const store = useQueueStore.getState()
+    if (this.adapter.isGenerating() || this.isBusy()) {
+      const pendingItem = store.items.find(
+        (entry) => entry.id === itemId && entry.status === "pending",
+      )
+      if (!pendingItem) return false
+      store.moveToFront(itemId)
+      if (!this.isRunning()) {
+        this.start()
+      }
+      showToast(t("queueMovedToFront"), 2000)
+      return true
+    }
+
     const item = store.items.find((entry) => entry.id === itemId)
     if (!item) return false
 
@@ -564,6 +623,10 @@ export class QueueDispatcher {
       )
       const insertResult = await this.insertWithSnapshot(contentToSend)
       editorBeforeInsert = insertResult.editorBeforeInsert
+      if (!this.hasQueueItem(item.id)) {
+        await this.cleanupCancelledInsert(item, editorBeforeInsert)
+        return false
+      }
       if (!insertResult.ok) {
         this.markItemFailed(item.id, "强行发送插入失败", editorBeforeInsert)
         return false
@@ -574,6 +637,11 @@ export class QueueDispatcher {
         this.completeItem(item.id)
         this.startPostSubmitWait(true)
         return true
+      }
+
+      if (!this.hasQueueItem(item.id)) {
+        await this.cleanupCancelledInsert(item, editorBeforeInsert)
+        return false
       }
 
       this.markItemFailed(item.id, "强行发送提交失败", editorBeforeInsert)

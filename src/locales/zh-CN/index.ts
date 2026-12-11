@@ -1917,6 +1917,8 @@ export const zhCN = {
   queueItemFailed: "发送失败，请重试或移除",
   queueRetry: "重试",
   queueForceSend: "强制发送",
+  queueMoveToFront: "优先发送",
+  queueMovedToFront: "已设为下一条优先发送",
   queueBatchImport: "批量加入",
   queueBatchImportTitle: "批量加入队列",
   queueBatchImportDesc: "粘贴多条提示词后，按所选规则拆分并加入队列。",

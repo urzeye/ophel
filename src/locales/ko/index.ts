@@ -1982,6 +1982,8 @@ export const ko = {
   queueItemFailed: "전송에 실패했습니다. 재시도하거나 삭제하세요.",
   queueRetry: "재시도",
   queueForceSend: "강제 전송",
+  queueMoveToFront: "다음에 전송",
+  queueMovedToFront: "다음에 전송하도록 설정했습니다",
   queueBatchImport: "일괄 추가",
   queueBatchImportTitle: "대기열에 일괄 추가",
   queueBatchImportDesc: "여러 프롬프트를 붙여넣고 선택한 규칙으로 나눈 뒤 대기열에 추가합니다.",

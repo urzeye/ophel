@@ -1997,6 +1997,8 @@ export const ru = {
   queueItemFailed: "Не удалось отправить. Повторите попытку или удалите.",
   queueRetry: "Повторить",
   queueForceSend: "Принудительная отправка",
+  queueMoveToFront: "Отправить следующим",
+  queueMovedToFront: "Будет отправлено следующим",
   queueBatchImport: "Массовое добавление",
   queueBatchImportTitle: "Массово добавить в очередь",
   queueBatchImportDesc:

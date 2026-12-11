@@ -107,6 +107,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   const displayItems = items.filter(
     (i) => i.status === "pending" || i.status === "sending" || i.status === "failed",
   )
+  const firstPendingItemId = displayItems.find((i) => i.status === "pending")?.id ?? null
   const pendingCount = items.filter((i) => i.status === "pending").length
   const activeCount = displayItems.length
   const displayCount = displayItems.length
@@ -322,11 +323,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   // ==================== 生成状态监控 ====================
 
   useEffect(() => {
+    setIsGenerating(adapter.isGenerating())
     const intervalId = setInterval(() => {
       setIsGenerating(adapter.isGenerating())
     }, 1000)
     return () => clearInterval(intervalId)
-  }, [adapter])
+  }, [adapter, isExpanded])
 
   // ==================== 自定义快捷键 ====================
 
@@ -625,9 +627,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   const handleForceSend = useCallback(
     async (item: QueueItem) => {
+      const generatingNow = adapter.isGenerating()
+      setIsGenerating(generatingNow)
       await dispatcher.forceSendItem(item.id, submitShortcut)
+      setIsGenerating(adapter.isGenerating())
     },
-    [dispatcher, submitShortcut],
+    [adapter, dispatcher, submitShortcut],
   )
 
   const handleRetryItem = useCallback(
@@ -1009,9 +1014,15 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
                           target.style.height = "0px"
                           target.style.height = Math.min(target.scrollHeight, 120) + "px"
                         }}
-                        onKeyDown={(e) => {
+                        onKeyDownCapture={(e) => {
                           if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                          if (e.key === "Enter" && !e.shiftKey) {
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.ctrlKey &&
+                            !e.metaKey &&
+                            !e.altKey
+                          ) {
                             e.preventDefault()
                             handleEditSave(item.id)
                           }
@@ -1112,27 +1123,31 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
                             </button>
                           </Tooltip>
                         )}
-                        {item.status === "pending" && (
-                          <Tooltip content={t("queueForceSend")}>
-                            <button
-                              className="gh-queue-item-force-send"
-                              aria-label={t("queueForceSend")}
-                              onClick={() => handleForceSend(item)}>
-                              <svg
-                                viewBox="0 0 24 24"
-                                width="14"
-                                height="14"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round">
-                                <line x1="12" y1="19" x2="12" y2="5"></line>
-                                <polyline points="5 12 12 5 19 12"></polyline>
-                              </svg>
-                            </button>
-                          </Tooltip>
-                        )}
+                        {item.status === "pending" &&
+                          (!isGenerating || item.id !== firstPendingItemId) && (
+                            <Tooltip
+                              content={isGenerating ? t("queueMoveToFront") : t("queueForceSend")}>
+                              <button
+                                className="gh-queue-item-force-send"
+                                aria-label={
+                                  isGenerating ? t("queueMoveToFront") : t("queueForceSend")
+                                }
+                                onClick={() => handleForceSend(item)}>
+                                <svg
+                                  viewBox="0 0 24 24"
+                                  width="14"
+                                  height="14"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round">
+                                  <line x1="12" y1="19" x2="12" y2="5"></line>
+                                  <polyline points="5 12 12 5 19 12"></polyline>
+                                </svg>
+                              </button>
+                            </Tooltip>
+                          )}
                         <Tooltip content={t("queueRemove")}>
                           <button
                             className="gh-queue-item-remove"

@@ -2012,6 +2012,8 @@ Gib den Code und eine Zusammenfassung der Verbesserungen aus.`,
   queueItemFailed: "Senden fehlgeschlagen. Erneut versuchen oder entfernen.",
   queueRetry: "Erneut versuchen",
   queueForceSend: "Senden erzwingen",
+  queueMoveToFront: "Als Nächstes senden",
+  queueMovedToFront: "Wird als Nächstes gesendet",
   queueBatchImport: "Stapelweise hinzufügen",
   queueBatchImportTitle: "Stapelweise zur Warteschlange hinzufügen",
   queueBatchImportDesc:

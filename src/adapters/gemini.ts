@@ -2506,10 +2506,20 @@ export class GeminiAdapter extends SiteAdapter {
     // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回
     if (this.isGenerating()) return null
 
-    const editorScope =
-      editor?.closest(".input-area-container, input-container") || editor?.closest("form") || null
+    const scopes: ParentNode[] = []
+    for (const candidateScope of [
+      editor?.closest(".input-area-container"),
+      editor?.closest("input-container"),
+      editor?.closest("form"),
+    ]) {
+      if (candidateScope && !scopes.includes(candidateScope)) {
+        scopes.push(candidateScope)
+      }
+    }
     // 存在输入区容器时仅在容器内查找，绝不逃逸到全局 document 扫宽泛选择器
-    const scopes: ParentNode[] = editorScope ? [editorScope] : [document]
+    if (scopes.length === 0) {
+      scopes.push(document)
+    }
 
     const seen = new Set<HTMLElement>()
     let firstVisibleFallback: HTMLElement | null = null
@@ -2691,22 +2701,40 @@ export class GeminiAdapter extends SiteAdapter {
 
   clearTextarea(): void {
     this.editorOperationId++
-    if (!this.textarea) return
-    if (!this.textarea.isConnected) {
+    const editor = this.getTextareaElement()
+    if (!editor) return
+    if (!editor.isConnected) {
       this.textarea = null
       return
     }
 
-    this.textarea.focus()
-    if (
-      document.activeElement !== this.textarea &&
-      !this.textarea.contains(document.activeElement)
-    ) {
+    editor.focus()
+    if (document.activeElement === editor || editor.contains(document.activeElement)) {
+      try {
+        this.selectEditorContents(editor)
+        document.execCommand("delete", false, undefined)
+      } catch {
+        // execCommand 不可用时走下方 Quill DOM 清空兜底
+      }
+    }
+
+    if (this.hasExpectedEditorContent(editor, "")) {
       return
     }
 
-    document.execCommand("selectAll", false, undefined)
-    document.execCommand("delete", false, undefined)
+    editor.textContent = ""
+    const paragraph = document.createElement("p")
+    paragraph.appendChild(document.createElement("br"))
+    editor.appendChild(paragraph)
+    editor.classList.add("ql-blank")
+    editor.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        inputType: "deleteContentBackward",
+        data: null,
+      }),
+    )
+    editor.dispatchEvent(new Event("change", { bubbles: true }))
   }
 
   // ==================== 滚动容器 ====================

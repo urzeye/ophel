@@ -2021,6 +2021,8 @@ Donnez le code puis un résumé des améliorations.`,
   queueItemFailed: "Échec de l'envoi. Réessayez ou supprimez pour continuer.",
   queueRetry: "Réessayer",
   queueForceSend: "Forcer l'envoi",
+  queueMoveToFront: "Envoyer ensuite",
+  queueMovedToFront: "Sera envoyé ensuite",
   queueBatchImport: "Ajout en lot",
   queueBatchImportTitle: "Ajouter à la file en lot",
   queueBatchImportDesc:

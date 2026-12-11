@@ -2061,6 +2061,8 @@ export const it = {
   queueItemFailed: "Invio non riuscito. Riprova o rimuovi per continuare.",
   queueRetry: "Riprova",
   queueForceSend: "Forza l'invio",
+  queueMoveToFront: "Invia per primo",
+  queueMovedToFront: "Verrà inviato per primo",
   queueBatchImport: "Aggiunta batch",
   queueBatchImportTitle: "Aggiungi batch alla coda",
   queueBatchImportDesc:
