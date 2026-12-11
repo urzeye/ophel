@@ -17,7 +17,12 @@ import {
   PromptQueueIcon,
   VariableIcon,
 } from "~components/icons"
-import { DialogOverlay, Tooltip } from "~components/ui"
+import {
+  CountdownUndoNotice,
+  DEFAULT_UNDO_DURATION_MS,
+  DialogOverlay,
+  Tooltip,
+} from "~components/ui"
 import {
   extractVariables,
   replaceVariables,
@@ -29,7 +34,7 @@ import { appendQuickQuoteMarker, stripQuickQuoteMarkers } from "~core/quick-quot
 import { usePromptsStore } from "~stores/prompts-store"
 import { useSettingsStore } from "~stores/settings-store"
 import type { QueueItem } from "~stores/queue-store"
-import { useQueueItems, useQueueStore } from "~stores/queue-store"
+import { useQueueItems, useQueueStore, useQueueUndoBatch } from "~stores/queue-store"
 import {
   attachEditableKeyboardFocusGuard,
   OPHEL_INTERACTION_LAYER_SELECTOR,
@@ -83,6 +88,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   } | null>(null)
 
   const items = useQueueItems()
+  const undoBatch = useQueueUndoBatch()
   const store = useQueueStore()
   const prompts = usePromptsStore((state) => state.prompts)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -575,12 +581,9 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     // isPageModalOpen 恢复为 false 时 textarea 是全新节点,必须重新挂监听
   }, [isExpanded, isPageModalOpen, submitShortcut, handleSubmit])
 
-  const handleRemoveItem = useCallback(
-    (id: string) => {
-      store.remove(id)
-    },
-    [store],
-  )
+  const handleRemoveItem = useCallback((id: string) => {
+    useQueueStore.getState().removeWithUndo(id)
+  }, [])
 
   const handleForceSend = useCallback(
     async (item: QueueItem) => {
@@ -599,8 +602,34 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   )
 
   const handleClearAll = useCallback(() => {
-    store.clear()
-  }, [store])
+    setEditingItemId(null)
+    useQueueStore.getState().clearWithUndo()
+  }, [])
+
+  const handleUndoRemove = useCallback(() => {
+    const restoredCount = useQueueStore.getState().undoRemove()
+    if (restoredCount === 0) return
+    if (!dispatcher.isRunning()) {
+      dispatcher.start()
+    }
+    showToast(t("queueUndoRestored", { count: restoredCount }))
+  }, [dispatcher])
+
+  const handleExpireUndo = useCallback((revision: number) => {
+    useQueueStore.getState().expireUndo(revision)
+  }, [])
+
+  useEffect(() => {
+    if (!isExpanded) {
+      useQueueStore.getState().clearUndo()
+    }
+  }, [isExpanded])
+
+  useEffect(() => {
+    return () => {
+      useQueueStore.getState().clearUndo()
+    }
+  }, [])
 
   const resetBatchImportState = useCallback(() => {
     setBatchInputValue("")
@@ -884,6 +913,22 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
               </Tooltip>
             </div>
           </div>
+
+          {/* 撤销提示条 */}
+          {undoBatch && (
+            <CountdownUndoNotice
+              key={undoBatch.revision}
+              className="gh-queue-undo-notice"
+              message={t(undoBatch.kind === "clear" ? "queueUndoCleared" : "queueUndoRemoved", {
+                count: undoBatch.entries.length,
+              })}
+              actionLabel={t("conversationsCleanupUndo")}
+              hint={t("conversationsCleanupUndoHint", { seconds: DEFAULT_UNDO_DURATION_MS / 1000 })}
+              paused={isBatchDialogOpen}
+              onUndo={handleUndoRemove}
+              onExpire={() => handleExpireUndo(undoBatch.revision)}
+            />
+          )}
 
           {/* 队列列表 */}
           <div className="gh-queue-list">
