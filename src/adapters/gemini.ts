@@ -17,6 +17,7 @@ import {
 import { platform } from "~platform"
 import { geminiNativeThemeCss } from "~styles/native-theme-adapters/gemini"
 import { DOMToolkit } from "~utils/dom-toolkit"
+import { getEditorText } from "~utils/editor-text"
 import {
   CONVERSATION_LIST_READY_TIMEOUT_MS,
   loadConversationList,
@@ -2462,14 +2463,149 @@ export class GeminiAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
+  private isGeminiStopButtonElement(element: Element): boolean {
+    if (element.matches(".stop") || element.closest(".stop")) return true
+    return Boolean(
+      element.querySelector('mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"]'),
+    )
+  }
+
+  private isGeminiControlVisible(element: HTMLElement): boolean {
+    if (!element.isConnected) return false
+    if (element.closest(".gh-main-panel, .gh-queue-panel, .gh-dialog-overlay")) return false
+
+    if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+      return element.offsetParent !== null
+    }
+
+    const style = window.getComputedStyle(element)
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse" ||
+      parseFloat(style.opacity || "1") <= 0
+    ) {
+      return false
+    }
+
+    // Angular 动画常把外层 send-button-container 置为 opacity: 0 或隐藏，顺带校验容器可见性
+    const sendContainer = element.closest<HTMLElement>(
+      '[data-test-id="send-button-container"], .send-button-container',
+    )
+    if (sendContainer && sendContainer !== element) {
+      const containerStyle = window.getComputedStyle(sendContainer)
+      if (
+        containerStyle.display === "none" ||
+        containerStyle.visibility === "hidden" ||
+        containerStyle.visibility === "collapse" ||
+        parseFloat(containerStyle.opacity || "1") <= 0
+      ) {
+        return false
+      }
+    }
+
+    if (typeof element.getBoundingClientRect !== "function") {
+      return element.offsetParent !== null
+    }
+
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+
+  isSubmitButtonDisabled(button: HTMLElement): boolean {
+    if (super.isSubmitButtonDisabled(button)) return true
+
+    const host = button.closest("gem-icon-button")
+    if (!host) return false
+    return (
+      host.hasAttribute("disabled") ||
+      host.getAttribute("aria-disabled") === "true" ||
+      host.matches(".gem-button-disabled, .gem-icon-button-disabled")
+    )
+  }
+
+  findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
+    // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回
+    if (this.isGenerating()) return null
+
+    const scopes: ParentNode[] = []
+    const editorScope = editor?.closest(".input-area-container, input-container, form")
+    if (editorScope) {
+      scopes.push(editorScope)
+    }
+    scopes.push(document)
+
+    const seen = new Set<HTMLElement>()
+    let firstVisibleFallback: HTMLElement | null = null
+
+    for (const scope of scopes) {
+      for (const selector of this.getSubmitButtonSelectors()) {
+        let matched: NodeListOf<Element>
+        try {
+          matched = scope.querySelectorAll(selector)
+        } catch {
+          continue
+        }
+
+        for (const node of Array.from(matched)) {
+          // 优先命中真实 <button>，避免点到 <gem-icon-button> 或 div[data-test-id="send-button-container"] 外壳
+          const candidate =
+            node.tagName.toUpperCase() === "BUTTON" ? node : node.querySelector("button") || node
+          if (!(candidate instanceof HTMLElement) || seen.has(candidate)) continue
+          seen.add(candidate)
+
+          if (this.isGeminiStopButtonElement(candidate)) continue
+          if (!this.isGeminiControlVisible(candidate)) continue
+
+          if (!this.isSubmitButtonDisabled(candidate)) {
+            return candidate
+          }
+
+          if (!firstVisibleFallback) {
+            firstVisibleFallback = candidate
+          }
+        }
+      }
+    }
+
+    return firstVisibleFallback
+  }
+
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (element.closest(".gh-main-panel, .gh-queue-panel, .gh-dialog-overlay")) return false
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }
 
+  private hasExpectedEditorContent(editor: HTMLElement, content: string): boolean {
+    const expected = content.replace(/[\u200B\u200C\u200D\uFEFF]/g, "").trim()
+    const actual = getEditorText(editor)
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+      .trim()
+
+    if (!expected) return actual.length === 0
+    if (!actual) return false
+
+    const normalizedActual = actual.replace(/\s+/g, " ")
+    const normalizedExpected = expected.replace(/\s+/g, " ")
+    if (normalizedActual === normalizedExpected) return true
+
+    // Quill 多行段落（<p>）在 textContent 读回时会丢失段间换行，补做去空白精确比对
+    return normalizedActual.replace(/ /g, "") === normalizedExpected.replace(/ /g, "")
+  }
+
+  private selectEditorContents(editor: HTMLElement): void {
+    const selection = window.getSelection()
+    if (!selection) return
+
+    const range = document.createRange()
+    range.selectNodeContents(editor)
+    selection.removeAllRanges()
+    selection.addRange(range)
+  }
+
   insertPrompt(content: string): boolean {
-    const editor = this.textarea
+    const editor = this.getTextareaElement()
     if (!editor) return false
 
     if (!editor.isConnected) {
@@ -2483,16 +2619,63 @@ export class GeminiAdapter extends SiteAdapter {
       return false
     }
 
+    // 第 1 步：显式将选区落在编辑框内再用 execCommand("insertText")，避免空选区或跨弹窗失焦导致写入偏移
     try {
-      document.execCommand("selectAll", false, undefined)
+      this.selectEditorContents(editor)
       const success = document.execCommand("insertText", false, content)
-      if (!success) throw new Error("execCommand returned false")
+      if (success && this.hasExpectedEditorContent(editor, content)) {
+        return true
+      }
     } catch {
-      editor.textContent = content
-      editor.dispatchEvent(new Event("input", { bubbles: true }))
-      editor.dispatchEvent(new Event("change", { bubbles: true }))
+      // execCommand 不可用时进入降级分支
     }
-    return true
+
+    // 第 2 步：合成 paste 事件（Quill 原生支持纯文本粘贴并同步 Angular has-input 状态）
+    try {
+      editor.focus()
+      this.selectEditorContents(editor)
+      const dataTransfer = new DataTransfer()
+      dataTransfer.setData("text/plain", content)
+      const pasteEvent = new ClipboardEvent("paste", {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dataTransfer,
+      })
+      editor.dispatchEvent(pasteEvent)
+      if (this.hasExpectedEditorContent(editor, content)) {
+        editor.dispatchEvent(new Event("input", { bubbles: true }))
+        return true
+      }
+    } catch {
+      // ClipboardEvent / DataTransfer 不可用时继续兜底
+    }
+
+    // 第 3 步：按 Quill 段落结构回退写入 DOM，并触发 input/change 事件
+    const lines = content.replace(/\r\n?/g, "\n").split("\n")
+    editor.textContent = ""
+    const fragment = document.createDocumentFragment()
+    for (const line of lines) {
+      const paragraph = document.createElement("p")
+      if (line.length > 0) {
+        paragraph.textContent = line
+      } else {
+        paragraph.appendChild(document.createElement("br"))
+      }
+      fragment.appendChild(paragraph)
+    }
+    editor.appendChild(fragment)
+    if (content.length > 0) {
+      editor.classList.remove("ql-blank")
+    }
+    editor.dispatchEvent(
+      new InputEvent("input", {
+        bubbles: true,
+        inputType: "insertText",
+        data: content,
+      }),
+    )
+    editor.dispatchEvent(new Event("change", { bubbles: true }))
+    return this.hasExpectedEditorContent(editor, content)
   }
 
   clearTextarea(): void {
@@ -6177,8 +6360,15 @@ export class GeminiAdapter extends SiteAdapter {
 
   isGenerating(): boolean {
     return this.config.generating.existsSelectors.some((selector) => {
-      const element = document.querySelector(selector)
-      return element instanceof HTMLElement && element.offsetParent !== null
+      let matches: NodeListOf<Element>
+      try {
+        matches = document.querySelectorAll(selector)
+      } catch {
+        return false
+      }
+      return Array.from(matches).some(
+        (element) => element instanceof HTMLElement && this.isGeminiControlVisible(element),
+      )
     })
   }
 

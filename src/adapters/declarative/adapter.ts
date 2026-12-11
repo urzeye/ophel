@@ -452,16 +452,6 @@ export class DeclarativeAdapter extends SiteAdapter {
     }
   }
 
-  private isSubmitButtonDisabled(element: HTMLElement): boolean {
-    const disableableElement = element as HTMLElement & { disabled?: boolean }
-    return (
-      disableableElement.disabled === true ||
-      element.hasAttribute("disabled") ||
-      element.getAttribute("aria-disabled") === "true" ||
-      element.getAttribute("data-disabled") === "true"
-    )
-  }
-
   private isConfiguredElementVisible(element: Element): boolean {
     if (!element.isConnected) return false
     if (element.closest(".gh-main-panel, .gh-queue-panel")) return false

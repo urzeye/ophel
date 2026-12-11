@@ -165,14 +165,7 @@ export class PromptManager {
 
   private isElementDisabled(element: HTMLElement | null): boolean {
     if (!element) return true
-
-    if (element instanceof HTMLButtonElement && element.disabled) return true
-    if (element.hasAttribute("disabled")) return true
-
-    const ariaDisabled = element.getAttribute("aria-disabled")
-    if (ariaDisabled === "true") return true
-
-    return element.getAttribute("data-disabled") === "true"
+    return this.adapter.isSubmitButtonDisabled(element)
   }
 
   private isElementVisible(element: HTMLElement | null): boolean {
@@ -248,10 +241,12 @@ export class PromptManager {
     }
 
     const editorRect = editor.getBoundingClientRect()
-    let bestButton = candidates[0]
+    const enabledCandidates = candidates.filter((button) => !this.isElementDisabled(button))
+    const pool = enabledCandidates.length > 0 ? enabledCandidates : candidates
+    let bestButton = pool[0]
     let bestDistance = Number.POSITIVE_INFINITY
 
-    for (const button of candidates) {
+    for (const button of pool) {
       const distance = this.getRectDistance(editorRect, button.getBoundingClientRect())
       if (distance < bestDistance) {
         bestDistance = distance
@@ -487,8 +482,9 @@ export class PromptManager {
 
       let submitButton = initialButton
       if (initialButtonWasDisabled) {
-        // 如果按钮完全不存在（null），使用更长超时等待 UI 切换（如语音→发送）
-        const waitTimeout = initialButton === null ? 2000 : 500
+        // 如果按钮完全不存在（null），使用更长超时等待 UI 切换（如语音→发送）；
+        // 按钮已存在但暂不可用时，为长对话下框架异步启用发送按钮留出充足窗口
+        const waitTimeout = initialButton === null ? 2000 : 1200
         const enabledButton = await this.waitForEnabledSubmitButton(
           submitSelectors,
           editor,

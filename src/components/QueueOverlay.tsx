@@ -88,6 +88,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const batchTextareaRef = useRef<HTMLTextAreaElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const isBatchSubmittingRef = useRef(false)
+  const batchProcessTimerRef = useRef<number | null>(null)
 
   const pendingCount = items.filter((i) => i.status === "pending").length
   const activeCount = items.filter((i) => i.status === "pending" || i.status === "sending").length
@@ -626,29 +628,53 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     )
   }, [])
 
+  useEffect(() => {
+    return () => {
+      if (batchProcessTimerRef.current !== null) {
+        window.clearTimeout(batchProcessTimerRef.current)
+        batchProcessTimerRef.current = null
+      }
+    }
+  }, [])
+
   const enqueueBatchItems = useCallback(
-    async (batchItems: string[]) => {
-      const importedItems = store.enqueueMany(batchItems)
-      if (importedItems.length === 0) {
-        showToast(t("queueBatchImportEmpty"), 2500)
-        return
-      }
+    (batchItems: string[]) => {
+      if (isBatchSubmittingRef.current) return
+      isBatchSubmittingRef.current = true
 
-      if (!dispatcher.isRunning()) {
-        dispatcher.start()
-      }
+      try {
+        const importedItems = store.enqueueMany(batchItems)
+        if (importedItems.length === 0) {
+          showToast(t("queueBatchImportEmpty"), 2500)
+          return
+        }
 
-      if (!adapter.isGenerating()) {
-        await dispatcher.processNextNow()
-      }
+        if (!dispatcher.isRunning()) {
+          dispatcher.start()
+        }
 
-      showToast(t("queueBatchImportSuccess", { count: String(importedItems.length) }), 2500)
-      resetBatchImportState()
+        showToast(t("queueBatchImportSuccess", { count: String(importedItems.length) }), 2500)
+        resetBatchImportState()
+
+        // 先关闭批量弹窗，等 DialogOverlay 完成卸载和焦点恢复后再触发首条发送，
+        // 避免弹窗关闭抢回焦点干扰输入框写入，或确认期间弹窗迟迟不关导致重复点击。
+        if (batchProcessTimerRef.current !== null) {
+          window.clearTimeout(batchProcessTimerRef.current)
+        }
+        batchProcessTimerRef.current = window.setTimeout(() => {
+          batchProcessTimerRef.current = null
+          if (!adapter.isGenerating()) {
+            void dispatcher.processNextNow()
+          }
+        }, 50)
+      } finally {
+        isBatchSubmittingRef.current = false
+      }
     },
     [adapter, dispatcher, resetBatchImportState, store],
   )
 
-  const handleBatchImportConfirm = useCallback(async () => {
+  const handleBatchImportConfirm = useCallback(() => {
     if (isDelimiterMissing) {
       showToast(t("queueBatchDelimiterRequired"), 2500)
       return
@@ -669,7 +695,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       return
     }
 
-    await enqueueBatchItems(batchPreviewItems)
+    enqueueBatchItems(batchPreviewItems)
   }, [
     batchPreviewItems,
     batchSource,
@@ -679,7 +705,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   ])
 
   const handleVariableFillConfirm = useCallback(
-    async (values: Record<string, string>) => {
+    (values: Record<string, string>) => {
       if (!variableFill) return
 
       const [current, ...rest] = variableFill.queue
@@ -700,7 +726,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       const filledItems = selectedLibraryPrompts.flatMap((prompt) =>
         toBatchItems(contents[prompt.id] ?? prompt.content, libraryMode),
       )
-      await enqueueBatchItems(filledItems)
+      enqueueBatchItems(filledItems)
     },
     [enqueueBatchItems, libraryMode, selectedLibraryPrompts, variableFill],
   )
@@ -1314,7 +1340,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
             </button>
             <button
               className="gh-dialog-btn gh-dialog-btn-primary"
-              onClick={() => void handleBatchImportConfirm()}
+              onClick={handleBatchImportConfirm}
               disabled={batchPreviewItems.length === 0 || isDelimiterMissing}>
               {t("queueBatchImportAction")}
             </button>
@@ -1327,7 +1353,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
           key={variableFill.queue[0].id}
           variables={extractVariables(variableFill.queue[0].content)}
           subtitle={variableFill.queue[0].title}
-          onConfirm={(values) => void handleVariableFillConfirm(values)}
+          onConfirm={handleVariableFillConfirm}
           onCancel={handleVariableFillCancel}
         />
       )}
