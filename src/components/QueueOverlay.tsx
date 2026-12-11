@@ -257,11 +257,15 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     // 将稳定的 left 的坐标转换为相应的 right 属性，以满足接口定义
     const finalRight = window.innerWidth - (leftPos + overlayWidth)
 
-    setPosition({
-      bottom: bottomPos,
-      right: finalRight,
-      width: overlayWidth,
-    })
+    setPosition((prev) =>
+      prev && prev.bottom === bottomPos && prev.right === finalRight && prev.width === overlayWidth
+        ? prev
+        : {
+            bottom: bottomPos,
+            right: finalRight,
+            width: overlayWidth,
+          },
+    )
   }, [adapter, findInputContainer])
 
   // ResizeObserver 精准监听输入框位置/大小变化
@@ -467,6 +471,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     return () => window.clearTimeout(timeoutId)
   }, [batchSource, isBatchDialogOpen, isPageModalOpen])
 
+  const hasPosition = position !== null
+
   useEffect(() => {
     const panel = panelRef.current
     if (!panel) {
@@ -475,8 +481,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
     // 队列输入依赖本地 Enter / Escape 逻辑，改为冒泡阶段拦截以避免吞掉自身键盘处理。
     return attachEditableKeyboardFocusGuard(panel, { capture: false })
-    // 依赖 isPageModalOpen:恢复显示时 panel 是全新节点,必须重新挂监听
-  }, [isExpanded, isPageModalOpen, position])
+    // 依赖 isPageModalOpen / hasPosition：隐藏后恢复显示时 panel 是全新节点，必须重新挂监听
+  }, [isExpanded, isPageModalOpen, hasPosition])
 
   // 点击外部关闭
   useEffect(() => {
@@ -569,14 +575,18 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     if (!textarea || !isExpanded) return
 
     const handleKeyDownCapture = (e: KeyboardEvent) => {
+      // 中文/日文等 IME 组词阶段按 Enter/Escape 应交由输入法处理，避免误提交或关闭浮层
+      if (e.isComposing || e.keyCode === 229) return
+
       if (e.key === "Enter" && !e.shiftKey) {
-        // 根据 submitShortcut 设置判断是否应该发送
+        // 根据 submitShortcut 设置判断是否应该发送（与 App.tsx 一致，忽略 Meta/Alt 组合键）
         const needsModifier = submitShortcut === "ctrlEnter"
-        const hasModifier = e.ctrlKey
+        const hasCtrlOnly = e.ctrlKey && !e.metaKey && !e.altKey
+        const hasNoModifier = !e.ctrlKey && !e.metaKey && !e.altKey
 
         // submitShortcut 为 "enter" 时：仅 Enter 发送，Ctrl+Enter 换行
         // submitShortcut 为 "ctrlEnter" 时：仅 Ctrl+Enter 发送，Enter 换行
-        const shouldSubmit = needsModifier ? hasModifier : !hasModifier
+        const shouldSubmit = needsModifier ? hasCtrlOnly : hasNoModifier
 
         if (shouldSubmit) {
           e.preventDefault()
@@ -597,8 +607,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     return () => {
       textarea.removeEventListener("keydown", handleKeyDownCapture, true)
     }
-    // isPageModalOpen 恢复为 false 时 textarea 是全新节点,必须重新挂监听
-  }, [isExpanded, isPageModalOpen, submitShortcut, handleSubmit])
+    // isPageModalOpen / hasPosition 变化导致 portal 重挂时 textarea 是全新节点，必须重新挂监听
+  }, [isExpanded, isPageModalOpen, hasPosition, submitShortcut, handleSubmit])
 
   const handleRemoveItem = useCallback(
     (id: string) => {
@@ -652,6 +662,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   }, [])
 
   useEffect(() => {
+    if (!isBatchDialogOpen) {
+      isBatchSubmittingRef.current = false
+    }
+  }, [isBatchDialogOpen])
+
+  useEffect(() => {
     return () => {
       if (batchProcessTimerRef.current !== null) {
         window.clearTimeout(batchProcessTimerRef.current)
@@ -665,8 +681,9 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       if (isBatchSubmittingRef.current) return
       isBatchSubmittingRef.current = true
 
+      let didCloseDialog = false
       try {
-        const importedItems = store.enqueueMany(batchItems)
+        const importedItems = useQueueStore.getState().enqueueMany(batchItems)
         if (importedItems.length === 0) {
           showToast(t("queueBatchImportEmpty"), 2500)
           return
@@ -678,6 +695,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
         showToast(t("queueBatchImportSuccess", { count: String(importedItems.length) }), 2500)
         resetBatchImportState()
+        didCloseDialog = true
 
         // 先关闭批量弹窗，等 DialogOverlay 完成卸载和焦点恢复后再触发首条发送，
         // 避免弹窗关闭抢回焦点干扰输入框写入，或确认期间弹窗迟迟不关导致重复点击。
@@ -691,13 +709,19 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
           }
         }, 50)
       } finally {
-        isBatchSubmittingRef.current = false
+        // 导入成功时保持提交锁直到 React 提交关闭弹窗（isBatchDialogOpen -> false），
+        // 防止同帧双击确认按钮重复批量入队；空列表或异常时立即释放锁以便重试。
+        if (!didCloseDialog) {
+          isBatchSubmittingRef.current = false
+        }
       }
     },
-    [adapter, dispatcher, resetBatchImportState, store],
+    [adapter, dispatcher, resetBatchImportState],
   )
 
   const handleBatchImportConfirm = useCallback(() => {
+    if (isBatchSubmittingRef.current) return
+
     if (isDelimiterMissing) {
       showToast(t("queueBatchDelimiterRequired"), 2500)
       return
@@ -729,7 +753,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   const handleVariableFillConfirm = useCallback(
     (values: Record<string, string>) => {
-      if (!variableFill) return
+      if (!variableFill || isBatchSubmittingRef.current) return
 
       const [current, ...rest] = variableFill.queue
       const filledContent = replaceVariables(current.content, values)
@@ -794,8 +818,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   useEffect(() => {
     adjustTextareaHeight()
-    // isPageModalOpen 恢复为 false 时 textarea 是全新节点,内联高度丢失,需要重算
-  }, [inputValue, isPageModalOpen, adjustTextareaHeight])
+    // 展开、弹窗关闭或输入框重定位重挂时 textarea 是全新节点，内联高度丢失，需要重算
+  }, [inputValue, isExpanded, isPageModalOpen, hasPosition, adjustTextareaHeight])
 
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -938,6 +962,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
                           target.style.height = Math.min(target.scrollHeight, 120) + "px"
                         }}
                         onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
                           if (e.key === "Enter" && !e.shiftKey) {
                             e.preventDefault()
                             handleEditSave(item.id)

@@ -599,6 +599,8 @@ export class QueueDispatcher {
    * - 否则放回 pending 并尝试立即派发。
    */
   async retryItem(itemId: string): Promise<boolean> {
+    if (this.isDispatching) return false
+
     const store = useQueueStore.getState()
     const item = store.items.find((entry) => entry.id === itemId && entry.status === "failed")
     if (!item) return false
@@ -614,25 +616,32 @@ export class QueueDispatcher {
 
     if (this.isItemContentInEditor(item)) {
       store.updateStatus(item.id, "sending")
-      if (
-        !store.isPaused &&
-        !this.isDispatching &&
-        !this.postSubmitWaitPromise &&
-        !this.adapter.isGenerating()
-      ) {
+      if (!store.isPaused && !this.postSubmitWaitPromise && !this.adapter.isGenerating()) {
         this.idleCount = this.IDLE_THRESHOLD - 1
         await this.recoverSendingItem({ ...item, status: "sending" })
       }
       return true
     }
 
-    if (staleFailedSnapshot && !this.isDispatching && this.isTextInEditor(staleFailedSnapshot)) {
-      await this.promptManager.clearEditor()
+    // 先同步离开 failed 状态，并在 clearEditor() 期间持有 isDispatching 互斥锁，
+    // 避免同帧双击 Retry 绕过清理并发派发，或恢复后把已进入 sending 的条目写回 pending。
+    store.updateStatus(item.id, "pending")
+    if (staleFailedSnapshot && this.isTextInEditor(staleFailedSnapshot)) {
+      this.isDispatching = true
+      try {
+        await this.promptManager.clearEditor()
+      } finally {
+        this.isDispatching = false
+      }
     }
 
-    store.updateStatus(item.id, "pending")
+    const latestState = useQueueStore.getState()
+    const stillPending = latestState.items.some(
+      (entry) => entry.id === item.id && entry.status === "pending",
+    )
     if (
-      !store.isPaused &&
+      stillPending &&
+      !latestState.isPaused &&
       !this.isDispatching &&
       !this.postSubmitWaitPromise &&
       !this.adapter.isGenerating()
