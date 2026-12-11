@@ -19,6 +19,7 @@ import {
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
 import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import { isApiOutlineStale } from "~utils/outline-api-source"
 import { hashOutlineText, stripMarkdownInline } from "~utils/outline-heading-cache"
 import { hashTextForCache } from "~utils/text-hash"
 
@@ -192,6 +193,7 @@ const CHATGPT_API_EXPORT_MAX_PAGES = 50
 // conversations 接口大纲：翻页上限、拉取最小间隔与解析失败熔断次数
 const CHATGPT_API_OUTLINE_MAX_PAGES = 20
 const CHATGPT_API_OUTLINE_MIN_INTERVAL_MS = 60_000
+const CHATGPT_API_OUTLINE_BRANCH_BACKOFF_MS = 5_000
 const CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT = 3
 // 接口回填条目跳转：每次滚动后等待虚拟列表重挂载的时长与最大尝试次数
 const CHATGPT_API_OUTLINE_PROBE_SETTLE_MS = 220
@@ -2198,7 +2200,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       num_turns: String(CHATGPT_API_PAGE_TURNS),
       include_has_versions: "true",
     })
-    if (cursor) params.set("cursor", cursor)
+    if (cursor) params.set("before", cursor)
     return `${window.location.origin}/backend-api/conversations/${encodeURIComponent(cid)}?${params}`
   }
 
@@ -3191,7 +3193,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const container = this.getOutlineExtractionContainer()
     if (!container) return outline
 
-    this.maybeRefreshApiOutline()
+    this.maybeRefreshApiOutline(container)
 
     // 辅助函数：生成标题的稳定 ID
     // 格式: msgId::h2-标题文本-0
@@ -3512,11 +3514,38 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   // ==================== 接口数据源大纲 ====================
 
+  private hasChangedMountedOutlineBranch(container: Element, sessionId: string): boolean {
+    const mountedIds = new Set<string>()
+    for (const node of container.querySelectorAll(
+      "[data-message-id], [data-chatgpt-search-message-ids]",
+    )) {
+      if (
+        !node.getClientRects().length ||
+        node.closest('[hidden], [aria-hidden="true"], [inert]')
+      ) {
+        continue
+      }
+      const legacyId = node.getAttribute("data-message-id")
+      const searchIds = node.getAttribute("data-chatgpt-search-message-ids")
+      if (legacyId) mountedIds.add(legacyId)
+      // The app shell can group several API messages into one rendered response.
+      for (const id of searchIds?.trim().split(/\s+/) ?? []) {
+        if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) mountedIds.add(id)
+      }
+    }
+    return isApiOutlineStale({
+      data: this.apiOutlineData,
+      sessionId,
+      mountedIds,
+      // The API tail can be a hidden/tool message, even when scrolled to the bottom.
+      atBottom: false,
+    })
+  }
+
   /**
-   * 拉取闸门：会话切换、生成结束后立即重拉，其余情况按最小间隔兜底刷新
-   * （编辑/重新生成会切换分支，接口缓存需要跟上）。单飞 + 解析失败熔断。
+   * 会话切换、生成结束后立即重拉；挂载消息变化时缩短冷却，其余情况定期刷新。
    */
-  private maybeRefreshApiOutline(): void {
+  private maybeRefreshApiOutline(container?: Element): void {
     if (!this.isStandardConversationApiPage()) return
 
     const sessionId = this.getSessionId()
@@ -3541,14 +3570,20 @@ export class ChatGPTAdapter extends SiteAdapter {
     if (generating || this.apiOutlineFetchPromise) return
     if (this.apiOutlineExceededPageCap) return
     if (this.apiOutlineParseFailures >= CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT) return
-    if (
-      !this.apiOutlineForceRefetch &&
-      Date.now() - this.apiOutlineLastFetchAt < CHATGPT_API_OUTLINE_MIN_INTERVAL_MS
-    ) {
-      return
+    const now = Date.now()
+    const elapsed = now - this.apiOutlineLastFetchAt
+    if (!this.apiOutlineForceRefetch && elapsed < CHATGPT_API_OUTLINE_MIN_INTERVAL_MS) {
+      if (
+        elapsed < CHATGPT_API_OUTLINE_BRANCH_BACKOFF_MS ||
+        !container ||
+        !this.apiOutlineData ||
+        !this.hasChangedMountedOutlineBranch(container, sessionId)
+      ) {
+        return
+      }
     }
 
-    this.apiOutlineLastFetchAt = Date.now()
+    this.apiOutlineLastFetchAt = now
     this.apiOutlineForceRefetch = false
     this.apiOutlineFetchPromise = this.fetchApiOutline(sessionId)
       .then((result) => {
