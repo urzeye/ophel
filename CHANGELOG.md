@@ -15,7 +15,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ### ✨ Improvements
 
-- **Prompt Queue removal undo** — Removing a queued prompt or clearing the queue now shows a 5-second countdown undo bar to restore removed prompts in their original order.
+- **Prompt Queue removal undo** — Removing a queued prompt or clearing the queue now shows a 5-second countdown undo bar to restore removed prompts in their original order. (#1123)
 
 ### 🐛 Bug Fixes
 
