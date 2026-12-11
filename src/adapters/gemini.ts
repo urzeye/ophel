@@ -2512,11 +2512,8 @@ export class GeminiAdapter extends SiteAdapter {
     return rect.width > 0 && rect.height > 0
   }
 
-  private isGeminiButtonDisabled(button: HTMLElement): boolean {
-    if (button instanceof HTMLButtonElement && button.disabled) return true
-    if (button.hasAttribute("disabled")) return true
-    if (button.getAttribute("aria-disabled") === "true") return true
-    if (button.getAttribute("data-disabled") === "true") return true
+  isSubmitButtonDisabled(button: HTMLElement): boolean {
+    if (super.isSubmitButtonDisabled(button)) return true
 
     const host = button.closest("gem-icon-button")
     if (!host) return false
@@ -2560,7 +2557,7 @@ export class GeminiAdapter extends SiteAdapter {
           if (this.isGeminiStopButtonElement(candidate)) continue
           if (!this.isGeminiControlVisible(candidate)) continue
 
-          if (!this.isGeminiButtonDisabled(candidate)) {
+          if (!this.isSubmitButtonDisabled(candidate)) {
             return candidate
           }
 

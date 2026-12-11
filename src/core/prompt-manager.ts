@@ -165,14 +165,7 @@ export class PromptManager {
 
   private isElementDisabled(element: HTMLElement | null): boolean {
     if (!element) return true
-
-    if (element instanceof HTMLButtonElement && element.disabled) return true
-    if (element.hasAttribute("disabled")) return true
-
-    const ariaDisabled = element.getAttribute("aria-disabled")
-    if (ariaDisabled === "true") return true
-
-    return element.getAttribute("data-disabled") === "true"
+    return this.adapter.isSubmitButtonDisabled(element)
   }
 
   private isElementVisible(element: HTMLElement | null): boolean {

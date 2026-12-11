@@ -1010,6 +1010,20 @@ export abstract class SiteAdapter {
   }
 
   /**
+   * 判断提交按钮当前是否处于禁用态。
+   * 子类可覆盖以补充自定义按钮宿主（如 Web Component 包装层）上的禁用状态。
+   */
+  isSubmitButtonDisabled(submitButton: HTMLElement): boolean {
+    const disableableElement = submitButton as HTMLElement & { disabled?: boolean }
+    return (
+      disableableElement.disabled === true ||
+      submitButton.hasAttribute("disabled") ||
+      submitButton.getAttribute("aria-disabled") === "true" ||
+      submitButton.getAttribute("data-disabled") === "true"
+    )
+  }
+
+  /**
    * 触发提交按钮点击（默认直接调用原生 click()）。
    * 子类可覆盖以隔离站点特异的同步提交副作用（如 ChatGPT Home composer
    * 同步 click() 后会额外触发原生 form submit 导致重复提交）。
