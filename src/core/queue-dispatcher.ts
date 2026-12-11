@@ -177,9 +177,10 @@ export class QueueDispatcher {
         item.metadata?.quoteRef,
         markerKind ? { kind: markerKind } : undefined,
       )
+      const editorBeforeInsert = this.promptManager.getCurrentEditorContent()
       const insertOk = await this.promptManager.insertPrompt(contentToSend)
       if (!insertOk) {
-        this.markItemFailed(item.id, "插入提示词失败")
+        this.markItemFailed(item.id, "插入提示词失败", editorBeforeInsert)
         return
       }
 
@@ -261,12 +262,34 @@ export class QueueDispatcher {
     store.remove(itemId)
   }
 
-  private markItemFailed(itemId: string, reason: string): void {
+  private resolveFailedEditorSnapshot(
+    item: QueueItem | undefined,
+    editorBeforeInsert?: string,
+  ): string | null {
+    if (item && this.isItemContentInEditor(item)) {
+      return item.content
+    }
+
+    if (editorBeforeInsert === undefined) return null
+
+    // 仅当失败的 insertPrompt 确实改动了编辑器且留下非空残缺文本时，
+    // 才记录残留快照以便重试/移除清场，绝不误清用户原有手动草稿。
+    const currentEditorText = this.promptManager.getCurrentEditorContent()
+    const normalizedCurrent = this.normalizeContent(currentEditorText)
+    if (!normalizedCurrent) return null
+
+    if (normalizedCurrent === this.normalizeContent(editorBeforeInsert)) return null
+
+    return currentEditorText
+  }
+
+  private markItemFailed(itemId: string, reason: string, editorBeforeInsert?: string): void {
     this.sendingRetryCounts.delete(itemId)
     const store = useQueueStore.getState()
     const item = store.items.find((entry) => entry.id === itemId)
-    if (item && this.isItemContentInEditor(item)) {
-      this.failedEditorSnapshots.set(itemId, item.content)
+    const snapshot = this.resolveFailedEditorSnapshot(item, editorBeforeInsert)
+    if (snapshot) {
+      this.failedEditorSnapshots.set(itemId, snapshot)
     } else {
       this.failedEditorSnapshots.delete(itemId)
     }
@@ -337,7 +360,15 @@ export class QueueDispatcher {
       const needsResync =
         missingQuoteMarker || !this.promptManager.hasEnabledSubmitButton() || attempt > 1
       if (needsResync && contentToSend) {
-        await this.promptManager.insertPrompt(contentToSend)
+        const insertOk = await this.promptManager.insertPrompt(contentToSend)
+        if (!insertOk) {
+          // 重同步插入失败后编辑器可能残留截断文本或被清空，绝不能继续提交误发残缺内容；
+          // 若编辑器内容已偏离原队列项，立刻标 failed 并记录残留快照，避免下轮 tick 误判为已编辑/已发送而丢弃条目。
+          if (!this.isItemContentInEditor(item) || attempt >= this.MAX_SENDING_RECOVER_ATTEMPTS) {
+            this.markItemFailed(item.id, "重同步插入失败", rawEditorContent)
+          }
+          return
+        }
       }
 
       const submitOk = await this.promptManager.submitPrompt(submitShortcut)
@@ -521,9 +552,10 @@ export class QueueDispatcher {
         item.metadata?.quoteRef,
         markerKind ? { kind: markerKind } : undefined,
       )
+      const editorBeforeInsert = this.promptManager.getCurrentEditorContent()
       const insertOk = await this.promptManager.insertPrompt(contentToSend)
       if (!insertOk) {
-        this.markItemFailed(item.id, "强行发送插入失败")
+        this.markItemFailed(item.id, "强行发送插入失败", editorBeforeInsert)
         return false
       }
 
