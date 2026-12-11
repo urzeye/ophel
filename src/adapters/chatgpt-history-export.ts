@@ -48,7 +48,7 @@ interface ChatGPTHistoryNormalizedMessage {
   imageGenTitle: string
 }
 
-interface ChatGPTHistoryPage {
+export interface ChatGPTHistoryPage {
   sessionId: string
   currentNode: string | null
   pageInfo: {
@@ -188,15 +188,18 @@ export function parseChatGPTHistoryPage(payload: unknown): ChatGPTHistoryPage | 
 }
 
 /**
- * 解析 conversations 全部分页为导出消息序列（时间升序）。
- * 完整性门槛，任一不满足返回 null（调用方回退滚动收集）：
+ * conversations 分页的共用完整性校验（导出与大纲解析共用，避免两份校验漂移），
+ * 任一不满足返回 null（调用方回退滚动收集 / 纯 DOM 扫描）：
  * - 每页都通过结构硬校验且 sessionId 一致；
- * - 首页 current_node 存在；
  * - 末页 has_previous_page === false（已到达历史起点）；
  * - 分页间消息 id 无重叠（翻页游标失效会拉回重复页，据此识别游标链断裂）。
- * thoughts / reasoning_recap / tool 消息不参与导出（与 DOM 导出口径一致）。
+ * 导出额外要求首页 current_node 存在（requireCurrentNode）。
+ * 通过时返回解析后的页序列（抓取顺序，首页 = 最新一页）。
  */
-export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExportData | null {
+export function parseChatGPTHistoryPages(
+  pages: unknown[],
+  options: { requireCurrentNode?: boolean } = {},
+): ChatGPTHistoryPage[] | null {
   if (!Array.isArray(pages) || pages.length === 0) return null
 
   const validPages: ChatGPTHistoryPage[] = []
@@ -208,7 +211,7 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
 
   const sessionId = validPages[0].sessionId
   if (validPages.some((page) => page.sessionId !== sessionId)) return null
-  if (!validPages[0].currentNode) return null
+  if (options.requireCurrentNode && !validPages[0].currentNode) return null
   if (validPages[validPages.length - 1].pageInfo.hasPreviousPage !== false) return null
 
   const seenIds = new Set<string>()
@@ -218,6 +221,20 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
       seenIds.add(message.id)
     }
   }
+
+  return validPages
+}
+
+/**
+ * 解析 conversations 全部分页为导出消息序列（时间升序）。
+ * 完整性门槛见 parseChatGPTHistoryPages（导出额外要求首页 current_node 存在）。
+ * thoughts / reasoning_recap / tool 消息不参与导出（与 DOM 导出口径一致）。
+ */
+export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExportData | null {
+  const validPages = parseChatGPTHistoryPages(pages, { requireCurrentNode: true })
+  if (!validPages) return null
+
+  const sessionId = validPages[0].sessionId
 
   // pages 按抓取顺序排列（首页 = 最新一页）；全局顺序 = 反向拼接分页、页内保持原序
   const allMessages = validPages

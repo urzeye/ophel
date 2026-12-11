@@ -238,6 +238,9 @@ export class ChatGPTAdapter extends SiteAdapter {
   private apiOutlineSessionId = ""
   private apiOutlineWasGenerating = false
   private apiOutlineForceRefetch = false
+  // 超过翻页上限的超长会话：接口数据无法证明完整，本 session 停用接口大纲
+  // （这是覆盖上限而非解析失败，不计入熔断），切换会话时重置
+  private apiOutlineExceededPageCap = false
 
   // 导出快照（参考 deepseek / aistudio 方案）：避免虚拟滚动导致漏抓或重复抓取
   private exportSnapshotRoot: HTMLElement | null = null
@@ -3524,6 +3527,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       this.apiOutlineLastFetchAt = 0
       this.apiOutlineData = null
       this.apiOutlineForceRefetch = true
+      this.apiOutlineExceededPageCap = false
     }
 
     const generating = this.isGenerating()
@@ -3534,6 +3538,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     // 生成中响应未入库，拉到的回复不完整；等生成结束后再拉
     if (generating || this.apiOutlineFetchPromise) return
+    if (this.apiOutlineExceededPageCap) return
     if (this.apiOutlineParseFailures >= CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT) return
     if (
       !this.apiOutlineForceRefetch &&
@@ -3547,6 +3552,10 @@ export class ChatGPTAdapter extends SiteAdapter {
     this.apiOutlineFetchPromise = this.fetchApiOutline(sessionId)
       .then((result) => {
         if (sessionId !== this.apiOutlineSessionId) return
+        if (result === "incomplete") {
+          this.apiOutlineExceededPageCap = true
+          return
+        }
         if (result === "parse-failed") {
           this.apiOutlineParseFailures += 1
           return
@@ -3568,7 +3577,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   private async fetchApiOutline(
     sessionId: string,
-  ): Promise<"changed" | "unchanged" | "parse-failed" | "unavailable"> {
+  ): Promise<"changed" | "unchanged" | "parse-failed" | "incomplete" | "unavailable"> {
     const pages: unknown[] = []
     let cursor: string | undefined
     let reachedHistoryStart = false
@@ -3587,8 +3596,9 @@ export class ChatGPTAdapter extends SiteAdapter {
       cursor = page.pageInfo.startCursor
     }
 
-    // 达到翻页上限仍有更早历史：无法证明数据完整，放弃接口大纲
-    if (!reachedHistoryStart) return "parse-failed"
+    // 达到翻页上限仍有更早历史：无法证明数据完整，放弃接口大纲。
+    // 这是覆盖上限而非解析失败，单独标记以免误触发熔断
+    if (!reachedHistoryStart) return "incomplete"
 
     const parsed = parseChatGPTHistoryOutline(pages)
     if (!parsed || parsed.sessionId !== sessionId) return "parse-failed"
@@ -3654,14 +3664,16 @@ export class ChatGPTAdapter extends SiteAdapter {
       turnId: string,
       heading: ChatGPTHistoryOutlineHeading,
     ): OutlineItem | null => {
-      const key = `${heading.level}:${heading.text}`
+      // 两侧都归一化：接口文本已 stripMarkdownInline（折叠空白），DOM textContent
+      // 不做空白折叠，裸比较会因连续空格/换行失配，导致同一标题回填与 DOM 条目重复
+      const key = `${heading.level}:${this.normalizeOutlineMatchText(heading.text)}`
+      const itemKey = (item: OutlineItem) =>
+        `${item.level}:${this.normalizeOutlineMatchText(item.text || "")}`
       const candidates = domHeadings.filter((item) => !usedItems.has(item))
       const matched =
         candidates.find(
-          (item) =>
-            this.getChatGPTTurnId(item.element) === turnId &&
-            `${item.level}:${(item.text || "").trim()}` === key,
-        ) ?? candidates.find((item) => `${item.level}:${(item.text || "").trim()}` === key)
+          (item) => this.getChatGPTTurnId(item.element) === turnId && itemKey(item) === key,
+        ) ?? candidates.find((item) => itemKey(item) === key)
       if (matched) usedItems.add(matched)
       return matched ?? null
     }
@@ -3751,10 +3763,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     const id = `chatgpt:api-u:${query.messageId}`
     let wordCount: number | undefined
     if (showWordCount) {
-      // 提问条目的字数口径 = 对应回复的文本长度，未挂载时取接口估算值
-      const assistantId = data.assistantIdByQueryIndex.get(query.queryIndex)
-      wordCount =
-        assistantId !== undefined ? data.replyWordCountByMessageId.get(assistantId) ?? 0 : 0
+      // 提问条目的字数口径 = 对应回复的文本长度（与 DOM 一致：累计到下一提问前的
+      // 全部回复），未挂载时取接口估算值
+      wordCount = data.replyWordCountByQueryIndex.get(query.queryIndex) ?? 0
     }
     return {
       level: 0,
@@ -3795,7 +3806,8 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   /**
    * 接口回填条目没有 DOM 元素：按分支序号估算目标位置，滚动把对应轮次挂载出来
-   * 后再按 turn id / 文本定位。虚拟列表位置估算不精确时逐步逼近，找不到返回 null。
+   * 后再按 turn id / 文本定位。虚拟列表位置估算不精确时逐步逼近；找不到时
+   * 还原跳转前的滚动位置并返回 null（调用方回退通用定位）。
    */
   private async resolveApiOutlineTarget(
     ref: { kind: "query" | "heading"; messageId: string },
@@ -3819,15 +3831,22 @@ export class ChatGPTAdapter extends SiteAdapter {
     const targetIndex = data.branchMessageIds.indexOf(ref.messageId)
     if (targetIndex < 0) return null
 
+    const originScrollTop = container.scrollTop
+
     for (let attempt = 0; attempt < CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS; attempt += 1) {
       const estimate = this.estimateScrollTopForMessageIndex(container, data, targetIndex)
-      if (Math.abs(estimate - container.scrollTop) < 8) break
-      container.scrollTop = estimate
+      // 估算值不变不等于目标已挂载（旧消息可能仍在向服务端请求），不能据此提前
+      // 退出——否则慢挂载场景在第一跳后就放弃。只在估算变化时滚动，把每次等待
+      // 窗口都留给虚拟列表完成挂载
+      if (Math.abs(estimate - container.scrollTop) >= 8) {
+        container.scrollTop = estimate
+      }
       await this.sleep(CHATGPT_API_OUTLINE_PROBE_SETTLE_MS)
       const found = findTarget()
       if (found) return found
     }
 
+    container.scrollTop = originScrollTop
     return null
   }
 
@@ -3905,17 +3924,24 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private findMountedHeadingElement(turnId: string, level: number, text: string): Element | null {
+    const escapedTurnId = CSS.escape(turnId)
     const root: ParentNode =
       document.querySelector(
-        `[data-turn-key="${turnId}"], [data-content-search-turn-key="${turnId}"]`,
+        `[data-turn-key="${escapedTurnId}"], [data-content-search-turn-key="${escapedTurnId}"], [data-turn-id="${escapedTurnId}"], [data-turn-id-container="${escapedTurnId}"]`,
       ) ||
       this.findCurrentResponseContainer() ||
       document
     const headings = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
       (heading) => Number(heading.tagName.slice(1)) === level,
     )
-    const target = text.trim()
-    return headings.find((heading) => (heading.textContent || "").trim() === target) ?? null
+    // 与大纲合并同口径：两侧都做归一化比较，避免空白差异失配
+    const target = this.normalizeOutlineMatchText(text)
+    if (!target) return null
+    return (
+      headings.find(
+        (heading) => this.normalizeOutlineMatchText(heading.textContent || "") === target,
+      ) ?? null
+    )
   }
 
   // ==================== 生成状态检测 ====================

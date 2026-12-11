@@ -13,7 +13,7 @@ import {
 } from "~utils/outline-heading-cache"
 import type { ApiOutlineSourceData } from "~utils/outline-api-source"
 
-import { parseChatGPTHistoryPage } from "./chatgpt-history-export"
+import { parseChatGPTHistoryPages } from "./chatgpt-history-export"
 
 export interface ChatGPTHistoryOutlineHeading {
   level: number
@@ -43,10 +43,9 @@ export interface ChatGPTHistoryOutlineData extends ApiOutlineSourceData {
   headingsByMessageId: Map<string, ChatGPTHistoryOutlineHeading[]>
   /** assistant messageId -> 回复正文纯文本长度（未挂载提问条目的字数统计用） */
   replyWordCountByMessageId: Map<string, number>
-  /** user messageId -> 1-based 提问序号 */
-  queryIndexByMessageId: Map<string, number>
-  /** 1-based 提问序号 -> 该轮最后一条 assistant messageId */
-  assistantIdByQueryIndex: Map<number, string>
+  /** 1-based 提问序号 -> 该轮全部 assistant 正文纯文本长度之和
+   * （与 DOM 口径一致：累计到下一提问之前的所有回复，续答轮不只计末条） */
+  replyWordCountByQueryIndex: Map<number, number>
   /** 分支上的用户提问总数 */
   queryCount: number
   /** 带展示文本的用户提问（按顺序） */
@@ -62,42 +61,27 @@ const firstAttachmentName = (attachments: { name: string }[]): string => {
 
 /**
  * 解析 conversations 全部分页为大纲数据；结构不符预期返回 null（调用方退化为
- * 纯 DOM 扫描）。完整性门槛与导出解析一致：每页通过结构硬校验、sessionId 一致、
- * 末页 has_previous_page === false、分页间消息 id 无重叠。
+ * 纯 DOM 扫描）。完整性门槛与导出解析共用 parseChatGPTHistoryPages。
  */
 export function parseChatGPTHistoryOutline(
   pages: unknown[],
   maxLevel = 6,
 ): ChatGPTHistoryOutlineData | null {
-  if (!Array.isArray(pages) || pages.length === 0) return null
-
-  const parsedPages = []
-  for (const payload of pages) {
-    const page = parseChatGPTHistoryPage(payload)
-    if (!page) return null
-    parsedPages.push(page)
-  }
+  const parsedPages = parseChatGPTHistoryPages(pages)
+  if (!parsedPages) return null
 
   const sessionId = parsedPages[0].sessionId
-  if (parsedPages.some((page) => page.sessionId !== sessionId)) return null
-  if (parsedPages[parsedPages.length - 1].pageInfo.hasPreviousPage !== false) return null
 
-  const seenIds = new Set<string>()
   const allMessages = parsedPages
     .slice()
     .reverse()
     .flatMap((page) => page.messages)
-  for (const message of allMessages) {
-    if (seenIds.has(message.id)) return null
-    seenIds.add(message.id)
-  }
 
   const branchMessageIds: string[] = []
   const turnIdByMessageId = new Map<string, string>()
   const headingsByMessageId = new Map<string, ChatGPTHistoryOutlineHeading[]>()
   const replyWordCountByMessageId = new Map<string, number>()
-  const queryIndexByMessageId = new Map<string, number>()
-  const assistantIdByQueryIndex = new Map<number, string>()
+  const replyWordCountByQueryIndex = new Map<number, number>()
   const userQueries: ChatGPTHistoryOutlineQuery[] = []
   let queryCount = 0
 
@@ -111,7 +95,6 @@ export function parseChatGPTHistoryOutline(
 
     if (message.role === "user") {
       queryCount += 1
-      queryIndexByMessageId.set(message.id, queryCount)
       // 纯附件提问没有文本：回退首个附件名，与页面展示口径一致
       const text =
         stripMarkdownInline(message.text.trim()) || firstAttachmentName(message.attachments)
@@ -127,9 +110,12 @@ export function parseChatGPTHistoryOutline(
     const markdown = message.text.trim()
     if (!markdown) continue
 
-    queryIndexByMessageId.set(message.id, queryCount)
-    assistantIdByQueryIndex.set(queryCount, message.id)
-    replyWordCountByMessageId.set(message.id, markdownPlainLength(markdown))
+    const plainLength = markdownPlainLength(markdown)
+    replyWordCountByMessageId.set(message.id, plainLength)
+    replyWordCountByQueryIndex.set(
+      queryCount,
+      (replyWordCountByQueryIndex.get(queryCount) ?? 0) + plainLength,
+    )
 
     const headings = parseMarkdownHeadingSections(markdown)
       .filter((section) => section.level <= maxLevel)
@@ -153,8 +139,7 @@ export function parseChatGPTHistoryOutline(
     turnIdByMessageId,
     headingsByMessageId,
     replyWordCountByMessageId,
-    queryIndexByMessageId,
-    assistantIdByQueryIndex,
+    replyWordCountByQueryIndex,
     queryCount,
     userQueries,
   }
