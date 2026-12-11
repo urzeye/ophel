@@ -371,6 +371,12 @@ export class QueueDispatcher {
         }
       }
 
+      // 仅插入模式（如混合 Prompt Chain 的草稿步骤）恢复/重同步成功后只完成条目、绝不自动提交
+      if ((item.metadata?.runMode ?? "enqueue") === "insert") {
+        this.completeItem(item.id)
+        return
+      }
+
       const submitOk = await this.promptManager.submitPrompt(submitShortcut)
       if (submitOk) {
         this.completeItem(item.id)
@@ -710,10 +716,27 @@ export class QueueDispatcher {
     store.updateStatus(item.id, "pending")
     if (staleFailedSnapshot && this.isTextInEditor(staleFailedSnapshot)) {
       this.isDispatching = true
+      let clearOk = false
       try {
-        await this.promptManager.clearEditor()
+        clearOk = await this.promptManager.clearEditor()
+      } catch (error) {
+        console.error("[QueueDispatcher] 重试前清理编辑器失败:", error)
       } finally {
         this.isDispatching = false
+      }
+
+      if (!clearOk && this.promptManager.hasEditorContent()) {
+        // 清理失败且编辑器仍有残留：若条目未被移除，恢复 failed 状态并保留残留快照，
+        // 避免条目留在 pending 失去重试按钮且后续队列被 hasEditorContent() 永久阻塞。
+        const currentItem = useQueueStore.getState().items.find((entry) => entry.id === item.id)
+        if (currentItem) {
+          const leftover = this.promptManager.getCurrentEditorContent()
+          const snapshotToKeep = this.normalizeContent(leftover) ? leftover : staleFailedSnapshot
+          this.failedEditorSnapshots.set(item.id, snapshotToKeep)
+          useQueueStore.getState().updateStatus(item.id, "failed")
+          showToast(t("queueItemFailed"), 3500)
+        }
+        return false
       }
     }
 
