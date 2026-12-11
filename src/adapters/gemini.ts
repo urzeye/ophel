@@ -2630,6 +2630,11 @@ export class GeminiAdapter extends SiteAdapter {
     try {
       if (!isCurrentOperation()) return false
       const hadExpectedBeforePaste = this.hasExpectedEditorContent(editor, content)
+      if (hadExpectedBeforePaste && content.trim().length > 0) {
+        // 重同步时编辑器里可能残留上一次 DOM 回退写入的相同文本；先清掉旧 DOM，
+        // 避免 Quill 异步处理 paste（defaultPrevented === true）前同步读回旧文本造成假成功。
+        editor.textContent = ""
+      }
       editor.focus()
       this.selectEditorContents(editor)
       const dataTransfer = new DataTransfer()
@@ -2640,20 +2645,15 @@ export class GeminiAdapter extends SiteAdapter {
         clipboardData: dataTransfer,
       })
       editor.dispatchEvent(pasteEvent)
-      // 若粘贴前内容已相同且没有监听器接管 paste（defaultPrevented === false），
-      // 不能误把旧文本当作粘贴成功，继续走后续兜底以触发完整事件同步
-      const pasteCouldHaveApplied = !hadExpectedBeforePaste || pasteEvent.defaultPrevented
-      if (pasteCouldHaveApplied && this.hasExpectedEditorContent(editor, content)) {
+      if (this.hasExpectedEditorContent(editor, content)) {
         editor.dispatchEvent(new Event("input", { bubbles: true }))
         return true
       }
 
-      if (pasteCouldHaveApplied) {
-        const pasteWaitMs = pasteEvent.defaultPrevented ? 200 : 60
-        if (await this.waitForEditorContent(editor, content, isCurrentOperation, pasteWaitMs)) {
-          editor.dispatchEvent(new Event("input", { bubbles: true }))
-          return true
-        }
+      const pasteWaitMs = pasteEvent.defaultPrevented ? 200 : 60
+      if (await this.waitForEditorContent(editor, content, isCurrentOperation, pasteWaitMs)) {
+        editor.dispatchEvent(new Event("input", { bubbles: true }))
+        return true
       }
     } catch {
       // ClipboardEvent / DataTransfer 不可用时继续兜底

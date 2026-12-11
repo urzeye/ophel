@@ -241,26 +241,22 @@ export class PromptManager {
     }
 
     // 非 <form> 场景以距输入框最近为准，不因最近按钮暂 disabled 就跨距离抢选远处其他按钮；
-    // 仅在距离基本一致（<= 1px，同槽位候选）时优先已启用按钮，其余交由 waitForEnabledSubmitButton 等待。
+    // 仅在与最小距离基本一致（<= 1px，同槽位候选）时优先已启用按钮，其余交由 waitForEnabledSubmitButton 等待。
     const editorRect = editor.getBoundingClientRect()
-    let bestButton = candidates[0]
-    let bestDistance = Number.POSITIVE_INFINITY
-    let bestDisabled = true
-
-    for (const button of candidates) {
-      const distance = this.getRectDistance(editorRect, button.getBoundingClientRect())
-      const disabled = this.isElementDisabled(button)
-      if (
-        distance < bestDistance - 1 ||
-        (Math.abs(distance - bestDistance) <= 1 && bestDisabled && !disabled)
-      ) {
-        bestDistance = distance
-        bestButton = button
-        bestDisabled = disabled
+    const scored = candidates.map((button) => ({
+      button,
+      distance: this.getRectDistance(editorRect, button.getBoundingClientRect()),
+      disabled: this.isElementDisabled(button),
+    }))
+    let minDistance = Number.POSITIVE_INFINITY
+    for (const entry of scored) {
+      if (entry.distance < minDistance) {
+        minDistance = entry.distance
       }
     }
-
-    return bestButton
+    const nearest = scored.filter((entry) => entry.distance <= minDistance + 1)
+    const enabledNearest = nearest.find((entry) => !entry.disabled)
+    return (enabledNearest ?? nearest[0]).button
   }
 
   private async waitForEnabledSubmitButton(
@@ -438,6 +434,7 @@ export class PromptManager {
       .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
       .trim()
     if (!editor || !currentContent) return false
+    if (this.adapter.isGenerating?.()) return false
 
     return this.dispatchNativeSubmitByKeyboard(editor)
   }
@@ -512,6 +509,7 @@ export class PromptManager {
 
     if (!triggered) {
       if (!trimmedContent) return false
+      if (this.adapter.isGenerating?.()) return false
 
       const activeEditor =
         editor || this.adapter.getTextareaElement() || this.adapter.findTextarea()

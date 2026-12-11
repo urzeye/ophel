@@ -10,6 +10,7 @@
  */
 import { SITE_IDS } from "~constants"
 import { deepseekNativeThemeCss } from "~styles/native-theme-adapters/deepseek"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   createExportAssetCollector,
   formatExportFileAttachments,
@@ -1815,7 +1816,7 @@ export class DeepSeekAdapter extends SiteAdapter {
       const buttons = scope.querySelectorAll(selector)
       for (const button of Array.from(buttons)) {
         const element = button as HTMLElement
-        if (seen.has(element) || element.offsetParent === null) continue
+        if (seen.has(element) || element.offsetParent === null || isInsideOphelUi(element)) continue
         seen.add(element)
         return element
       }

@@ -861,7 +861,7 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
   private isGeminiEnterpriseStopButton(element: Element): boolean {
     return this.config.selectors.stopButton.some((selector) => {
       try {
-        return element.matches(selector) || Boolean(element.closest(selector))
+        return element.matches(selector) || Boolean(DOMToolkit.closestComposed(element, selector))
       } catch {
         return false
       }
@@ -879,7 +879,22 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
     return rect.width > 0 && rect.height > 0
   }
 
+  isSubmitButtonDisabled(button: HTMLElement): boolean {
+    if (super.isSubmitButtonDisabled(button)) return true
+
+    const host = DOMToolkit.closestComposed(button, "md-icon-button")
+    if (!host) return false
+    return (
+      host.hasAttribute("disabled") ||
+      host.getAttribute("aria-disabled") === "true" ||
+      host.getAttribute("data-disabled") === "true"
+    )
+  }
+
   findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
+    // 生成期间发送槽位会切换为停止按钮或加载态，绝不能误返回停止按钮
+    if (this.isGenerating()) return null
+
     const editorScope = editor
       ? DOMToolkit.closestComposed(
           editor,
@@ -1595,9 +1610,18 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
       if (depth > 10) return false
 
       for (const selector of this.config.generating.existsSelectors) {
-        const indicator = root.querySelector(selector)
-        if (indicator && (indicator as HTMLElement).offsetParent !== null) {
-          return true
+        let indicators: NodeListOf<Element>
+        try {
+          indicators = root.querySelectorAll(selector)
+        } catch {
+          continue
+        }
+        for (const indicator of Array.from(indicators)) {
+          if (!(indicator instanceof HTMLElement)) continue
+          if (isInsideOphelUi(indicator)) continue
+          if (indicator.offsetParent !== null && !isHiddenByAncestorStyle(indicator)) {
+            return true
+          }
         }
       }
 

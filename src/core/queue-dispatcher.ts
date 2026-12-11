@@ -26,6 +26,7 @@ export class QueueDispatcher {
   private idleCount = 0 // 连续空闲计数
   private isDispatching = false
   private sendingRetryCounts = new Map<string, number>()
+  private failedEditorSnapshots = new Map<string, string>()
   private postSubmitWaitPromise: Promise<void> | null = null
   private postSubmitAbortController: AbortController | null = null
   private readonly IDLE_THRESHOLD = 2 // 需要连续 N 次检测到空闲才发送
@@ -63,6 +64,7 @@ export class QueueDispatcher {
     this.pollingTasks.stop(this.POLL_TASK_NAME)
     this.idleCount = 0
     this.sendingRetryCounts.clear()
+    this.failedEditorSnapshots.clear()
     // 中断提交后等待轮询，避免停止后仍在后台跑满 10 分钟
     this.postSubmitAbortController?.abort()
   }
@@ -229,12 +231,12 @@ export class QueueDispatcher {
       .trim()
   }
 
-  private isItemContentInEditor(item: QueueItem): boolean {
+  private isTextInEditor(text: string): boolean {
     const editorContent = this.normalizeContent(this.promptManager.getCurrentEditorContent())
     if (!editorContent) return false
 
-    const itemContent = this.normalizeContent(item.content)
-    const visibleItemContent = this.normalizeContent(stripQuickQuoteMarkers(item.content))
+    const itemContent = this.normalizeContent(text)
+    const visibleItemContent = this.normalizeContent(stripQuickQuoteMarkers(text))
 
     // 必须精确相等：双向 includes 会把用户发送失败后继续编辑的内容
     // 误判为“队列项仍在编辑器”，导致恢复逻辑把用户正在输入的内容重发出去
@@ -247,8 +249,13 @@ export class QueueDispatcher {
     return candidates.some((content) => content && editorSquashed === content.replace(/ /g, ""))
   }
 
+  private isItemContentInEditor(item: QueueItem): boolean {
+    return this.isTextInEditor(item.content)
+  }
+
   private completeItem(itemId: string): void {
     this.sendingRetryCounts.delete(itemId)
+    this.failedEditorSnapshots.delete(itemId)
     const store = useQueueStore.getState()
     store.updateStatus(itemId, "sent")
     store.remove(itemId)
@@ -256,8 +263,15 @@ export class QueueDispatcher {
 
   private markItemFailed(itemId: string, reason: string): void {
     this.sendingRetryCounts.delete(itemId)
+    const store = useQueueStore.getState()
+    const item = store.items.find((entry) => entry.id === itemId)
+    if (item && this.isItemContentInEditor(item)) {
+      this.failedEditorSnapshots.set(itemId, item.content)
+    } else {
+      this.failedEditorSnapshots.delete(itemId)
+    }
     console.warn(`[QueueDispatcher] ${reason}，已标记失败:`, itemId)
-    useQueueStore.getState().updateStatus(itemId, "failed")
+    store.updateStatus(itemId, "failed")
     showToast(t("queueItemFailed"), 3500)
   }
 
@@ -298,24 +312,32 @@ export class QueueDispatcher {
         useSettingsStore.getState().settings.features?.prompts?.submitShortcut ?? "enter"
       const rawEditorContent = this.promptManager.getCurrentEditorContent()
       const markerKind = item.metadata?.quoteMarkerKind
-      const editorContent = appendQuickQuoteMarker(
-        rawEditorContent,
+      // 必须基于队列项原始内容构造重同步文本，不能直接读回 getCurrentEditorContent()：
+      // contenteditable 段落（<p>）的 textContent 会丢失换行，直接重插会破坏多行提示词格式。
+      const contentToSend = appendQuickQuoteMarker(
+        item.content,
         item.metadata?.quoteRef,
         markerKind ? { kind: markerKind } : undefined,
       )
       rememberQuickQuoteReferenceForContent(
-        stripQuickQuoteMarkers(editorContent),
+        stripQuickQuoteMarkers(contentToSend),
         item.metadata?.quoteRef,
       )
 
-      // 若之前 DOM 回退写入未触发框架输入态（发送按钮持续不可用）或已进入二次重试，
+      const editorWithMarker = appendQuickQuoteMarker(
+        rawEditorContent,
+        item.metadata?.quoteRef,
+        markerKind ? { kind: markerKind } : undefined,
+      )
+      const missingQuoteMarker =
+        Boolean(editorWithMarker) && editorWithMarker !== rawEditorContent.trim()
+
+      // 若缺少 quote marker、之前 DOM 回退写入未触发框架输入态（发送按钮持续不可用）或已进入二次重试，
       // 主动重新执行 insertPrompt 触发框架事件同步，避免普通项陷入每 2 秒空转死锁。
       const needsResync =
-        (Boolean(editorContent) && editorContent !== rawEditorContent.trim()) ||
-        !this.promptManager.hasEnabledSubmitButton() ||
-        attempt > 1
-      if (needsResync && editorContent) {
-        await this.promptManager.insertPrompt(editorContent)
+        missingQuoteMarker || !this.promptManager.hasEnabledSubmitButton() || attempt > 1
+      if (needsResync && contentToSend) {
+        await this.promptManager.insertPrompt(contentToSend)
       }
 
       const submitOk = await this.promptManager.submitPrompt(submitShortcut)
@@ -474,15 +496,115 @@ export class QueueDispatcher {
   }
 
   /**
+   * 强行发送队列中指定条目（插队），全程受 isDispatching 互斥保护。
+   * 保持原条目在队列中的位置：成功后移除并进入 post-submit 等待，失败则原位标为 failed 供用户重试或移除。
+   */
+  async forceSendItem(itemId: string, submitShortcut?: "enter" | "ctrlEnter"): Promise<boolean> {
+    if (this.isDispatching) return false
+
+    const store = useQueueStore.getState()
+    const item = store.items.find((entry) => entry.id === itemId)
+    if (!item) return false
+
+    this.isDispatching = true
+    this.idleCount = 0
+    this.sendingRetryCounts.delete(item.id)
+    this.failedEditorSnapshots.delete(item.id)
+    store.updateStatus(item.id, "sending")
+
+    try {
+      const visibleContent = stripQuickQuoteMarkers(item.content)
+      rememberQuickQuoteReferenceForContent(visibleContent, item.metadata?.quoteRef)
+      const markerKind = item.metadata?.quoteMarkerKind
+      const contentToSend = appendQuickQuoteMarker(
+        item.content,
+        item.metadata?.quoteRef,
+        markerKind ? { kind: markerKind } : undefined,
+      )
+      const insertOk = await this.promptManager.insertPrompt(contentToSend)
+      if (!insertOk) {
+        this.markItemFailed(item.id, "强行发送插入失败")
+        return false
+      }
+
+      const submitOk = await this.promptManager.submitPrompt(submitShortcut)
+      if (
+        submitOk ||
+        (visibleContent.trim().length > 0 && !this.promptManager.hasEditorContent())
+      ) {
+        this.completeItem(item.id)
+        this.startPostSubmitWait(true)
+        return true
+      }
+
+      this.markItemFailed(item.id, "强行发送提交失败")
+      return false
+    } catch (error) {
+      console.error("[QueueDispatcher] 强行发送失败:", error)
+      this.markItemFailed(item.id, "强行发送异常")
+      return false
+    } finally {
+      this.isDispatching = false
+    }
+  }
+
+  /**
+   * 将一次直接发送失败的内容登记为 failed 队列项并提示用户，避免用户输入静默丢失。
+   */
+  markImmediateSendFailed(content: string, metadata?: QueueItem["metadata"]): QueueItem {
+    const store = useQueueStore.getState()
+    const item = store.enqueue(content, metadata)
+    this.markItemFailed(item.id, "立即发送失败")
+    if (!this.isRunning()) {
+      this.start()
+    }
+    return item
+  }
+
+  /**
+   * 移除队列条目；若移除的是 failed/sending 条目且输入框里仍残留其未经手动改动的文本，
+   * 主动清空输入框以便后续 pending 条目继续自动派发。
+   */
+  async removeItem(itemId: string): Promise<void> {
+    const store = useQueueStore.getState()
+    const item = store.items.find((entry) => entry.id === itemId)
+    const staleFailedSnapshot = this.failedEditorSnapshots.get(itemId)
+    this.sendingRetryCounts.delete(itemId)
+    this.failedEditorSnapshots.delete(itemId)
+    store.remove(itemId)
+
+    if (
+      item &&
+      (item.status === "failed" || item.status === "sending") &&
+      !this.isDispatching &&
+      (this.isItemContentInEditor(item) ||
+        (Boolean(staleFailedSnapshot) && this.isTextInEditor(staleFailedSnapshot!)))
+    ) {
+      await this.promptManager.clearEditor()
+    }
+  }
+
+  clearAll(): void {
+    this.sendingRetryCounts.clear()
+    this.failedEditorSnapshots.clear()
+    this.idleCount = 0
+    useQueueStore.getState().clear()
+  }
+
+  /**
    * 重试一条标记为 failed 的队列项。
-   * 若该项内容仍在输入框中，转为 sending 并立即触发一次重同步恢复；否则放回 pending 并尝试立即派发。
+   * - 若该项当前内容仍在输入框中：转为 sending 并立即触发一次重同步恢复；
+   * - 若用户编辑了该失败项且输入框中仍残留编辑前的旧失败文本：先清空旧草稿，避免 hasEditorContent() 拦截重试；
+   * - 否则放回 pending 并尝试立即派发。
    */
   async retryItem(itemId: string): Promise<boolean> {
     const store = useQueueStore.getState()
     const item = store.items.find((entry) => entry.id === itemId && entry.status === "failed")
     if (!item) return false
 
+    const staleFailedSnapshot = this.failedEditorSnapshots.get(item.id)
     this.sendingRetryCounts.delete(item.id)
+    this.failedEditorSnapshots.delete(item.id)
     this.idleCount = 0
 
     if (!this.isRunning()) {
@@ -501,6 +623,10 @@ export class QueueDispatcher {
         await this.recoverSendingItem({ ...item, status: "sending" })
       }
       return true
+    }
+
+    if (staleFailedSnapshot && !this.isDispatching && this.isTextInEditor(staleFailedSnapshot)) {
+      await this.promptManager.clearEditor()
     }
 
     store.updateStatus(item.id, "pending")

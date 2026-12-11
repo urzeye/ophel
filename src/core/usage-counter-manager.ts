@@ -825,14 +825,25 @@ export class UsageCounterManager {
     if (!(target instanceof Element)) {
       return this.resolveEditor()
     }
+    if (isInsideOphelUi(target)) {
+      return null
+    }
 
     for (const selector of this.adapter.getTextareaSelectors()) {
       try {
         if (target.matches(selector)) {
-          return target as HTMLElement
+          const candidate = target as HTMLElement
+          if (this.adapter.isValidTextarea(candidate)) {
+            return candidate
+          }
+          continue
         }
         const closest = DOMToolkit.closestComposed(target, selector)
-        if (closest instanceof HTMLElement) {
+        if (
+          closest instanceof HTMLElement &&
+          !isInsideOphelUi(closest) &&
+          this.adapter.isValidTextarea(closest)
+        ) {
           return closest
         }
       } catch {

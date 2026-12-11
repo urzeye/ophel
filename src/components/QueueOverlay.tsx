@@ -545,10 +545,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
         void dispatcher.processNextNow()
       }
     } else {
-      // AI 空闲且队列为空 -> 直接发送
-      // 注意：不在失败时回退入队，因为 submitPrompt 返回 false
-      // 可能只是确认超时（消息实际已发送），回退入队会导致重复发送
-      await dispatcher.sendImmediately(content, submitShortcut)
+      // AI 空闲且队列为空 -> 直接发送；若插入或提交失败（且编辑器未清空），
+      // 登记为 failed 项供用户重试或移除，避免提示词静默丢失
+      const sent = await dispatcher.sendImmediately(content, submitShortcut)
+      if (!sent) {
+        dispatcher.markImmediateSendFailed(content)
+      }
     }
   }, [adapter, dispatcher, inputValue, store, submitShortcut])
 
@@ -591,28 +593,16 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   const handleRemoveItem = useCallback(
     (id: string) => {
-      store.remove(id)
+      void dispatcher.removeItem(id)
     },
-    [store],
+    [dispatcher],
   )
 
   const handleForceSend = useCallback(
     async (item: QueueItem) => {
-      if (dispatcher.isDispatchingNow()) {
-        return
-      }
-      // 允许强行发送（插队）
-      store.remove(item.id)
-      const success = await dispatcher.sendImmediately(item.content, submitShortcut, item.metadata)
-      if (!success) {
-        // 如果失败再放回去（虽然可能顺序变了，但算作 fallback）
-        store.enqueue(item.content, item.metadata)
-        if (!dispatcher.isRunning()) {
-          dispatcher.start()
-        }
-      }
+      await dispatcher.forceSendItem(item.id, submitShortcut)
     },
-    [store, dispatcher, submitShortcut],
+    [dispatcher, submitShortcut],
   )
 
   const handleRetryItem = useCallback(
@@ -623,8 +613,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   )
 
   const handleClearAll = useCallback(() => {
-    store.clear()
-  }, [store])
+    dispatcher.clearAll()
+  }, [dispatcher])
 
   const resetBatchImportState = useCallback(() => {
     setBatchInputValue("")
