@@ -1,5 +1,5 @@
 import type { SiteAdapter } from "~adapters/base"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isInsideOphelUi } from "~utils/dom-toolkit"
 import { t } from "~utils/i18n"
 import type { UsageMonitorSettings } from "~utils/storage"
 import {
@@ -1013,8 +1013,12 @@ export class UsageCounterManager {
     for (const scope of scopeCandidates) {
       for (const selector of selectors) {
         try {
-          const found = scope.querySelector(selector)
-          if (found instanceof HTMLElement) return found
+          const matches = scope.querySelectorAll(selector)
+          for (const found of Array.from(matches)) {
+            if (found instanceof HTMLElement && !isInsideOphelUi(found)) {
+              return found
+            }
+          }
         } catch {
           continue
         }
@@ -1037,9 +1041,16 @@ export class UsageCounterManager {
 
   private isSubmitButtonClick(event: MouseEvent, editor: HTMLElement): boolean {
     const path = event.composedPath()
-    const submitButton =
-      this.adapter.findSubmitButton(editor) || this.findSubmitButtonBySelectors(editor)
+    if (path.some((target) => target instanceof Element && isInsideOphelUi(target))) {
+      return false
+    }
 
+    const adapterButton = this.adapter.findSubmitButton(editor)
+    if (adapterButton !== undefined) {
+      return Boolean(adapterButton && path.includes(adapterButton))
+    }
+
+    const submitButton = this.findSubmitButtonBySelectors(editor)
     if (submitButton && path.includes(submitButton)) {
       return true
     }

@@ -1996,6 +1996,8 @@ Please output the optimized code block directly, followed by a brief summary of 
   queueEditSave: "Save",
   queueEditCancel: "Cancel",
   queueEditedNotSent: "Editor content changed; the queued item was not sent",
+  queueItemFailed: "Failed to send. Retry or remove to continue.",
+  queueRetry: "Retry",
   queueForceSend: "Force Send",
   queueBatchImport: "Batch Add",
   queueBatchImportTitle: "Batch Add to Queue",

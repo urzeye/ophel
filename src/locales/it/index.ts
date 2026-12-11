@@ -2055,6 +2055,8 @@ export const it = {
   queueEditSave: "Salva",
   queueEditCancel: "Annulla",
   queueEditedNotSent: "Contenuto dell'editor modificato; l'elemento in coda non è stato inviato",
+  queueItemFailed: "Invio non riuscito. Riprova o rimuovi per continuare.",
+  queueRetry: "Riprova",
   queueForceSend: "Forza l'invio",
   queueBatchImport: "Aggiunta batch",
   queueBatchImportTitle: "Aggiungi batch alla coda",

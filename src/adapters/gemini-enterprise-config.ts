@@ -79,7 +79,7 @@ export interface GeminiEnterpriseSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const GEMINI_ENTERPRISE_CONFIG_VERSION = 4
+export const GEMINI_ENTERPRISE_CONFIG_VERSION = 5
 
 const createGeminiEnterpriseConfig = (): GeminiEnterpriseSiteConfig => {
   const conversationItem = ".conversation"
@@ -131,10 +131,12 @@ const createGeminiEnterpriseConfig = (): GeminiEnterpriseSiteConfig => {
         'textarea:not([type="search"])',
       ],
       submitButton: [
+        `${inputArea} button[aria-label*="Submit"]`,
+        `${inputArea} button[aria-label*="提交"]`,
+        `${inputArea} button[aria-label*="发送"]`,
+        `${inputArea} button[aria-label*="Send"]`,
         'button[aria-label*="Submit"]',
         'button[aria-label*="提交"]',
-        'button[aria-label*="发送"]',
-        'button[aria-label*="Send"]',
         ".send-button",
         '[data-testid*="send"]',
       ],

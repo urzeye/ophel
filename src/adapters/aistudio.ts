@@ -23,6 +23,7 @@ import {
   CONVERSATION_LIST_READY_TIMEOUT_MS,
   waitForConversationLoad,
 } from "~utils/conversation-list-loader"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import { useSettingsStore } from "~stores/settings-store"
 import {
   createExportAssetCollector,
@@ -483,7 +484,7 @@ export class AIStudioAdapter extends SiteAdapter {
 
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (isInsideOphelUi(element)) return false
     return (
       this.config.input.mode === "textarea" &&
       element.matches(this.config.sitePrivateSelectors.validTextarea)

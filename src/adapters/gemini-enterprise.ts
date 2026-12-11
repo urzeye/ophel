@@ -2,7 +2,7 @@
  * Gemini Enterprise 适配器 (business.gemini.google)
  */
 import { SITE_IDS } from "~constants"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
 import { waitForConversationLoad } from "~utils/conversation-list-loader"
 import { htmlToMarkdown } from "~utils/exporter"
 import { setSafeHTML } from "~utils/trusted-types"
@@ -858,18 +858,94 @@ export class GeminiEnterpriseAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
+  private isGeminiEnterpriseStopButton(element: Element): boolean {
+    return this.config.selectors.stopButton.some((selector) => {
+      try {
+        return element.matches(selector) || Boolean(element.closest(selector))
+      } catch {
+        return false
+      }
+    })
+  }
+
+  private isGeminiEnterpriseControlVisible(element: HTMLElement): boolean {
+    if (!element.isConnected) return false
+    if (isInsideOphelUi(element)) return false
+    if (isHiddenByAncestorStyle(element)) return false
+    if (typeof element.getBoundingClientRect !== "function") {
+      return element.offsetParent !== null
+    }
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+
+  findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
+    const editorScope = editor
+      ? DOMToolkit.closestComposed(
+          editor,
+          `${this.config.sitePrivateSelectors.inputArea}, ucs-search-bar, form`,
+        )
+      : null
+
+    // 在已知输入区容器内允许跨嵌套 ShadowRoot 匹配 Send/发送；
+    // 无输入区容器时仅使用配置中已收窄的选择器，不命中页面无关 Send 按钮或 Ophel UI。
+    const selectors = editorScope
+      ? [
+          ...this.getSubmitButtonSelectors(),
+          'button[aria-label*="发送"]',
+          'button[aria-label*="Send"]',
+        ]
+      : this.getSubmitButtonSelectors()
+
+    const queryParents: Node[] = editorScope
+      ? editorScope.shadowRoot
+        ? [editorScope.shadowRoot, editorScope]
+        : [editorScope]
+      : [document]
+
+    const seen = new Set<HTMLElement>()
+    let firstVisibleFallback: HTMLElement | null = null
+
+    for (const parent of queryParents) {
+      for (const selector of selectors) {
+        const matched = DOMToolkit.query(selector, {
+          parent,
+          all: true,
+          shadow: true,
+        }) as Element[] | null
+        if (!matched || !Array.isArray(matched)) continue
+
+        for (const node of matched) {
+          if (!(node instanceof HTMLElement) || seen.has(node)) continue
+          seen.add(node)
+
+          if (this.isGeminiEnterpriseStopButton(node)) continue
+          if (!this.isGeminiEnterpriseControlVisible(node)) continue
+
+          if (!this.isSubmitButtonDisabled(node)) {
+            return node
+          }
+
+          if (!firstVisibleFallback) {
+            firstVisibleFallback = node
+          }
+        }
+      }
+    }
+
+    return firstVisibleFallback
+  }
+
   isValidTextarea(element: HTMLElement): boolean {
     // 排除搜索框
     if ((element as HTMLInputElement).type === "search") return false
     if (element.matches(this.config.sitePrivateSelectors.textareaHostExclusion)) return false
     if (element.getAttribute("aria-label")?.includes("搜索")) return false
     if ((element as HTMLInputElement).placeholder?.includes("搜索")) return false
-    // 排除脚本自己的 UI
+    // 排除脚本自己的 UI（面板、队列 overlay、弹窗层等）
     if (element.classList.contains("prompt-search-input")) return false
     if (element.id === "prompt-search") return false
-    if (element.closest(".gh-main-panel")) return false
-    // 排除队列 overlay 及其他扩展 UI 的输入框
-    if (element.closest(".gh-queue-panel")) return false
+    if (isInsideOphelUi(element)) return false
     if (
       Array.from(element.classList).some(
         (cls) => cls.startsWith("gh-queue-") || cls.startsWith("gh-"),

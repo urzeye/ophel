@@ -16,7 +16,7 @@ import {
 } from "~core/outline/dom-outline"
 import { platform } from "~platform"
 import { geminiNativeThemeCss } from "~styles/native-theme-adapters/gemini"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
 import { getEditorText } from "~utils/editor-text"
 import {
   CONVERSATION_LIST_READY_TIMEOUT_MS,
@@ -830,6 +830,7 @@ interface GeminiOutlineWordCountCacheEntry {
 
 export class GeminiAdapter extends SiteAdapter {
   protected config: GeminiSiteConfig = GEMINI_CONFIG
+  private editorOperationId = 0
   private cachedAccountEmail: string | null = null
   private accountEmailLastDetectAt = 0
   private myStuffEnhancer: GeminiMyStuffEnhancer | null = null
@@ -2472,37 +2473,14 @@ export class GeminiAdapter extends SiteAdapter {
 
   private isGeminiControlVisible(element: HTMLElement): boolean {
     if (!element.isConnected) return false
-    if (element.closest(".gh-main-panel, .gh-queue-panel, .gh-dialog-overlay")) return false
+    if (isInsideOphelUi(element)) return false
 
     if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
       return element.offsetParent !== null
     }
 
-    const style = window.getComputedStyle(element)
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      style.visibility === "collapse" ||
-      parseFloat(style.opacity || "1") <= 0
-    ) {
-      return false
-    }
-
-    // Angular 动画常把外层 send-button-container 置为 opacity: 0 或隐藏，顺带校验容器可见性
-    const sendContainer = element.closest<HTMLElement>(
-      '[data-test-id="send-button-container"], .send-button-container',
-    )
-    if (sendContainer && sendContainer !== element) {
-      const containerStyle = window.getComputedStyle(sendContainer)
-      if (
-        containerStyle.display === "none" ||
-        containerStyle.visibility === "hidden" ||
-        containerStyle.visibility === "collapse" ||
-        parseFloat(containerStyle.opacity || "1") <= 0
-      ) {
-        return false
-      }
-    }
+    // 沿祖先链校验隐藏/透明态（覆盖 send-button-container、gem-icon-button 及任意 Angular 动画容器）
+    if (isHiddenByAncestorStyle(element)) return false
 
     if (typeof element.getBoundingClientRect !== "function") {
       return element.offsetParent !== null
@@ -2528,12 +2506,10 @@ export class GeminiAdapter extends SiteAdapter {
     // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回
     if (this.isGenerating()) return null
 
-    const scopes: ParentNode[] = []
-    const editorScope = editor?.closest(".input-area-container, input-container, form")
-    if (editorScope) {
-      scopes.push(editorScope)
-    }
-    scopes.push(document)
+    const editorScope =
+      editor?.closest(".input-area-container, input-container") || editor?.closest("form") || null
+    // 存在输入区容器时仅在容器内查找，绝不逃逸到全局 document 扫宽泛选择器
+    const scopes: ParentNode[] = editorScope ? [editorScope] : [document]
 
     const seen = new Set<HTMLElement>()
     let firstVisibleFallback: HTMLElement | null = null
@@ -2573,7 +2549,7 @@ export class GeminiAdapter extends SiteAdapter {
 
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
-    if (element.closest(".gh-main-panel, .gh-queue-panel, .gh-dialog-overlay")) return false
+    if (isInsideOphelUi(element)) return false
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }
 
@@ -2594,6 +2570,21 @@ export class GeminiAdapter extends SiteAdapter {
     return normalizedActual.replace(/ /g, "") === normalizedExpected.replace(/ /g, "")
   }
 
+  private async waitForEditorContent(
+    editor: HTMLElement,
+    content: string,
+    isCurrentOperation: () => boolean,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      if (!isCurrentOperation()) return false
+      if (this.hasExpectedEditorContent(editor, content)) return true
+    }
+    return false
+  }
+
   private selectEditorContents(editor: HTMLElement): void {
     const selection = window.getSelection()
     if (!selection) return
@@ -2604,7 +2595,8 @@ export class GeminiAdapter extends SiteAdapter {
     selection.addRange(range)
   }
 
-  insertPrompt(content: string): boolean {
+  async insertPrompt(content: string): Promise<boolean> {
+    const operationId = ++this.editorOperationId
     const editor = this.getTextareaElement()
     if (!editor) return false
 
@@ -2612,6 +2604,8 @@ export class GeminiAdapter extends SiteAdapter {
       this.textarea = null
       return false
     }
+
+    const isCurrentOperation = () => operationId === this.editorOperationId && editor.isConnected
 
     editor.focus()
     if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
@@ -2630,8 +2624,12 @@ export class GeminiAdapter extends SiteAdapter {
       // execCommand 不可用时进入降级分支
     }
 
-    // 第 2 步：合成 paste 事件（Quill 原生支持纯文本粘贴并同步 Angular has-input 状态）
+    // 第 2 步：合成 paste 事件（Quill 原生支持纯文本粘贴并同步 Angular has-input 状态）。
+    // Quill 的 Clipboard 模块常在微任务 / 短 timer 后异步写入 Delta，
+    // 若同步判定失败立即进入第 3 步直写 DOM，会与异步粘贴竞态导致重复内容或破坏选区状态。
     try {
+      if (!isCurrentOperation()) return false
+      const hadExpectedBeforePaste = this.hasExpectedEditorContent(editor, content)
       editor.focus()
       this.selectEditorContents(editor)
       const dataTransfer = new DataTransfer()
@@ -2642,13 +2640,26 @@ export class GeminiAdapter extends SiteAdapter {
         clipboardData: dataTransfer,
       })
       editor.dispatchEvent(pasteEvent)
-      if (this.hasExpectedEditorContent(editor, content)) {
+      // 若粘贴前内容已相同且没有监听器接管 paste（defaultPrevented === false），
+      // 不能误把旧文本当作粘贴成功，继续走后续兜底以触发完整事件同步
+      const pasteCouldHaveApplied = !hadExpectedBeforePaste || pasteEvent.defaultPrevented
+      if (pasteCouldHaveApplied && this.hasExpectedEditorContent(editor, content)) {
         editor.dispatchEvent(new Event("input", { bubbles: true }))
         return true
+      }
+
+      if (pasteCouldHaveApplied) {
+        const pasteWaitMs = pasteEvent.defaultPrevented ? 200 : 60
+        if (await this.waitForEditorContent(editor, content, isCurrentOperation, pasteWaitMs)) {
+          editor.dispatchEvent(new Event("input", { bubbles: true }))
+          return true
+        }
       }
     } catch {
       // ClipboardEvent / DataTransfer 不可用时继续兜底
     }
+
+    if (!isCurrentOperation()) return false
 
     // 第 3 步：按 Quill 段落结构回退写入 DOM，并触发 input/change 事件
     const lines = content.replace(/\r\n?/g, "\n").split("\n")
@@ -2679,6 +2690,7 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   clearTextarea(): void {
+    this.editorOperationId++
     if (!this.textarea) return
     if (!this.textarea.isConnected) {
       this.textarea = null

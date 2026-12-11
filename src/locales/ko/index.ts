@@ -1976,6 +1976,8 @@ export const ko = {
   queueEditSave: "저장",
   queueEditCancel: "취소",
   queueEditedNotSent: "편집 내용이 변경되어 이 큐 항목이 전송되지 않았습니다",
+  queueItemFailed: "전송에 실패했습니다. 재시도하거나 삭제하세요.",
+  queueRetry: "재시도",
   queueForceSend: "강제 전송",
   queueBatchImport: "일괄 추가",
   queueBatchImportTitle: "대기열에 일괄 추가",

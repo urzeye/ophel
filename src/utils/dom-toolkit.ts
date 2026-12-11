@@ -162,6 +162,57 @@ export const OPHEL_HOVER_WIDTH_RETAIN_LAYER_SELECTOR = [
   ".gh-release-notes-overlay",
 ].join(", ")
 
+export const OPHEL_OWN_UI_SELECTOR = [
+  ".gh-root",
+  ".gh-main-panel",
+  ".gh-queue-panel",
+  ".gh-queue-capsule-anchor",
+  ".gh-queue-capsule",
+  ".gh-dialog-overlay",
+  `[${OPHEL_INTERACTION_LAYER_ATTR}="true"]`,
+].join(", ")
+
+export const isInsideOphelUi = (element: Element | null): boolean => {
+  if (!element) return false
+  return Boolean(element.closest(OPHEL_OWN_UI_SELECTOR))
+}
+
+export const hasHiddenStyle = (
+  style: Pick<CSSStyleDeclaration, "display" | "visibility" | "opacity">,
+): boolean =>
+  style.display === "none" ||
+  style.visibility === "hidden" ||
+  style.visibility === "collapse" ||
+  Number.parseFloat(style.opacity || "1") <= 0
+
+/**
+ * 沿祖先链（穿透 ShadowRoot 宿主）检查元素自身或任一祖先是否处于隐藏/透明态。
+ * 覆盖 display: none、visibility: hidden/collapse 与 opacity: 0（如悬停操作栏或 Angular 动画容器）。
+ */
+export const isHiddenByAncestorStyle = (element: HTMLElement): boolean => {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return false
+  }
+
+  let current: HTMLElement | null = element
+  while (current) {
+    if (hasHiddenStyle(window.getComputedStyle(current))) {
+      return true
+    }
+    if (current === document.body || current === document.documentElement) break
+    if (current.parentElement) {
+      current = current.parentElement
+    } else if (typeof ShadowRoot !== "undefined" && typeof current.getRootNode === "function") {
+      const root = current.getRootNode()
+      current = root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : null
+    } else {
+      current = null
+    }
+  }
+
+  return false
+}
+
 const hasOphelLayer = (selector: string, roots?: Array<Element | ShadowRoot>): boolean => {
   const queryRoots =
     roots ??

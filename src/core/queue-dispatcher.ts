@@ -25,9 +25,11 @@ export class QueueDispatcher {
   private readonly pollingTasks = new PollingTaskRegistry()
   private idleCount = 0 // 连续空闲计数
   private isDispatching = false
+  private sendingRetryCounts = new Map<string, number>()
   private postSubmitWaitPromise: Promise<void> | null = null
   private postSubmitAbortController: AbortController | null = null
   private readonly IDLE_THRESHOLD = 2 // 需要连续 N 次检测到空闲才发送
+  private readonly MAX_SENDING_RECOVER_ATTEMPTS = 3
   private readonly POLL_TASK_NAME = "queue-dispatcher"
   private readonly POLL_INTERVAL = 1000 // 轮询间隔 (ms)
   private readonly POST_SUBMIT_MIN_WAIT_MS = 2500
@@ -60,6 +62,7 @@ export class QueueDispatcher {
   stop(): void {
     this.pollingTasks.stop(this.POLL_TASK_NAME)
     this.idleCount = 0
+    this.sendingRetryCounts.clear()
     // 中断提交后等待轮询，避免停止后仍在后台跑满 10 分钟
     this.postSubmitAbortController?.abort()
   }
@@ -69,6 +72,16 @@ export class QueueDispatcher {
    */
   isRunning(): boolean {
     return this.pollingTasks.isRunning(this.POLL_TASK_NAME)
+  }
+
+  /** 调度器是否正在派发或处于提交后等待回复阶段 */
+  isBusy(): boolean {
+    return this.isDispatching || this.postSubmitWaitPromise !== null
+  }
+
+  /** 是否正处于插入/提交临界区 */
+  isDispatchingNow(): boolean {
+    return this.isDispatching
   }
 
   /**
@@ -89,6 +102,13 @@ export class QueueDispatcher {
     const sendingItems = state.items.filter((i) => i.status === "sending")
     if (sendingItems.length > 0) {
       await this.recoverSendingItem(sendingItems[0])
+      return
+    }
+
+    // 存在发送失败项时暂停继续消费后续 pending 项，避免乱序发送或连续失败导致队列静默蒸发；
+    // 等待用户在队列浮层中重试或移除失败项后再继续。
+    if (state.items.some((i) => i.status === "failed")) {
+      this.idleCount = 0
       return
     }
 
@@ -157,8 +177,7 @@ export class QueueDispatcher {
       )
       const insertOk = await this.promptManager.insertPrompt(contentToSend)
       if (!insertOk) {
-        console.warn("[QueueDispatcher] 插入提示词失败，已标记失败:", item.id)
-        store.updateStatus(item.id, "failed")
+        this.markItemFailed(item.id, "插入提示词失败")
         return
       }
 
@@ -229,12 +248,22 @@ export class QueueDispatcher {
   }
 
   private completeItem(itemId: string): void {
+    this.sendingRetryCounts.delete(itemId)
     const store = useQueueStore.getState()
     store.updateStatus(itemId, "sent")
     store.remove(itemId)
   }
 
+  private markItemFailed(itemId: string, reason: string): void {
+    this.sendingRetryCounts.delete(itemId)
+    console.warn(`[QueueDispatcher] ${reason}，已标记失败:`, itemId)
+    useQueueStore.getState().updateStatus(itemId, "failed")
+    showToast(t("queueItemFailed"), 3500)
+  }
+
   private async recoverSendingItem(item: QueueItem): Promise<void> {
+    if (this.isDispatching) return
+
     if (this.adapter.isGenerating()) {
       this.idleCount = 0
       return
@@ -261,6 +290,9 @@ export class QueueDispatcher {
 
     this.idleCount = 0
     this.isDispatching = true
+    const attempt = (this.sendingRetryCounts.get(item.id) ?? 0) + 1
+    this.sendingRetryCounts.set(item.id, attempt)
+
     try {
       const submitShortcut =
         useSettingsStore.getState().settings.features?.prompts?.submitShortcut ?? "enter"
@@ -276,18 +308,43 @@ export class QueueDispatcher {
         item.metadata?.quoteRef,
       )
 
-      if (editorContent && editorContent !== rawEditorContent.trim()) {
+      // 若之前 DOM 回退写入未触发框架输入态（发送按钮持续不可用）或已进入二次重试，
+      // 主动重新执行 insertPrompt 触发框架事件同步，避免普通项陷入每 2 秒空转死锁。
+      const needsResync =
+        (Boolean(editorContent) && editorContent !== rawEditorContent.trim()) ||
+        !this.promptManager.hasEnabledSubmitButton() ||
+        attempt > 1
+      if (needsResync && editorContent) {
         await this.promptManager.insertPrompt(editorContent)
       }
 
       const submitOk = await this.promptManager.submitPrompt(submitShortcut)
+      if (submitOk) {
+        this.completeItem(item.id)
+        this.startPostSubmitWait()
+        return
+      }
 
-      if (!submitOk) return
+      if (!this.isItemContentInEditor(item)) {
+        const hasRemainingEditorText = Boolean(this.promptManager.getCurrentEditorContent().trim())
+        if (hasRemainingEditorText) {
+          showToast(t("queueEditedNotSent"))
+        }
+        this.completeItem(item.id)
+        if (!hasRemainingEditorText) {
+          this.startPostSubmitWait()
+        }
+        return
+      }
 
-      this.completeItem(item.id)
-      this.startPostSubmitWait()
+      if (attempt >= this.MAX_SENDING_RECOVER_ATTEMPTS) {
+        this.markItemFailed(item.id, "发送重试超限")
+      }
     } catch (error) {
       console.error("[QueueDispatcher] 重试发送失败:", error)
+      if (attempt >= this.MAX_SENDING_RECOVER_ATTEMPTS) {
+        this.markItemFailed(item.id, "发送重试异常")
+      }
     } finally {
       this.isDispatching = false
     }
@@ -348,10 +405,13 @@ export class QueueDispatcher {
     }
   }
 
-  private startPostSubmitWait(): void {
-    if (this.postSubmitWaitPromise) return
+  private startPostSubmitWait(restart = false): void {
+    if (this.postSubmitWaitPromise) {
+      if (!restart) return
+      this.postSubmitAbortController?.abort()
+      this.postSubmitWaitPromise = null
+    }
 
-    this.postSubmitAbortController?.abort()
     const controller = new AbortController()
     this.postSubmitAbortController = controller
 
@@ -360,23 +420,27 @@ export class QueueDispatcher {
         console.error("[QueueDispatcher] 等待回复结束失败:", error)
       })
       .finally(() => {
-        this.postSubmitWaitPromise = null
         if (this.postSubmitAbortController === controller) {
+          this.postSubmitWaitPromise = null
           this.postSubmitAbortController = null
+          this.idleCount = 0
         }
-        this.idleCount = 0
       })
   }
 
   /**
    * 立即发送一条提示词（不入队，直接发送）
-   * 用于 AI 空闲时的直接发送场景
+   * 用于 AI 空闲时的直接发送场景或用户主动插队强制发送
    */
   async sendImmediately(
     content: string,
     submitShortcut?: "enter" | "ctrlEnter",
     metadata?: QueueItem["metadata"],
   ): Promise<boolean> {
+    if (this.isDispatching) return false
+
+    this.isDispatching = true
+    this.idleCount = 0
     try {
       const visibleContent = stripQuickQuoteMarkers(content)
       rememberQuickQuoteReferenceForContent(visibleContent, metadata?.quoteRef)
@@ -390,11 +454,65 @@ export class QueueDispatcher {
       if (!insertOk) return false
 
       const submitOk = await this.promptManager.submitPrompt(submitShortcut)
-      return submitOk
+      if (submitOk) {
+        this.startPostSubmitWait(true)
+        return true
+      }
+
+      if (visibleContent.trim().length > 0 && !this.promptManager.hasEditorContent()) {
+        this.startPostSubmitWait(true)
+        return true
+      }
+
+      return false
     } catch (error) {
       console.error("[QueueDispatcher] 立即发送失败:", error)
       return false
+    } finally {
+      this.isDispatching = false
     }
+  }
+
+  /**
+   * 重试一条标记为 failed 的队列项。
+   * 若该项内容仍在输入框中，转为 sending 并立即触发一次重同步恢复；否则放回 pending 并尝试立即派发。
+   */
+  async retryItem(itemId: string): Promise<boolean> {
+    const store = useQueueStore.getState()
+    const item = store.items.find((entry) => entry.id === itemId && entry.status === "failed")
+    if (!item) return false
+
+    this.sendingRetryCounts.delete(item.id)
+    this.idleCount = 0
+
+    if (!this.isRunning()) {
+      this.start()
+    }
+
+    if (this.isItemContentInEditor(item)) {
+      store.updateStatus(item.id, "sending")
+      if (
+        !store.isPaused &&
+        !this.isDispatching &&
+        !this.postSubmitWaitPromise &&
+        !this.adapter.isGenerating()
+      ) {
+        this.idleCount = this.IDLE_THRESHOLD - 1
+        await this.recoverSendingItem({ ...item, status: "sending" })
+      }
+      return true
+    }
+
+    store.updateStatus(item.id, "pending")
+    if (
+      !store.isPaused &&
+      !this.isDispatching &&
+      !this.postSubmitWaitPromise &&
+      !this.adapter.isGenerating()
+    ) {
+      await this.processNextNow()
+    }
+    return true
   }
 
   /**
@@ -409,8 +527,10 @@ export class QueueDispatcher {
     if (this.adapter.isGenerating()) return false
     if (this.promptManager.hasEditorContent()) return false
 
-    const hasSending = state.items.some((item) => item.status === "sending")
-    if (hasSending) return false
+    const hasBlockingItem = state.items.some(
+      (item) => item.status === "sending" || item.status === "failed",
+    )
+    if (hasBlockingItem) return false
 
     const hasPending = state.items.some((item) => item.status === "pending")
     if (!hasPending) return false

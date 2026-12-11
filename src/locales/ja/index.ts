@@ -2001,6 +2001,8 @@ export const ja = {
   queueEditSave: "保存",
   queueEditCancel: "キャンセル",
   queueEditedNotSent: "入力内容が変更されたため、このキュー項目は送信されませんでした",
+  queueItemFailed: "送信に失敗しました。再試行または削除してください。",
+  queueRetry: "再試行",
   queueForceSend: "強制送信",
   queueBatchImport: "一括追加",
   queueBatchImportTitle: "キューに一括追加",
