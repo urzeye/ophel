@@ -87,10 +87,16 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   const store = useQueueStore()
   const prompts = usePromptsStore((state) => state.prompts)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const inputValueRef = useRef("")
   const batchTextareaRef = useRef<HTMLTextAreaElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const isBatchSubmittingRef = useRef(false)
   const batchProcessTimerRef = useRef<number | null>(null)
+
+  const updateInputValue = useCallback((value: string) => {
+    inputValueRef.current = value
+    setInputValue(value)
+  }, [])
 
   const displayItems = items.filter(
     (i) => i.status === "pending" || i.status === "sending" || i.status === "failed",
@@ -522,10 +528,13 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   // ==================== 提交逻辑 ====================
 
   const handleSubmit = useCallback(async () => {
-    const content = inputValue.trim()
+    // 通过同步 ref 消费并立即清空当前输入，防止同一帧内双击发送按钮或连续 Enter
+    // 在 React 提交 setInputValue("") 前读到旧 inputValue 导致重复入队，
+    // 同时允许用户在上一条仍在 sendImmediately 期间输入新内容继续正常入队。
+    const content = inputValueRef.current.trim()
     if (!content) return
 
-    setInputValue("")
+    updateInputValue("")
 
     const currentState = useQueueStore.getState()
     const hasQueuedItems = currentState.items.some(
@@ -536,7 +545,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
     if (generatingNow || hasQueuedItems || dispatcher.isBusy() || currentState.isPaused) {
       // AI 正在生成、调度器忙碌或已有排队/失败项 -> 按 FIFO 加入队列
-      store.enqueue(content)
+      currentState.enqueue(content)
       // 确保调度器在运行
       if (!dispatcher.isRunning()) {
         dispatcher.start()
@@ -552,7 +561,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
         dispatcher.markImmediateSendFailed(content)
       }
     }
-  }, [adapter, dispatcher, inputValue, store, submitShortcut])
+  }, [adapter, dispatcher, submitShortcut, updateInputValue])
 
   // 队列输入框键盘事件处理（使用捕获阶段，避免被 Guard 拦截）
   useEffect(() => {
@@ -572,7 +581,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
         if (shouldSubmit) {
           e.preventDefault()
           e.stopPropagation()
-          handleSubmit()
+          void handleSubmit()
         }
         // 如果不应该发送，让 Enter 正常换行（不 preventDefault）
       }
@@ -788,9 +797,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     // isPageModalOpen 恢复为 false 时 textarea 是全新节点,内联高度丢失,需要重算
   }, [inputValue, isPageModalOpen, adjustTextareaHeight])
 
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setInputValue(e.target.value)
-  }, [])
+  const handleInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateInputValue(e.target.value)
+    },
+    [updateInputValue],
+  )
 
   // ==================== 渲染 ====================
 

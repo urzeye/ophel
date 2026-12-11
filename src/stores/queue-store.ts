@@ -48,6 +48,7 @@ interface QueueState {
 
   // Actions
   enqueue: (content: string, metadata?: QueueItemMetadata) => QueueItem
+  enqueueFront: (content: string, metadata?: QueueItemMetadata) => QueueItem
   enqueueMany: (contents: Array<string | QueueEnqueueInput>) => QueueItem[]
   dequeue: () => QueueItem | null
   remove: (id: string) => void
@@ -89,6 +90,14 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
     const item = createQueueItem(content.trim(), metadata)
     set((state) => ({
       items: [...state.items, item],
+    }))
+    return item
+  },
+
+  enqueueFront: (content, metadata) => {
+    const item = createQueueItem(content.trim(), metadata)
+    set((state) => ({
+      items: [item, ...state.items],
     }))
     return item
   },

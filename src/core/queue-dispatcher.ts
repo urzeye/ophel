@@ -550,10 +550,11 @@ export class QueueDispatcher {
 
   /**
    * 将一次直接发送失败的内容登记为 failed 队列项并提示用户，避免用户输入静默丢失。
+   * 置于队列头部以维持提交顺序：即使发送期间用户又入队了后续提示词，重试时仍优先发出本条。
    */
   markImmediateSendFailed(content: string, metadata?: QueueItem["metadata"]): QueueItem {
     const store = useQueueStore.getState()
-    const item = store.enqueue(content, metadata)
+    const item = store.enqueueFront(content, metadata)
     this.markItemFailed(item.id, "立即发送失败")
     if (!this.isRunning()) {
       this.start()
