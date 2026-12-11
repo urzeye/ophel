@@ -172,7 +172,7 @@ export interface GeminiSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时递增（相对上一 release 版本 +1），使旧缓存 patch 自动失效。一次发版周期内无需重复递增。 */
-export const GEMINI_CONFIG_VERSION = 10
+export const GEMINI_CONFIG_VERSION = 11
 
 const createGeminiConfig = (): GeminiSiteConfig => {
   const userQuery = "user-query"
@@ -256,16 +256,18 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         '[aria-label*="Enter a prompt"]',
       ],
       submitButton: [
-        'button[aria-label*="Send"]',
-        'button[aria-label*="发送"]',
-        ".send-button",
-        ".send-button.submit",
-        "button.send-button.submit",
-        "gem-icon-button.send-button.submit",
-        ".send-button-container button",
-        '[data-testid*="send"]',
-        '[data-test-id*="send-button"]',
-        'button:has(mat-icon[fonticon="send"])',
+        "gem-icon-button.send-button.submit:not(.stop) button",
+        "button.send-button.submit:not(.stop)",
+        '[data-test-id="send-button-container"] .send-button:not(.stop) button',
+        ".send-button-container .send-button:not(.stop) button",
+        '[data-test-id="send-button-container"] button:has(mat-icon[fonticon="arrow_upward"])',
+        '[data-test-id="send-button-container"] button:has(mat-icon[data-mat-icon-name="arrow_upward"])',
+        'button:has(mat-icon[fonticon="send"]):not(.stop)',
+        'button:has(mat-icon[data-mat-icon-name="send"]):not(.stop)',
+        '[data-test-id="send-button-container"] button[aria-label*="Send"]',
+        '[data-test-id="send-button-container"] button[aria-label*="发送"]',
+        'button[aria-label*="Send"]:not(.stop)',
+        'button[aria-label*="发送"]:not(.stop)',
       ],
       responseContainer,
       chatContent: [
@@ -278,11 +280,13 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       userQuery,
       assistantResponse,
       stopButton: [
-        'button:has(mat-icon[fonticon="stop"])',
-        'mat-icon[fonticon="stop"]',
-        ".send-button.stop",
+        "gem-icon-button.send-button.stop button",
+        '[data-test-id="send-button-container"] .send-button.stop button',
         "button.send-button.stop",
-        "gem-icon-button.send-button.stop",
+        '[data-test-id="send-button-container"] button:has(mat-icon[fonticon="stop"])',
+        '[data-test-id="send-button-container"] button:has(mat-icon[data-mat-icon-name="stop"])',
+        'button:has(mat-icon[fonticon="stop"])',
+        'button:has(mat-icon[data-mat-icon-name="stop"])',
         '[data-test-id*="stop-button"]',
       ],
       scrollContainer: [responseContainer],
@@ -300,10 +304,13 @@ const createGeminiConfig = (): GeminiSiteConfig => {
     },
     generating: {
       existsSelectors: [
-        'mat-icon[fonticon="stop"]',
-        ".send-button.stop",
-        "button.send-button.stop",
         "gem-icon-button.send-button.stop",
+        "button.send-button.stop",
+        ".send-button.stop",
+        '[data-test-id="send-button-container"] mat-icon[fonticon="stop"]',
+        '[data-test-id="send-button-container"] mat-icon[data-mat-icon-name="stop"]',
+        '.input-area-container mat-icon[fonticon="stop"]',
+        '.input-area-container mat-icon[data-mat-icon-name="stop"]',
         '[data-test-id*="stop-button"]',
       ],
     },
