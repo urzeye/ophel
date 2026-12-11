@@ -67,17 +67,18 @@
 }
 
 .gh-cleanup-undo-notice {
+  position: relative;
   flex-wrap: nowrap;
   animation: gh-cleanup-undo-enter 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.gh-cleanup-undo-notice .gh-cleanup-undo-message {
+.gh-cleanup-undo-notice .gh-undo-notice-message {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow-wrap: normal;
 }
-.gh-cleanup-undo-notice .gh-cleanup-undo-action {
+.gh-cleanup-undo-notice .gh-undo-notice-action {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
@@ -93,41 +94,41 @@
   white-space: nowrap;
   transition: background 150ms ease;
 }
-.gh-cleanup-undo-notice .gh-cleanup-undo-action:hover:not(:disabled) {
+.gh-cleanup-undo-notice .gh-undo-notice-action:hover:not(:disabled) {
   background: color-mix(in srgb, var(--gh-primary, #4285f4) 8%, transparent);
   text-decoration: none;
 }
-.gh-cleanup-undo-notice .gh-cleanup-undo-action:active:not(:disabled) {
+.gh-cleanup-undo-notice .gh-undo-notice-action:active:not(:disabled) {
   background: color-mix(in srgb, var(--gh-primary, #4285f4) 14%, transparent);
 }
-.gh-cleanup-countdown {
+.gh-cleanup-undo-notice .gh-undo-countdown {
   display: grid;
   flex: 0 0 24px;
   width: 24px;
   height: 24px;
   place-items: center;
 }
-.gh-cleanup-countdown > * {
+.gh-cleanup-undo-notice .gh-undo-countdown > * {
   grid-area: 1 / 1;
 }
-.gh-cleanup-countdown circle {
+.gh-cleanup-undo-notice .gh-undo-countdown circle {
   stroke: currentColor;
   stroke-width: 2;
 }
-.gh-cleanup-countdown-track {
+.gh-cleanup-undo-notice .gh-undo-countdown-track {
   opacity: 0.18;
 }
-.gh-cleanup-countdown-progress {
+.gh-cleanup-undo-notice .gh-undo-countdown-progress {
   stroke-linecap: round;
 }
-.gh-cleanup-countdown-seconds {
+.gh-cleanup-undo-notice .gh-undo-countdown-seconds {
   color: var(--gh-text, #1f2937);
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
-.gh-cleanup-undo-notice > .gh-cleanup-undo-hint {
+.gh-cleanup-undo-notice > .gh-undo-notice-hint {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -148,7 +149,7 @@
   .gh-cleanup-undo-notice {
     animation: none;
   }
-  .gh-cleanup-undo-notice .gh-cleanup-undo-action {
+  .gh-cleanup-undo-notice .gh-undo-notice-action {
     transition: none;
   }
 }

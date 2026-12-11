@@ -13,6 +13,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 - **Google AI Mode SitePack** — Added a SitePack for Google Search AI Mode with outlines, top and bottom scrolling, clean conversation export, prompt insertion, and path-scoped custom domain bindings. (#1117)
 
+### ✨ Improvements
+
+- **Prompt Queue removal undo** — Removing a queued prompt or clearing the queue now shows a 5-second countdown undo bar to restore removed prompts in their original order. (#1123)
+
 ### 🐛 Bug Fixes
 
 - **ChatGPT New Chat lingering draft** — Fixed an issue where sending a message from a new ChatGPT chat via the send shortcut or prompt actions left the previous prompt in the input box on the next new chat. (#1040, #1118)
