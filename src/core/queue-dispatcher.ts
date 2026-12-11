@@ -598,13 +598,17 @@ export class QueueDispatcher {
    * 移除队列条目；若移除的是 failed/sending 条目且输入框里仍残留其未经手动改动的文本，
    * 主动清空输入框以便后续 pending 条目继续自动派发。
    */
-  async removeItem(itemId: string): Promise<void> {
+  async removeItem(itemId: string, options?: { withUndo?: boolean }): Promise<void> {
     const store = useQueueStore.getState()
     const item = store.items.find((entry) => entry.id === itemId)
     const staleFailedSnapshot = this.failedEditorSnapshots.get(itemId)
     this.sendingRetryCounts.delete(itemId)
     this.failedEditorSnapshots.delete(itemId)
-    store.remove(itemId)
+    if (options?.withUndo) {
+      store.removeWithUndo(itemId)
+    } else {
+      store.remove(itemId)
+    }
 
     if (
       item &&
@@ -617,11 +621,39 @@ export class QueueDispatcher {
     }
   }
 
-  clearAll(): void {
+  async clearAll(options?: { withUndo?: boolean }): Promise<number> {
+    const store = useQueueStore.getState()
+    const staleCandidates = store.items
+      .filter((item) => item.status === "failed" || item.status === "sending")
+      .map((item) => ({
+        item,
+        staleSnapshot: this.failedEditorSnapshots.get(item.id),
+      }))
+
     this.sendingRetryCounts.clear()
     this.failedEditorSnapshots.clear()
     this.idleCount = 0
-    useQueueStore.getState().clear()
+
+    let clearedCount = 0
+    if (options?.withUndo) {
+      clearedCount = store.clearWithUndo()
+    } else {
+      clearedCount = store.items.length
+      store.clear()
+    }
+
+    if (
+      !this.isDispatching &&
+      staleCandidates.some(
+        ({ item, staleSnapshot }) =>
+          this.isItemContentInEditor(item) ||
+          (Boolean(staleSnapshot) && this.isTextInEditor(staleSnapshot!)),
+      )
+    ) {
+      await this.promptManager.clearEditor()
+    }
+
+    return clearedCount
   }
 
   /**
