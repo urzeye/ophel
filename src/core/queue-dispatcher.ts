@@ -217,20 +217,18 @@ export class QueueDispatcher {
   }
 
   /**
-   * 在 isDispatching 互斥锁内清空宿主编辑器。
-   * 返回 true 表示已清空（或编辑器已无内容），返回 false 表示清理失败且仍有残留。
+   * 在 isDispatching 互斥锁内清空宿主编辑器，以编辑器实际已无内容作为清理成功依据。
    */
   private async clearEditorWithLock(): Promise<boolean> {
     this.isDispatching = true
-    let clearOk = false
     try {
-      clearOk = await this.promptManager.clearEditor()
+      await this.promptManager.clearEditor()
     } catch (error) {
       console.error("[QueueDispatcher] 清理宿主编辑器失败:", error)
     } finally {
       this.isDispatching = false
     }
-    return clearOk || !this.promptManager.hasEditorContent()
+    return !this.promptManager.hasEditorContent()
   }
 
   // ==================== 轮询与自动派发 ====================
