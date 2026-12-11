@@ -82,6 +82,25 @@ let undoSequence = 0
 const isActiveQueueItem = (item: QueueItem): boolean =>
   item.status === "pending" || item.status === "sending"
 
+const adjustUndoEntriesAfterRemove = (
+  entries: QueueUndoEntry[],
+  removedIndex: number,
+): QueueUndoEntry[] => {
+  const adjusted = new Array<QueueUndoEntry>(entries.length)
+  let cursor = removedIndex
+  // 按撤销回放顺序（逆序）同步索引：位于移除位置或之前的项让光标后移，之后的项索引前移一位
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]
+    if (entry.index <= cursor) {
+      adjusted[i] = entry
+      cursor++
+    } else {
+      adjusted[i] = { ...entry, index: entry.index - 1 }
+    }
+  }
+  return adjusted
+}
+
 const createQueueItem = (content: string, metadata?: QueueItemMetadata): QueueItem => ({
   id: `q_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
   content,
@@ -145,9 +164,21 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
   },
 
   remove: (id) =>
-    set((state) => ({
-      items: state.items.filter((item) => item.id !== id),
-    })),
+    set((state) => {
+      const removedIndex = state.items.findIndex((item) => item.id === id)
+      if (removedIndex === -1) return state
+
+      const nextItems = state.items.filter((item) => item.id !== id)
+      if (!state.undoBatch) return { items: nextItems }
+
+      return {
+        items: nextItems,
+        undoBatch: {
+          ...state.undoBatch,
+          entries: adjustUndoEntriesAfterRemove(state.undoBatch.entries, removedIndex),
+        },
+      }
+    }),
 
   removeWithUndo: (id) => {
     let removed = false
