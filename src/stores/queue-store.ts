@@ -60,7 +60,9 @@ interface QueueState {
 
   // Actions
   enqueue: (content: string, metadata?: QueueItemMetadata) => QueueItem
+  enqueueFront: (content: string, metadata?: QueueItemMetadata) => QueueItem
   enqueueMany: (contents: Array<string | QueueEnqueueInput>) => QueueItem[]
+  moveToFront: (id: string) => boolean
   dequeue: () => QueueItem | null
   remove: (id: string) => void
   removeWithUndo: (id: string) => boolean
@@ -82,6 +84,9 @@ let undoSequence = 0
 const isActiveQueueItem = (item: QueueItem): boolean =>
   item.status === "pending" || item.status === "sending"
 
+const isVisibleQueueItem = (item: QueueItem): boolean =>
+  item.status === "pending" || item.status === "sending" || item.status === "failed"
+
 const adjustUndoEntriesAfterRemove = (
   entries: QueueUndoEntry[],
   removedIndex: number,
@@ -99,6 +104,36 @@ const adjustUndoEntriesAfterRemove = (
     }
   }
   return adjusted
+}
+
+const adjustUndoEntriesAfterInsert = (
+  entries: QueueUndoEntry[],
+  insertedIndex: number,
+): QueueUndoEntry[] => {
+  const adjusted = new Array<QueueUndoEntry>(entries.length)
+  let cursor = insertedIndex
+  // 按撤销回放顺序（逆序）同步索引：位于插入位置之前的项让光标后移，位于插入位置及之后的项后移一位
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]
+    if (entry.index < cursor) {
+      adjusted[i] = entry
+      cursor++
+    } else {
+      adjusted[i] = { ...entry, index: entry.index + 1 }
+    }
+  }
+  return adjusted
+}
+
+const removeUndoEntriesByItemId = (entries: QueueUndoEntry[], itemId: string): QueueUndoEntry[] => {
+  let nextEntries = entries
+  for (let i = nextEntries.length - 1; i >= 0; i--) {
+    if (nextEntries[i].item.id !== itemId) continue
+    const removedEntry = nextEntries[i]
+    const adjustedPrefix = adjustUndoEntriesAfterRemove(nextEntries.slice(0, i), removedEntry.index)
+    nextEntries = [...adjustedPrefix, ...nextEntries.slice(i + 1)]
+  }
+  return nextEntries
 }
 
 const createQueueItem = (content: string, metadata?: QueueItemMetadata): QueueItem => ({
@@ -135,6 +170,21 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
     return item
   },
 
+  enqueueFront: (content, metadata) => {
+    const item = createQueueItem(content.trim(), metadata)
+    set((state) => ({
+      items: [item, ...state.items],
+      // 头部插入会让原列表各项下标整体后移 1 位，同步平移撤销批次下标以维持原位恢复
+      undoBatch: state.undoBatch
+        ? {
+            ...state.undoBatch,
+            entries: adjustUndoEntriesAfterInsert(state.undoBatch.entries, 0),
+          }
+        : null,
+    }))
+    return item
+  },
+
   enqueueMany: (contents) => {
     const items = contents
       .map(normalizeQueueInput)
@@ -148,6 +198,35 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
     }))
 
     return items
+  },
+
+  moveToFront: (id) => {
+    let moved = false
+    set((state) => {
+      const fromIndex = state.items.findIndex((item) => item.id === id && item.status === "pending")
+      if (fromIndex === -1) return state
+
+      const firstPendingIndex = state.items.findIndex((item) => item.status === "pending")
+      if (firstPendingIndex === -1 || fromIndex <= firstPendingIndex) return state
+
+      moved = true
+      const target = state.items[fromIndex]
+      const nextItems = state.items.filter((item) => item.id !== id)
+      nextItems.splice(firstPendingIndex, 0, target)
+
+      if (!state.undoBatch) return { items: nextItems }
+
+      const afterRemove = adjustUndoEntriesAfterRemove(state.undoBatch.entries, fromIndex)
+      const afterInsert = adjustUndoEntriesAfterInsert(afterRemove, firstPendingIndex)
+      return {
+        items: nextItems,
+        undoBatch: {
+          ...state.undoBatch,
+          entries: afterInsert,
+        },
+      }
+    })
+    return moved
   },
 
   dequeue: () => {
@@ -166,17 +245,29 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
   remove: (id) =>
     set((state) => {
       const removedIndex = state.items.findIndex((item) => item.id === id)
-      if (removedIndex === -1) return state
+      const hasInUndo = Boolean(state.undoBatch?.entries.some((entry) => entry.item.id === id))
+      if (removedIndex === -1 && !hasInUndo) return state
 
-      const nextItems = state.items.filter((item) => item.id !== id)
-      if (!state.undoBatch) return { items: nextItems }
+      const nextItems =
+        removedIndex === -1 ? state.items : state.items.filter((item) => item.id !== id)
+      const hasActive = nextItems.some(isActiveQueueItem)
+
+      let nextUndoBatch = state.undoBatch
+      if (nextUndoBatch) {
+        let nextEntries = nextUndoBatch.entries
+        if (removedIndex !== -1) {
+          nextEntries = adjustUndoEntriesAfterRemove(nextEntries, removedIndex)
+        }
+        if (hasInUndo) {
+          nextEntries = removeUndoEntriesByItemId(nextEntries, id)
+        }
+        nextUndoBatch = nextEntries.length > 0 ? { ...nextUndoBatch, entries: nextEntries } : null
+      }
 
       return {
         items: nextItems,
-        undoBatch: {
-          ...state.undoBatch,
-          entries: adjustUndoEntriesAfterRemove(state.undoBatch.entries, removedIndex),
-        },
+        isProcessing: state.isProcessing && hasActive,
+        undoBatch: nextUndoBatch,
       }
     }),
 
@@ -220,16 +311,16 @@ export const useQueueStore = create<QueueState>()((set, get) => ({
   clearWithUndo: () => {
     let clearedCount = 0
     set((state) => {
-      const activeItems = state.items.filter(isActiveQueueItem)
-      clearedCount = activeItems.length
+      const visibleItems = state.items.filter(isVisibleQueueItem)
+      clearedCount = visibleItems.length
       if (clearedCount === 0) {
         return { items: [], isProcessing: false }
       }
 
       // 逆序记录索引，撤销时按 LIFO 依次插回即可还原原有顺序，且排在新入队项之前
       const clearedEntries: QueueUndoEntry[] = []
-      for (let i = activeItems.length - 1; i >= 0; i--) {
-        clearedEntries.push({ item: activeItems[i], index: i })
+      for (let i = visibleItems.length - 1; i >= 0; i--) {
+        clearedEntries.push({ item: visibleItems[i], index: i })
       }
 
       return {

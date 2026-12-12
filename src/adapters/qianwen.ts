@@ -420,7 +420,7 @@ export class QianwenAdapter extends SiteAdapter {
       }
     }
 
-    return super.findSubmitButton(editor)
+    return null
   }
 
   // ==================== 滚动与消息 ====================

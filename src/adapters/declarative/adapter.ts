@@ -21,6 +21,7 @@ import {
   findScrollableAncestor,
   scrollElementInContainer,
 } from "~core/outline/dom-outline"
+import { isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
 import { getEditorText, SLATE_PLACEHOLDER_SELECTOR } from "~utils/editor-text"
 import { htmlToMarkdown } from "~utils/exporter"
 import { getCurrentLang, t } from "~utils/i18n"
@@ -454,15 +455,19 @@ export class DeclarativeAdapter extends SiteAdapter {
 
   private isConfiguredElementVisible(element: Element): boolean {
     if (!element.isConnected) return false
-    if (element.closest(".gh-main-panel, .gh-queue-panel")) return false
+    if (isInsideOphelUi(element)) return false
 
-    const style = window.getComputedStyle(element)
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      Number.parseFloat(style.opacity || "1") === 0
-    ) {
-      return false
+    if (element instanceof HTMLElement) {
+      if (isHiddenByAncestorStyle(element)) return false
+    } else {
+      const style = window.getComputedStyle(element)
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        Number.parseFloat(style.opacity || "1") === 0
+      ) {
+        return false
+      }
     }
 
     const rect = element.getBoundingClientRect()

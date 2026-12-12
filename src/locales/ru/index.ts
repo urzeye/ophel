@@ -1994,7 +1994,11 @@ export const ru = {
   queueEditSave: "Сохранить",
   queueEditCancel: "Отмена",
   queueEditedNotSent: "Содержимое редактора изменилось; элемент очереди не был отправлен",
+  queueItemFailed: "Не удалось отправить. Повторите попытку или удалите.",
+  queueRetry: "Повторить",
   queueForceSend: "Принудительная отправка",
+  queueMoveToFront: "Отправить следующим",
+  queueMovedToFront: "Будет отправлено следующим",
   queueBatchImport: "Массовое добавление",
   queueBatchImportTitle: "Массово добавить в очередь",
   queueBatchImportDesc:

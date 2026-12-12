@@ -14,6 +14,7 @@
  */
 import { SITE_IDS } from "~constants"
 import { grokNativeThemeCss } from "~styles/native-theme-adapters/grok"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   formatExportFileAttachments,
   formatExportImageAttachments,
@@ -1250,7 +1251,7 @@ export class GrokAdapter extends SiteAdapter {
 
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (isInsideOphelUi(element)) return false
     // 必须是 contenteditable 的元素
     return element.getAttribute("contenteditable") === "true"
   }

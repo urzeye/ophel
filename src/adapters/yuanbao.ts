@@ -245,7 +245,11 @@ export class YuanbaoAdapter extends SiteAdapter {
     const primary = document.querySelector(
       this.config.sitePrivateSelectors.primarySubmitButton,
     ) as HTMLElement | null
-    if (this.isVisibleElement(primary) && !this.isDisabledActionButton(primary)) {
+    if (
+      this.isVisibleElement(primary) &&
+      !this.isDisabledActionButton(primary) &&
+      !this.isStopLikeButton(primary)
+    ) {
       return primary
     }
 
