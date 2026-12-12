@@ -134,10 +134,11 @@ export function useShortcuts({
     if (!adapter) return
 
     await withAnchorOp(async (signal) => {
-      // 保存锚点到全局存储
+      // 异步跳转可能取消，确认到达且仍在同一会话后再覆盖锚点。
+      const session = adapter.supportsAsyncOutlineNavigation?.() ? adapter.getSessionId() : null
       const scrollInfo = await getScrollInfo(adapter)
       // 已在顶部时不覆盖锚点，避免重复点击丢失原位置
-      if (!scrollInfo.atTop) anchorStore.set(scrollInfo.scrollTop)
+      if (session === null && !scrollInfo.atTop) anchorStore.set(scrollInfo.scrollTop)
 
       const result = await loadHistoryUntil({
         adapter,
@@ -153,7 +154,12 @@ export function useShortcuts({
       if (!result.success) return
 
       // 接管历史加载的站点已经确认过首轮挂载，避免重新启动一次滚动。
-      if (!adapter.supportsAsyncOutlineNavigation?.()) await smartScrollToTop(adapter)
+      if (session === null) {
+        await smartScrollToTop(adapter)
+      } else {
+        if (adapter.getSessionId() !== session) return
+        if (!scrollInfo.atTop) anchorStore.set(scrollInfo.scrollTop)
+      }
 
       showToast(t("scrolledToTop"))
     })
@@ -168,15 +174,19 @@ export function useShortcuts({
     if (!adapter) return
 
     await withAnchorOp(async (signal) => {
-      // 保存锚点到全局存储
+      const session = adapter.supportsAsyncOutlineNavigation?.() ? adapter.getSessionId() : null
       const scrollInfo = await getScrollInfo(adapter)
       // 已在底部时不覆盖锚点，避免重复点击丢失原位置
-      if (!scrollInfo.atBottom) anchorStore.set(scrollInfo.scrollTop)
+      if (session === null && !scrollInfo.atBottom) anchorStore.set(scrollInfo.scrollTop)
 
       const { virtualEdgeSettled } = await smartScrollToBottom(adapter, { signal })
 
       // 被新锚点操作抢占，或虚拟列表没等到真正到底时，不提示成功
       if (signal.aborted || !virtualEdgeSettled) return
+      if (session !== null) {
+        if (adapter.getSessionId() !== session) return
+        if (!scrollInfo.atBottom) anchorStore.set(scrollInfo.scrollTop)
+      }
 
       showToast(t("scrolledToBottom"))
     })
@@ -376,9 +386,8 @@ export function useShortcuts({
           if (pending) {
             if (!(await pending) || requestId !== headingNavRequestIdRef.current) return
             const retained = outlineManager.findRetainedOutlineNode(targetItem)
-            if (!retained) return
-            lastNavigatedIndexRef.current = retained.index
-            outlineManager.revealNode(retained.index)
+            lastNavigatedIndexRef.current = retained?.index ?? null
+            if (retained) outlineManager.revealNode(retained.index)
           }
           const toastText = targetItem.text?.replace(/\s+/g, " ").trim() || t("locatingOutline")
           showToast(toastText, 1000, { className: "gh-toast--outline-nav", maxWidth: 360 })

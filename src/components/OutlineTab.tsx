@@ -1901,6 +1901,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
         // 通过 adapter 滚动——避免 scrollIntoView 在 Shadow DOM 场景下
         // 意外滚动外层容器（如 Gemini Enterprise 的 mat-sidenav-content）
         const pending = manager.scrollToOutlineTarget(targetElement as HTMLElement)
+        let activeNode: OutlineNode | null = node
         if (pending) {
           // 只在落定后提交高亮与完成回调。失败时仍保留原高亮，手动模式也无需回滚。
           const settled = await pending
@@ -1909,17 +1910,21 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
             triggerScrollSyncRef.current?.()
             return
           }
-          const retained = manager.findRetainedOutlineNode(node)
-          if (!retained) return
-          node = retained
-          targetElement = retained.element ?? targetElement
+          activeNode = manager.findRetainedOutlineNode(node)
+          targetElement = activeNode?.element ?? targetElement
         }
-        updateActiveIndex(node.index, node)
-        updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
+        if (activeNode) {
+          updateActiveIndex(activeNode.index, activeNode)
+          updateVisibleHighlightIndex(getVisibleHighlightIndex(activeNode.index))
+        } else if (asyncNavigation) {
+          triggerScrollSyncRef.current?.()
+        }
 
-        // 高亮效果
-        targetElement.classList.add("outline-highlight")
-        setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
+        // 即便刷新后大纲不再包含该标题，已成功的页面跳转仍应反馈并收起抽屉。
+        if (targetElement.isConnected) {
+          targetElement.classList.add("outline-highlight")
+          setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
+        }
         onJumped?.()
       } else if (
         node.isGhost &&

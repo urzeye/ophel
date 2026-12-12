@@ -225,6 +225,7 @@ const CHATGPT_TOP_PAGINATION_WAIT_MS = 2200
 const CHATGPT_TOP_PAGINATION_ACTIVE_WAIT_MS = 6000
 const CHATGPT_TOP_PAGINATION_MAX_WAITS = 12
 const CHATGPT_SHELL_MOUNT_WAIT_MS = 900
+const CHATGPT_DIL_CARD_SELECTOR = '[data-dil-response] [data-d-component="grid-item"]'
 
 // Stage 3 前台短确认参数（首次瞬时对齐 + 捕获首波即时抖动/CM 批挂，随后无缝交接给后台守护）
 const CHATGPT_STAGE3_FOREGROUND_MIN_MS = 180
@@ -3392,6 +3393,16 @@ export class ChatGPTAdapter extends SiteAdapter {
     )
   }
 
+  /** 采集、编号和重抓必须排除同一批装饰标题，否则同名正文会拿到错误的出现序号。 */
+  private shouldSkipOutlineHeading(element: Element): boolean {
+    return (
+      this.isExcludedChatGPTNode(element) ||
+      this.shouldSkipElement(element) ||
+      this.isInRenderedMarkdownContainer(element) ||
+      Boolean(element.closest(CHATGPT_DIL_CARD_SELECTOR))
+    )
+  }
+
   /**
    * 统一真值身份解析器（消息级 UUID）：
    * 按精确度从内向外独立调用 closest()，杜绝逗号选择器被外层 turn 容器遮蔽。
@@ -3712,7 +3723,9 @@ export class ChatGPTAdapter extends SiteAdapter {
   private matchChatGPTHeadings(
     headings: ChatGPTHistoryOutlineHeading[],
     mounted: OutlineItem[],
-  ): number[] {
+    hasHtmlHeadings: boolean,
+  ): { heading: ChatGPTHistoryOutlineHeading; domIndex: number }[] {
+    if (!mounted.length) return headings.map((heading) => ({ heading, domIndex: -1 }))
     const keyOf = (heading: { level: number; text: string }) =>
       `${heading.level}:${this.normalizeHeadingMatchText(heading.text)}`
     const expectedCounts = new Map<string, number>()
@@ -3732,24 +3745,29 @@ export class ChatGPTAdapter extends SiteAdapter {
       headings.length === mounted.length &&
       headings.every((heading, index) => heading.level === mounted[index].level)
 
-    return headings.map((heading, index) => {
+    const matches: { heading: ChatGPTHistoryOutlineHeading; domIndex: number }[] = []
+    headings.forEach((heading, index) => {
       const key = keyOf(heading)
       const indexes = mountedIndexes.get(key)
+      const expected = expectedCounts.get(key) ?? 0
+      let domIndex = -1
       if (indexes) {
-        return indexes.length === expectedCounts.get(key) ? indexes[heading.occurrence] : -1
-      }
-
-      // 仅公式渲染导致文本变形且两边层级序列完整时按序匹配，不占用其他标题的精确匹配。
-      if (
+        // 同名 HTML 标题可能在 Markdown 标题之前。整组交给 DOM 按实际顺序编号，
+        // 若挂载数不足则保留 API 条目并等待，不能猜是哪一次出现。
+        if (hasHtmlHeadings && indexes.length > expected) return
+        if (indexes.length === expected) domIndex = indexes[heading.occurrence]
+      } else if (
         sameStructure &&
-        expectedCounts.get(key) === 1 &&
+        expected === 1 &&
         !expectedCounts.has(keyOf(mounted[index])) &&
         mounted[index].element?.querySelector(".katex, math")
       ) {
-        return index
+        // 仅公式渲染导致文本变形且两边层级序列完整时按序匹配。
+        domIndex = index
       }
-      return -1
+      matches.push({ heading, domIndex })
     })
+    return matches
   }
 
   /** 每条消息只归并一次，保留同一回复内的 API 标题顺序和 DOM 中新分支的相对位置。 */
@@ -3762,7 +3780,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const mountedById = new Map<string, OutlineItem[]>()
     const orderedDom: Array<string | BranchMergeEntry<OutlineItem>> = []
     for (const item of domItems) {
-      if (item.element?.closest('[data-dil-response] [data-d-component="grid-item"]')) continue
+      if (item.element?.closest(CHATGPT_DIL_CARD_SELECTOR)) continue
       const role = item.isUserQuery ? "user" : "assistant"
       const messageId = this.resolveApiMessageId(item.element, role, data)
       if (!messageId) {
@@ -3805,7 +3823,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (!assistant) continue
       const headings = assistant.headings.filter((heading) => heading.level <= maxLevel)
       const domHeadings = mounted ?? []
-      const matches = mounted ? this.matchChatGPTHeadings(headings, mounted) : []
+      const matches = this.matchChatGPTHeadings(headings, domHeadings, assistant.hasHtmlHeadings)
 
       // HTML 标题没有 Markdown 序号，按 DOM 在相邻已匹配标题之间补入。
       // 已解析的普通回复不额外收录 DIL 组件生成的卡片标题。
@@ -3814,13 +3832,17 @@ export class ChatGPTAdapter extends SiteAdapter {
         if (assistant.headings.length > 0 && !assistant.hasHtmlHeadings) return
         while (cursor < end) {
           const item = domHeadings[cursor++]
-          if (headings.some((h) => h.level === item.level && h.text === item.text)) continue
+          if (
+            matches.some(
+              ({ heading }) => heading.level === item.level && heading.text === item.text,
+            )
+          )
+            continue
           entries.push({ messageId, item })
         }
       }
 
-      headings.forEach((heading, index) => {
-        const domIndex = matches[index] ?? -1
+      matches.forEach(({ heading, domIndex }) => {
         if (domIndex >= 0) {
           appendExtraHeadings(domIndex)
           cursor = domIndex + 1
@@ -4031,26 +4053,17 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const combinedSelector = `${userQuerySelector}, ${headingSelectors.join(", ")}`
     const allElements = Array.from(container.querySelectorAll(combinedSelector)).filter(
-      (element) => !this.isExcludedChatGPTNode(element),
+      (element) =>
+        element.matches(userQuerySelector)
+          ? !this.isExcludedChatGPTNode(element)
+          : !this.shouldSkipOutlineHeading(element) && Boolean(element.textContent?.trim()),
     )
 
     let seenUserQueries = 0
     allElements.forEach((element, index) => {
       const tagName = element.tagName.toLowerCase()
       const isUserQuery = element.matches(userQuerySelector)
-      const isHeading = /^h[1-6]$/.test(tagName)
-
-      let shouldCollect = false
-      if (includeUserQueries && isUserQuery) shouldCollect = true
-      if (isHeading) {
-        if (!this.shouldSkipElement(element) && !this.isInRenderedMarkdownContainer(element)) {
-          const headingText = (element.textContent || "").trim()
-          const level = parseInt(tagName.charAt(1), 10)
-          if (headingText && level <= maxLevel) shouldCollect = true
-        }
-      }
-
-      if (shouldCollect) {
+      if (!isUserQuery || includeUserQueries) {
         let item: OutlineItem
 
         if (isUserQuery) {
@@ -4192,8 +4205,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const headings = Array.from(container.querySelectorAll(`h${level}`))
     for (const heading of headings) {
-      if (this.isExcludedChatGPTNode(heading)) continue
-      if (this.shouldSkipElement(heading) || this.isInRenderedMarkdownContainer(heading)) continue
+      if (this.shouldSkipOutlineHeading(heading)) continue
       if (this.normalizeHeadingMatchText(heading.textContent || "") === normalizedTarget) {
         return heading
       }
@@ -4522,8 +4534,7 @@ export class ChatGPTAdapter extends SiteAdapter {
         scope.querySelectorAll("h1, h2, h3, h4, h5, h6"),
       ).filter((el): el is HTMLElement => {
         if (!(el instanceof HTMLElement)) return false
-        if (this.isExcludedChatGPTNode(el)) return false
-        if (this.shouldSkipElement(el) || this.isInRenderedMarkdownContainer(el)) return false
+        if (this.shouldSkipOutlineHeading(el)) return false
         if (!this.normalizeHeadingMatchText(el.textContent || "")) return false
         if (apiData) {
           return this.resolveApiMessageId(el, "assistant", apiData) === messageId
@@ -4641,9 +4652,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const assistant = apiData?.assistantByMessageId.get(spec.messageId)
     const mounted: Array<OutlineItem & { element: HTMLElement }> = []
     for (const element of Array.from(container.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
-      if (!(element instanceof HTMLElement) || this.isExcludedChatGPTNode(element)) continue
-      if (this.shouldSkipElement(element) || this.isInRenderedMarkdownContainer(element)) continue
-      if (element.closest('[data-dil-response] [data-d-component="grid-item"]')) continue
+      if (!(element instanceof HTMLElement) || this.shouldSkipOutlineHeading(element)) continue
       const belongsToMessage =
         apiData && assistant
           ? this.resolveApiMessageId(element, "assistant", apiData) === spec.messageId
@@ -4657,15 +4666,18 @@ export class ChatGPTAdapter extends SiteAdapter {
     const text = this.normalizeHeadingMatchText(spec.text)
     const matchesTarget = (heading: { level: number; text: string }) =>
       heading.level === spec.level && heading.text === text
-    const expected = assistant?.headings.filter(matchesTarget) ?? []
-    if (assistant && expected.length > 0) {
+    const expected = assistant
+      ? this.matchChatGPTHeadings(assistant.headings, mounted, assistant.hasHtmlHeadings).filter(
+          ({ heading }) => matchesTarget(heading),
+        )
+      : []
+    if (expected.length > 0) {
       const target =
         spec.occurrence !== undefined || expected.length === 1
           ? expected[spec.occurrence ?? 0]
-          : expected.find((heading) => heading.orderInMessage === spec.orderInMessage)
+          : expected.find(({ heading }) => heading.orderInMessage === spec.orderInMessage)
       if (!target) return null
-      const matches = this.matchChatGPTHeadings(assistant.headings, mounted)
-      return mounted[matches[target.orderInMessage]]?.element ?? null
+      return mounted[target.domIndex]?.element ?? null
     }
 
     // DOM 独有标题或刚生成的新消息仍须命中原出现序号，绝不退回第一个同名标题。

@@ -1042,8 +1042,8 @@ export class OutlineManager {
     if (!result) return Promise.resolve(false)
     return result.then((settled) => {
       if (!settled || this.destroyed) return false
-      // 稳定器可能换掉了原节点，先同步引用，再允许面板按当前窗口计算高亮。
-      if (this.getIsActive()) this.refresh(undefined, true)
+      // 全局搜索和快捷键也能在面板折叠时跳转。重抓替换了 DOM 时同步更新引用，不启动监听。
+      if (this.getIsActive() || !element.isConnected) this.refresh(undefined, true)
       window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED }, "*")
       return true
     })
@@ -2222,8 +2222,13 @@ export class OutlineManager {
   findRetainedOutlineNode(previous: OutlineNode | null): OutlineNode | null {
     if (!previous) return null
     if (this.flatNodes.includes(previous)) return previous
-    if (!previous.id) return null
-    return this.flatNodes.find((node) => node.id === previous.id) ?? null
+    if (previous.id) {
+      const retained = this.flatNodes.find((node) => node.id === previous.id)
+      if (retained) return retained
+    }
+    // 异步回填可能给同一标题补上或替换 ID，只接受仍挂载的同一元素。
+    if (!previous.element?.isConnected || !this.supportsAsyncOutlineNavigation()) return null
+    return this.flatNodes.find((node) => node.element === previous.element) ?? null
   }
 
   private usesVirtualOutlineFill(): boolean {

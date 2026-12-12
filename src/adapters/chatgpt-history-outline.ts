@@ -255,7 +255,9 @@ function parseChatGPTHeadingSections(markdown: string): {
   const start = skipFrontmatter(lines)
   const md = (headingParser ??= createCommonmarkParser().enable(["table", "strikethrough"]))
   const tokens: ReturnType<typeof md.parse> = []
-  md.block.parse(start ? lines.slice(start).join("\n") : normalized, md, {}, tokens)
+  // 块级解析收集的引用链接定义只在当前回复内可用。
+  const env = {}
+  md.block.parse(start ? lines.slice(start).join("\n") : normalized, md, env, tokens)
 
   let hasHtmlHeadings = false
   const headings: { level: number; text: string; from: number; to: number }[] = []
@@ -265,7 +267,7 @@ function parseChatGPTHeadingSections(markdown: string): {
     if (token.type !== "heading_open" || !token.map) continue
     const inline = tokens[i + 1]
     if (inline?.type !== "inline") continue
-    const children = md.parseInline(inline.content, {})[0]?.children ?? []
+    const children = md.parseInline(inline.content, env)[0]?.children ?? []
     const text = children
       .map((part) => {
         if (part.type === "softbreak" || part.type === "hardbreak") return " "
