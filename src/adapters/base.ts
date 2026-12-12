@@ -1758,6 +1758,11 @@ export abstract class SiteAdapter {
     return null
   }
 
+  /** Whether resolving this item also performs and verifies the final scroll. */
+  resolvesOutlineScroll(_item: Pick<OutlineItem, "id" | "navigationId">): boolean {
+    return false
+  }
+
   /**
    * 解析大纲项对应的页面元素。
    * 默认仅做同步 DOM 查找，子类可覆盖以支持虚拟列表/原生导航等异步定位。

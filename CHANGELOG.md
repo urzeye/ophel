@@ -22,6 +22,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **ChatGPT New Chat lingering draft** — Fixed an issue where sending a message from a new ChatGPT chat via the send shortcut or prompt actions left the previous prompt in the input box on the next new chat. (#1040, #1118)
 - **Prompt queue sending and failure recovery** — Fixed an issue where queued prompts on Gemini and other sites could send out of order, misclick overlay or stop buttons, or stall midway, and failed items now stay visible with retry support. (#1121, #1122, #1124)
 - **ChatGPT conversation export** — Fixed missing earlier messages and incomplete replies when exporting long ChatGPT conversations. (#1125, #1127, @fgyuuang)
+- **ChatGPT outline** — Long conversations retain their outline as you scroll, and jumps follow the selected message while earlier replies load. (#1063, @fgyuuang)
 
 ---
 
