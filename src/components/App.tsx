@@ -56,6 +56,7 @@ import {
   MSG_CLEAR_ALL_DATA,
 } from "~utils/messaging"
 import { showToast } from "~utils/toast"
+import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
 import { setLanguage, t } from "~utils/i18n"
 import { getHighlightStyles, renderMarkdown } from "~utils/markdown"
 import { createSafeHTML } from "~utils/trusted-types"
@@ -2103,6 +2104,9 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
       }
 
       if (item.category === "outline" && item.outlineTarget && outlineManager) {
+        // 与大纲面板点击同口径：先释放阅读历史位置锁，否则恢复后的 15s 锁窗内
+        // 虚拟列表探测滚动（ChatGPT 接口回填条目）会被 PositionKeeper 拽回
+        signalReadingHistoryUserNavigation()
         const findOutlineNodeByIndex = (
           nodes: OutlineNode[],
           targetIndex: number,
@@ -2123,7 +2127,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           outlineManager.getTree(),
           item.outlineTarget.index,
         )
-        let targetElement = targetNode?.element || null
+        const resolvedScroll = outlineManager.resolvesOutlineScroll(item.outlineTarget)
+        let targetElement = resolvedScroll ? null : targetNode?.element || null
 
         if (!targetElement || !targetElement.isConnected) {
           const found = await outlineManager.resolveOutlineTarget(
@@ -2140,7 +2145,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         }
 
         if (targetElement && targetElement.isConnected) {
-          outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
+          if (!resolvedScroll) outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
           targetElement.classList.add("outline-highlight")
           setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
           return

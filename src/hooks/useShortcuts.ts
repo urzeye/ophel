@@ -17,6 +17,7 @@ import { anchorStore, withAnchorOp } from "~stores/anchor-store"
 import { useSettingsStore } from "~stores/settings-store"
 import { loadHistoryUntil } from "~utils/history-loader"
 import { t } from "~utils/i18n"
+import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
 import {
   getScrollInfo,
   smartScrollTo,
@@ -304,7 +305,10 @@ export function useShortcuts({
           // 检查该项的元素是否在视口附近（±2屏以内）
           const targetItem = flatItems[idx]
           let element = targetItem.element
-          if (!element || !element.isConnected) {
+          if (
+            (!element || !element.isConnected) &&
+            !outlineManager.resolvesOutlineScroll(targetItem)
+          ) {
             element = (await outlineManager.resolveOutlineTarget(
               targetItem,
               targetItem.queryIndex,
@@ -347,14 +351,16 @@ export function useShortcuts({
 
       const targetItem = flatItems[targetFlatIndex]
       if (targetItem) {
-        // 更新追踪的索引
-        lastNavigatedIndexRef.current = targetItem.index
+        const resolvedScroll = outlineManager.resolvesOutlineScroll(targetItem)
+        if (resolvedScroll) {
+          signalReadingHistoryUserNavigation()
+        } else {
+          lastNavigatedIndexRef.current = targetItem.index
+          outlineManager.revealNode(targetItem.index)
+        }
 
-        // 1. 在大纲中揭示并高亮
-        outlineManager.revealNode(targetItem.index)
-
-        // 2. 页面滚动到目标位置
-        let element = targetItem.element
+        // 页面滚动到目标位置
+        let element = resolvedScroll ? null : targetItem.element
         // 如果元素丢失重新查找（复用 OutlineTab 的逻辑）
         if (!element || !element.isConnected) {
           element = (await outlineManager.resolveOutlineTarget(
@@ -367,7 +373,14 @@ export function useShortcuts({
         }
 
         if (element && element.isConnected) {
-          outlineManager.scrollToOutlineTarget(element as HTMLElement)
+          if (resolvedScroll) {
+            const current = outlineManager.findRetainedOutlineNode(targetItem)
+            if (current) {
+              current.element = element
+              lastNavigatedIndexRef.current = current.index
+              outlineManager.revealNode(current.index)
+            }
+          } else outlineManager.scrollToOutlineTarget(element as HTMLElement)
           const toastText = targetItem.text?.replace(/\s+/g, " ").trim() || t("locatingOutline")
           showToast(toastText, 1000, { className: "gh-toast--outline-nav", maxWidth: 360 })
         }
