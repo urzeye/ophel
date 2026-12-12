@@ -162,6 +162,74 @@ export const OPHEL_HOVER_WIDTH_RETAIN_LAYER_SELECTOR = [
   ".gh-release-notes-overlay",
 ].join(", ")
 
+export const OPHEL_OWN_UI_SELECTOR = [
+  ".gh-root",
+  ".gh-main-panel",
+  ".gh-queue-panel",
+  ".gh-queue-capsule-anchor",
+  ".gh-queue-capsule",
+  ".gh-dialog-overlay",
+  ".gh-loading-mask",
+  ".gh-quick-quote-popover",
+  ".gh-quick-quote-chip-row",
+  ".gh-toast",
+  `[${OPHEL_INTERACTION_LAYER_ATTR}="true"]`,
+].join(", ")
+
+export const isInsideOphelUi = (element: Element | null): boolean => {
+  if (!element) return false
+  if (element.closest(OPHEL_OWN_UI_SELECTOR)) return true
+
+  if ("assignedSlot" in element && element.assignedSlot instanceof Element) {
+    if (isInsideOphelUi(element.assignedSlot)) return true
+  }
+
+  if (typeof ShadowRoot !== "undefined" && typeof element.getRootNode === "function") {
+    const root = element.getRootNode()
+    if (root instanceof ShadowRoot && root.host instanceof Element) {
+      return isInsideOphelUi(root.host)
+    }
+  }
+
+  return false
+}
+
+export const hasHiddenStyle = (
+  style: Pick<CSSStyleDeclaration, "display" | "visibility" | "opacity">,
+): boolean =>
+  style.display === "none" ||
+  style.visibility === "hidden" ||
+  style.visibility === "collapse" ||
+  Number.parseFloat(style.opacity || "1") <= 0
+
+/**
+ * 沿祖先链（穿透 ShadowRoot 宿主与 slot）检查元素自身或任一祖先是否处于隐藏/透明态。
+ * - 元素自身检查 display: none、visibility: hidden/collapse 与 opacity <= 0（CSS 中 visibility 会自然继承到自身）；
+ * - 祖先链检查不可被后代覆盖的 display: none 与 opacity <= 0，避免误杀父级 visibility: hidden 但自身显式恢复 visibility: visible 的控件。
+ */
+export const isHiddenByAncestorStyle = (element: HTMLElement): boolean => {
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return false
+  }
+
+  let current: HTMLElement | null = element
+  while (current) {
+    const style = window.getComputedStyle(current)
+    if (current === element) {
+      if (hasHiddenStyle(style)) {
+        return true
+      }
+    } else if (style.display === "none" || Number.parseFloat(style.opacity || "1") <= 0) {
+      return true
+    }
+
+    if (current === document.body || current === document.documentElement) break
+    current = DOMToolkit.getComposedParentElement(current)
+  }
+
+  return false
+}
+
 const hasOphelLayer = (selector: string, roots?: Array<Element | ShadowRoot>): boolean => {
   const queryRoots =
     roots ??
@@ -458,11 +526,11 @@ class DOMToolkitClass {
   getComposedParent(node: Node | null): Node | null {
     if (!node) return null
 
-    if (node instanceof ShadowRoot) {
+    if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
       return node.host
     }
 
-    if (node instanceof Element && node.assignedSlot) {
+    if (typeof Element !== "undefined" && node instanceof Element && node.assignedSlot) {
       return node.assignedSlot
     }
 
@@ -471,7 +539,7 @@ class DOMToolkitClass {
     }
 
     const root = node.getRootNode?.()
-    if (root instanceof ShadowRoot) {
+    if (typeof ShadowRoot !== "undefined" && root instanceof ShadowRoot) {
       return root.host
     }
 

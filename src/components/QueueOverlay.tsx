@@ -15,6 +15,7 @@ import {
   CleanupIcon,
   ClearIcon,
   PromptQueueIcon,
+  RefreshIcon,
   VariableIcon,
 } from "~components/icons"
 import {
@@ -92,14 +93,24 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   const store = useQueueStore()
   const prompts = usePromptsStore((state) => state.prompts)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const inputValueRef = useRef("")
   const batchTextareaRef = useRef<HTMLTextAreaElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const isBatchSubmittingRef = useRef(false)
   const batchProcessTimerRef = useRef<number | null>(null)
 
+  const updateInputValue = useCallback((value: string) => {
+    inputValueRef.current = value
+    setInputValue(value)
+  }, [])
+
+  const displayItems = items.filter(
+    (i) => i.status === "pending" || i.status === "sending" || i.status === "failed",
+  )
+  const firstPendingItemId = displayItems.find((i) => i.status === "pending")?.id ?? null
   const pendingCount = items.filter((i) => i.status === "pending").length
-  const activeCount = items.filter((i) => i.status === "pending" || i.status === "sending").length
-  const displayCount = items.filter((i) => i.status === "pending" || i.status === "sending").length
+  const activeCount = displayItems.length
+  const displayCount = displayItems.length
 
   const submitShortcut = useSettingsStore(
     (state) => state.settings.features?.prompts?.submitShortcut ?? "enter",
@@ -253,11 +264,15 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     // 将稳定的 left 的坐标转换为相应的 right 属性，以满足接口定义
     const finalRight = window.innerWidth - (leftPos + overlayWidth)
 
-    setPosition({
-      bottom: bottomPos,
-      right: finalRight,
-      width: overlayWidth,
-    })
+    setPosition((prev) =>
+      prev && prev.bottom === bottomPos && prev.right === finalRight && prev.width === overlayWidth
+        ? prev
+        : {
+            bottom: bottomPos,
+            right: finalRight,
+            width: overlayWidth,
+          },
+    )
   }, [adapter, findInputContainer])
 
   // ResizeObserver 精准监听输入框位置/大小变化
@@ -308,11 +323,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   // ==================== 生成状态监控 ====================
 
   useEffect(() => {
+    setIsGenerating(adapter.isGenerating())
     const intervalId = setInterval(() => {
       setIsGenerating(adapter.isGenerating())
     }, 1000)
     return () => clearInterval(intervalId)
-  }, [adapter])
+  }, [adapter, isExpanded])
 
   // ==================== 自定义快捷键 ====================
 
@@ -463,6 +479,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     return () => window.clearTimeout(timeoutId)
   }, [batchSource, isBatchDialogOpen, isPageModalOpen])
 
+  const hasPosition = position !== null
+
   useEffect(() => {
     const panel = panelRef.current
     if (!panel) {
@@ -471,8 +489,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
     // 队列输入依赖本地 Enter / Escape 逻辑，改为冒泡阶段拦截以避免吞掉自身键盘处理。
     return attachEditableKeyboardFocusGuard(panel, { capture: false })
-    // 依赖 isPageModalOpen:恢复显示时 panel 是全新节点,必须重新挂监听
-  }, [isExpanded, isPageModalOpen, position])
+    // 依赖 isPageModalOpen / hasPosition：隐藏后恢复显示时 panel 是全新节点，必须重新挂监听
+  }, [isExpanded, isPageModalOpen, hasPosition])
 
   // 点击外部关闭
   useEffect(() => {
@@ -524,25 +542,39 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   // ==================== 提交逻辑 ====================
 
   const handleSubmit = useCallback(async () => {
-    const content = inputValue.trim()
+    // 通过同步 ref 消费并立即清空当前输入，防止同一帧内双击发送按钮或连续 Enter
+    // 在 React 提交 setInputValue("") 前读到旧 inputValue 导致重复入队，
+    // 同时允许用户在上一条仍在 sendImmediately 期间输入新内容继续正常入队。
+    const content = inputValueRef.current.trim()
     if (!content) return
 
-    setInputValue("")
+    updateInputValue("")
 
-    if (isGenerating) {
-      // AI 正在生成 -> 加入队列
-      store.enqueue(content)
+    const currentState = useQueueStore.getState()
+    const hasQueuedItems = currentState.items.some(
+      (item) => item.status === "pending" || item.status === "sending" || item.status === "failed",
+    )
+    const generatingNow = adapter.isGenerating()
+    setIsGenerating(generatingNow)
+
+    if (generatingNow || hasQueuedItems || dispatcher.isBusy() || currentState.isPaused) {
+      // AI 正在生成、调度器忙碌或已有排队/失败项 -> 按 FIFO 加入队列
+      currentState.enqueue(content)
       // 确保调度器在运行
       if (!dispatcher.isRunning()) {
         dispatcher.start()
       }
+      if (!generatingNow && !dispatcher.isBusy() && !currentState.isPaused) {
+        void dispatcher.processNextNow()
+      }
     } else {
-      // AI 空闲 -> 直接发送
-      // 注意：不在失败时回退入队，因为 submitPrompt 返回 false
-      // 可能只是确认超时（消息实际已发送），回退入队会导致重复发送
-      await dispatcher.sendImmediately(content, submitShortcut)
+      // AI 空闲且队列为空 -> 直接发送；若插入或提交失败（且编辑器未清空），
+      // 在调度临界区内直接登记为 failed 项并关联插入前编辑器快照，避免提示词丢失或残缺文本卡死重试/移除
+      await dispatcher.sendImmediately(content, submitShortcut, undefined, {
+        recordFailureInQueue: true,
+      })
     }
-  }, [inputValue, isGenerating, store, dispatcher, submitShortcut])
+  }, [adapter, dispatcher, submitShortcut, updateInputValue])
 
   // 队列输入框键盘事件处理（使用捕获阶段，避免被 Guard 拦截）
   useEffect(() => {
@@ -550,19 +582,23 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     if (!textarea || !isExpanded) return
 
     const handleKeyDownCapture = (e: KeyboardEvent) => {
+      // 中文/日文等 IME 组词阶段按 Enter/Escape 应交由输入法处理，避免误提交或关闭浮层
+      if (e.isComposing || e.keyCode === 229) return
+
       if (e.key === "Enter" && !e.shiftKey) {
-        // 根据 submitShortcut 设置判断是否应该发送
+        // 根据 submitShortcut 设置判断是否应该发送（与 App.tsx 一致，忽略 Meta/Alt 组合键）
         const needsModifier = submitShortcut === "ctrlEnter"
-        const hasModifier = e.ctrlKey
+        const hasCtrlOnly = e.ctrlKey && !e.metaKey && !e.altKey
+        const hasNoModifier = !e.ctrlKey && !e.metaKey && !e.altKey
 
         // submitShortcut 为 "enter" 时：仅 Enter 发送，Ctrl+Enter 换行
         // submitShortcut 为 "ctrlEnter" 时：仅 Ctrl+Enter 发送，Enter 换行
-        const shouldSubmit = needsModifier ? hasModifier : !hasModifier
+        const shouldSubmit = needsModifier ? hasCtrlOnly : hasNoModifier
 
         if (shouldSubmit) {
           e.preventDefault()
           e.stopPropagation()
-          handleSubmit()
+          void handleSubmit()
         }
         // 如果不应该发送，让 Enter 正常换行（不 preventDefault）
       }
@@ -578,33 +614,38 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     return () => {
       textarea.removeEventListener("keydown", handleKeyDownCapture, true)
     }
-    // isPageModalOpen 恢复为 false 时 textarea 是全新节点,必须重新挂监听
-  }, [isExpanded, isPageModalOpen, submitShortcut, handleSubmit])
+    // isPageModalOpen / hasPosition 变化导致 portal 重挂时 textarea 是全新节点，必须重新挂监听
+  }, [isExpanded, isPageModalOpen, hasPosition, submitShortcut, handleSubmit])
 
-  const handleRemoveItem = useCallback((id: string) => {
-    useQueueStore.getState().removeWithUndo(id)
-  }, [])
+  const handleRemoveItem = useCallback(
+    (id: string) => {
+      setEditingItemId((prev) => (prev === id ? null : prev))
+      void dispatcher.removeItem(id, { withUndo: true })
+    },
+    [dispatcher],
+  )
 
   const handleForceSend = useCallback(
     async (item: QueueItem) => {
-      // 允许强行发送（插队）
-      store.remove(item.id)
-      const success = await dispatcher.sendImmediately(item.content, submitShortcut, item.metadata)
-      if (!success) {
-        // 如果失败再放回去（虽然可能顺序变了，但算作 fallback）
-        store.enqueue(item.content, item.metadata)
-        if (!dispatcher.isRunning()) {
-          dispatcher.start()
-        }
-      }
+      const generatingNow = adapter.isGenerating()
+      setIsGenerating(generatingNow)
+      await dispatcher.forceSendItem(item.id, submitShortcut)
+      setIsGenerating(adapter.isGenerating())
     },
-    [store, dispatcher, submitShortcut],
+    [adapter, dispatcher, submitShortcut],
+  )
+
+  const handleRetryItem = useCallback(
+    (id: string) => {
+      void dispatcher.retryItem(id)
+    },
+    [dispatcher],
   )
 
   const handleClearAll = useCallback(() => {
     setEditingItemId(null)
-    useQueueStore.getState().clearWithUndo()
-  }, [])
+    void dispatcher.clearAll({ withUndo: true })
+  }, [dispatcher])
 
   const handleUndoRemove = useCallback(() => {
     const restoredCount = useQueueStore.getState().undoRemove()
@@ -658,6 +699,12 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   }, [])
 
   useEffect(() => {
+    if (!isBatchDialogOpen) {
+      isBatchSubmittingRef.current = false
+    }
+  }, [isBatchDialogOpen])
+
+  useEffect(() => {
     return () => {
       if (batchProcessTimerRef.current !== null) {
         window.clearTimeout(batchProcessTimerRef.current)
@@ -671,8 +718,9 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
       if (isBatchSubmittingRef.current) return
       isBatchSubmittingRef.current = true
 
+      let didCloseDialog = false
       try {
-        const importedItems = store.enqueueMany(batchItems)
+        const importedItems = useQueueStore.getState().enqueueMany(batchItems)
         if (importedItems.length === 0) {
           showToast(t("queueBatchImportEmpty"), 2500)
           return
@@ -684,6 +732,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
         showToast(t("queueBatchImportSuccess", { count: String(importedItems.length) }), 2500)
         resetBatchImportState()
+        didCloseDialog = true
 
         // 先关闭批量弹窗，等 DialogOverlay 完成卸载和焦点恢复后再触发首条发送，
         // 避免弹窗关闭抢回焦点干扰输入框写入，或确认期间弹窗迟迟不关导致重复点击。
@@ -697,13 +746,19 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
           }
         }, 50)
       } finally {
-        isBatchSubmittingRef.current = false
+        // 导入成功时保持提交锁直到 React 提交关闭弹窗（isBatchDialogOpen -> false），
+        // 防止同帧双击确认按钮重复批量入队；空列表或异常时立即释放锁以便重试。
+        if (!didCloseDialog) {
+          isBatchSubmittingRef.current = false
+        }
       }
     },
-    [adapter, dispatcher, resetBatchImportState, store],
+    [adapter, dispatcher, resetBatchImportState],
   )
 
   const handleBatchImportConfirm = useCallback(() => {
+    if (isBatchSubmittingRef.current) return
+
     if (isDelimiterMissing) {
       showToast(t("queueBatchDelimiterRequired"), 2500)
       return
@@ -735,7 +790,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   const handleVariableFillConfirm = useCallback(
     (values: Record<string, string>) => {
-      if (!variableFill) return
+      if (!variableFill || isBatchSubmittingRef.current) return
 
       const [current, ...rest] = variableFill.queue
       const filledContent = replaceVariables(current.content, values)
@@ -800,12 +855,15 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   useEffect(() => {
     adjustTextareaHeight()
-    // isPageModalOpen 恢复为 false 时 textarea 是全新节点,内联高度丢失,需要重算
-  }, [inputValue, isPageModalOpen, adjustTextareaHeight])
+    // 展开、弹窗关闭或输入框重定位重挂时 textarea 是全新节点，内联高度丢失，需要重算
+  }, [inputValue, isExpanded, isPageModalOpen, hasPosition, adjustTextareaHeight])
 
-  const handleInputChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setInputValue(e.target.value)
-  }, [])
+  const handleInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      updateInputValue(e.target.value)
+    },
+    [updateInputValue],
+  )
 
   // ==================== 渲染 ====================
 
@@ -932,7 +990,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
           {/* 队列列表 */}
           <div className="gh-queue-list">
-            {items.filter((i) => i.status === "pending" || i.status === "sending").length === 0 ? (
+            {displayItems.length === 0 ? (
               <div className="gh-queue-empty">
                 <div>{t("queueEmpty", { key: submitKeyDisplay })}</div>
                 <Tooltip content={t("queueSettingDesc")}>
@@ -942,116 +1000,138 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
                 </Tooltip>
               </div>
             ) : (
-              items
-                .filter((i) => i.status === "pending" || i.status === "sending")
-                .map((item, index) => (
-                  <div key={item.id} className="gh-queue-item" data-status={item.status}>
-                    <span className="gh-queue-item-index">{index + 1}</span>
-                    {editingItemId === item.id ? (
-                      <div className="gh-queue-item-edit-area">
-                        <textarea
-                          className="gh-queue-item-edit-input"
-                          value={editValue}
-                          onChange={(e) => {
-                            setEditValue(e.target.value)
-                            const target = e.target as HTMLTextAreaElement
-                            target.style.height = "0px"
-                            target.style.height = Math.min(target.scrollHeight, 120) + "px"
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && !e.shiftKey) {
-                              e.preventDefault()
-                              handleEditSave(item.id)
-                            }
-                            if (e.key === "Escape") {
-                              handleEditCancel()
-                            }
-                          }}
-                          autoFocus
-                        />
-                        <div className="gh-queue-item-edit-actions-row">
-                          <Tooltip content={t("queueEditSave")}>
-                            <button
-                              className="gh-queue-item-edit-btn-save"
-                              aria-label={t("queueEditSave")}
-                              onClick={() => handleEditSave(item.id)}>
-                              <svg
-                                viewBox="0 0 24 24"
-                                width="14"
-                                height="14"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round">
-                                <polyline points="20 6 9 17 4 12"></polyline>
-                              </svg>
-                            </button>
-                          </Tooltip>
-                          <Tooltip content={t("queueEditCancel")}>
-                            <button
-                              className="gh-queue-item-edit-btn-cancel"
-                              aria-label={t("queueEditCancel")}
-                              onClick={handleEditCancel}>
-                              <svg
-                                viewBox="0 0 24 24"
-                                width="14"
-                                height="14"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round">
-                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                              </svg>
-                            </button>
-                          </Tooltip>
-                        </div>
+              displayItems.map((item, index) => (
+                <div key={item.id} className="gh-queue-item" data-status={item.status}>
+                  <span className="gh-queue-item-index">{index + 1}</span>
+                  {editingItemId === item.id ? (
+                    <div className="gh-queue-item-edit-area">
+                      <textarea
+                        className="gh-queue-item-edit-input"
+                        value={editValue}
+                        onChange={(e) => {
+                          setEditValue(e.target.value)
+                          const target = e.target as HTMLTextAreaElement
+                          target.style.height = "0px"
+                          target.style.height = Math.min(target.scrollHeight, 120) + "px"
+                        }}
+                        onKeyDownCapture={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                          if (
+                            e.key === "Enter" &&
+                            !e.shiftKey &&
+                            !e.ctrlKey &&
+                            !e.metaKey &&
+                            !e.altKey
+                          ) {
+                            e.preventDefault()
+                            handleEditSave(item.id)
+                          }
+                          if (e.key === "Escape") {
+                            handleEditCancel()
+                          }
+                        }}
+                        autoFocus
+                      />
+                      <div className="gh-queue-item-edit-actions-row">
+                        <Tooltip content={t("queueEditSave")}>
+                          <button
+                            className="gh-queue-item-edit-btn-save"
+                            aria-label={t("queueEditSave")}
+                            onClick={() => handleEditSave(item.id)}>
+                            <svg
+                              viewBox="0 0 24 24"
+                              width="14"
+                              height="14"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round">
+                              <polyline points="20 6 9 17 4 12"></polyline>
+                            </svg>
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("queueEditCancel")}>
+                          <button
+                            className="gh-queue-item-edit-btn-cancel"
+                            aria-label={t("queueEditCancel")}
+                            onClick={handleEditCancel}>
+                            <svg
+                              viewBox="0 0 24 24"
+                              width="14"
+                              height="14"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round">
+                              <line x1="18" y1="6" x2="6" y2="18"></line>
+                              <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                          </button>
+                        </Tooltip>
                       </div>
-                    ) : (
-                      <>
-                        <span className="gh-queue-item-main">
-                          {item.metadata?.chainTitle && (
-                            <span className="gh-queue-item-chain">
-                              {t("quickQuoteChainQueueSource", {
-                                title: item.metadata.chainTitle,
-                                index: String(item.metadata.stepIndex || index + 1),
-                                total: String(item.metadata.stepTotal || 1),
-                              })}
-                            </span>
-                          )}
-                          <span className="gh-queue-item-content">
-                            {stripQuickQuoteMarkers(item.content)}
+                    </div>
+                  ) : (
+                    <>
+                      <span className="gh-queue-item-main">
+                        {item.metadata?.chainTitle && (
+                          <span className="gh-queue-item-chain">
+                            {t("quickQuoteChainQueueSource", {
+                              title: item.metadata.chainTitle,
+                              index: String(item.metadata.stepIndex || index + 1),
+                              total: String(item.metadata.stepTotal || 1),
+                            })}
                           </span>
+                        )}
+                        <span className="gh-queue-item-content">
+                          {stripQuickQuoteMarkers(item.content)}
                         </span>
-                        <div className="gh-queue-item-actions">
-                          {item.status === "pending" && (
-                            <Tooltip content={t("queueEdit")}>
-                              <button
-                                className="gh-queue-item-edit"
-                                aria-label={t("queueEdit")}
-                                onClick={() => handleEditClick(item.id, item.content)}>
-                                <svg
-                                  viewBox="0 0 24 24"
-                                  width="14"
-                                  height="14"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round">
-                                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
-                                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
-                                </svg>
-                              </button>
-                            </Tooltip>
-                          )}
-                          {item.status === "pending" && (
-                            <Tooltip content={t("queueForceSend")}>
+                        {item.status === "failed" && (
+                          <span className="gh-queue-item-failed-hint">{t("queueItemFailed")}</span>
+                        )}
+                      </span>
+                      <div className="gh-queue-item-actions">
+                        {(item.status === "pending" || item.status === "failed") && (
+                          <Tooltip content={t("queueEdit")}>
+                            <button
+                              className="gh-queue-item-edit"
+                              aria-label={t("queueEdit")}
+                              onClick={() => handleEditClick(item.id, item.content)}>
+                              <svg
+                                viewBox="0 0 24 24"
+                                width="14"
+                                height="14"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="2"
+                                strokeLinecap="round"
+                                strokeLinejoin="round">
+                                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+                                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+                              </svg>
+                            </button>
+                          </Tooltip>
+                        )}
+                        {item.status === "failed" && (
+                          <Tooltip content={t("queueRetry")}>
+                            <button
+                              className="gh-queue-item-retry"
+                              aria-label={t("queueRetry")}
+                              onClick={() => handleRetryItem(item.id)}>
+                              <RefreshIcon size={15} color="currentColor" />
+                            </button>
+                          </Tooltip>
+                        )}
+                        {item.status === "pending" &&
+                          (!isGenerating || item.id !== firstPendingItemId) && (
+                            <Tooltip
+                              content={isGenerating ? t("queueMoveToFront") : t("queueForceSend")}>
                               <button
                                 className="gh-queue-item-force-send"
-                                aria-label={t("queueForceSend")}
+                                aria-label={
+                                  isGenerating ? t("queueMoveToFront") : t("queueForceSend")
+                                }
                                 onClick={() => handleForceSend(item)}>
                                 <svg
                                   viewBox="0 0 24 24"
@@ -1068,30 +1148,30 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
                               </button>
                             </Tooltip>
                           )}
-                          <Tooltip content={t("queueRemove")}>
-                            <button
-                              className="gh-queue-item-remove"
-                              aria-label={t("queueRemove")}
-                              onClick={() => handleRemoveItem(item.id)}>
-                              <svg
-                                viewBox="0 0 24 24"
-                                width="14"
-                                height="14"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
-                                strokeLinejoin="round">
-                                <line x1="18" y1="6" x2="6" y2="18"></line>
-                                <line x1="6" y1="6" x2="18" y2="18"></line>
-                              </svg>
-                            </button>
-                          </Tooltip>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))
+                        <Tooltip content={t("queueRemove")}>
+                          <button
+                            className="gh-queue-item-remove"
+                            aria-label={t("queueRemove")}
+                            onClick={() => handleRemoveItem(item.id)}>
+                            <svg
+                              viewBox="0 0 24 24"
+                              width="14"
+                              height="14"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round">
+                              <line x1="18" y1="6" x2="6" y2="18"></line>
+                              <line x1="6" y1="6" x2="18" y2="18"></line>
+                            </svg>
+                          </button>
+                        </Tooltip>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))
             )}
           </div>
 
@@ -1113,7 +1193,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
               <Tooltip content={submitKeyDisplay}>
                 <button
                   className="gh-queue-send-btn"
-                  aria-label={isGenerating ? t("queueEnqueue") : t("queueSend")}
+                  aria-label={isGenerating || activeCount > 0 ? t("queueEnqueue") : t("queueSend")}
                   onClick={handleSubmit}
                   disabled={!inputValue.trim()}>
                   <svg

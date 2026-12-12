@@ -8,6 +8,7 @@ import {
   getChatgptNativeThemeCss,
   resumeChatGPTNestedThemeObserver,
 } from "~styles/native-theme-adapters/chatgpt"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   createExportAssetCollector,
   escapeMarkdownLinkText,
@@ -1497,7 +1498,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (isInsideOphelUi(element)) return false
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }
 

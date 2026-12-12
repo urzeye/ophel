@@ -15,6 +15,7 @@ import {
   type ClaudeHistoryExportMessage,
   type ClaudeHistoryExportUserFile,
 } from "./claude-history-export"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   createMarkdownDocumentAssetLink,
   addImageExportAsset,
@@ -1101,7 +1102,7 @@ export class ClaudeAdapter extends SiteAdapter {
 
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
-    if (element.closest(".gh-main-panel")) return false
+    if (isInsideOphelUi(element)) return false
 
     return element.matches(this.config.sitePrivateSelectors.validTextarea)
   }

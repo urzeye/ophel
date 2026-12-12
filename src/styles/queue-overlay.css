@@ -454,13 +454,22 @@
   }
 
   .gh-queue-item:hover .gh-queue-item-actions,
-  .gh-queue-item:focus-within .gh-queue-item-actions {
+  .gh-queue-item:focus-within .gh-queue-item-actions,
+  .gh-queue-item[data-status="failed"] .gh-queue-item-actions {
     opacity: 1;
   }
 }
 
+.gh-queue-item-failed-hint {
+  color: var(--gh-text-danger, var(--gh-danger, #dc2626));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
 .gh-queue-item-remove,
 .gh-queue-item-force-send,
+.gh-queue-item-retry,
 .gh-queue-item-edit {
   display: flex;
   align-items: center;
@@ -475,11 +484,28 @@
   transition:
     background 0.15s,
     color 0.15s,
-    opacity 0.15s;
+    opacity 0.15s,
+    transform 0.15s;
+}
+
+.gh-queue-item-remove:active,
+.gh-queue-item-force-send:active,
+.gh-queue-item-retry:active,
+.gh-queue-item-edit:active {
+  transform: scale(0.96);
+}
+
+.gh-queue-item-remove:focus-visible,
+.gh-queue-item-force-send:focus-visible,
+.gh-queue-item-retry:focus-visible,
+.gh-queue-item-edit:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--gh-primary, #4285f4) 55%, transparent);
+  outline-offset: 2px;
 }
 
 .gh-queue-item-remove svg,
 .gh-queue-item-force-send svg,
+.gh-queue-item-retry svg,
 .gh-queue-item-edit svg {
   width: 16px;
   height: 16px;
@@ -490,10 +516,15 @@
   color: var(--gh-text-danger, #dc2626);
 }
 
+.gh-queue-item-retry {
+  color: var(--gh-text-danger, var(--gh-danger, #dc2626));
+}
+
 .gh-queue-item-force-send:hover,
+.gh-queue-item-retry:hover,
 .gh-queue-item-edit:hover {
   background: var(--gh-bg-accent, #eef2ff);
-  color: var(--gh-accent, #4285f4);
+  color: var(--gh-primary-text, var(--gh-accent, var(--gh-primary, #4285f4)));
 }
 
 /* Edit Area */
@@ -579,12 +610,17 @@
 }
 
 .gh-queue-item[data-status="failed"] {
-  border-color: rgba(220, 38, 38, 0.22);
+  border-color: color-mix(in srgb, var(--gh-text-danger, #dc2626) 28%, transparent);
+  background: var(--gh-bg-danger, #fef2f2);
+}
+
+.gh-queue-item[data-status="failed"]:hover {
+  border-color: color-mix(in srgb, var(--gh-text-danger, #dc2626) 44%, transparent);
   background: var(--gh-bg-danger, #fef2f2);
 }
 
 .gh-queue-item[data-status="failed"] .gh-queue-item-index {
-  border-color: rgba(220, 38, 38, 0.28);
+  border-color: color-mix(in srgb, var(--gh-text-danger, #dc2626) 35%, transparent);
   color: var(--gh-text-danger, #dc2626);
 }
 
@@ -994,6 +1030,7 @@
   .gh-queue-item-actions,
   .gh-queue-item-remove,
   .gh-queue-item-force-send,
+  .gh-queue-item-retry,
   .gh-queue-item-edit,
   .gh-queue-item-edit-btn-save,
   .gh-queue-item-edit-btn-cancel,

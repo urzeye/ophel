@@ -7,6 +7,7 @@
  */
 import { SITE_IDS } from "~constants"
 import { kimiNativeThemeCss } from "~styles/native-theme-adapters/kimi"
+import { isInsideOphelUi } from "~utils/dom-toolkit"
 import {
   addFileExportAsset,
   createExportAssetCollector,
@@ -436,7 +437,7 @@ export class KimiAdapter extends SiteAdapter {
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
     if (!element.isContentEditable) return false
-    if (element.closest(".gh-main-panel") || element.closest(".gh-queue-panel")) return false
+    if (isInsideOphelUi(element)) return false
     return !!element.closest(this.config.sitePrivateSelectors.inputScope)
   }
 

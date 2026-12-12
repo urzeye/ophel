@@ -8,7 +8,7 @@ import type { MarkdownFixerConfig } from "~core/markdown-fixer"
 import { isBuiltinSiteId } from "~constants/defaults"
 import { extractConversationTitleFromDocumentTitle } from "~utils/conversation-title"
 import { loadConversationList } from "~utils/conversation-list-loader"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isInsideOphelUi } from "~utils/dom-toolkit"
 import { createExportAssetCollector, type ExportAssetCollector } from "~utils/export-assets"
 import type { ExportBundle, ExportFormat, ExportMessage } from "~utils/exporter"
 import { t } from "~utils/i18n"
@@ -1002,11 +1002,13 @@ export abstract class SiteAdapter {
   }
 
   /**
-   * 精准查找提交按钮
-   * 当站点存在多个相邻 icon button，且仅靠通用选择器/距离判断容易误判时使用
+   * 精准查找提交按钮。
+   * - 返回 `undefined`：子类未接管，调用方回退到通用 `getSubmitButtonSelectors()` 查找。
+   * - 返回 `HTMLElement`：使用适配器返回的提交按钮。
+   * - 返回 `null`：适配器已接管但当前无可用或禁止提交（如生成中/停止态/动画隐藏），禁止回退通用选择器。
    */
-  findSubmitButton(_editor: HTMLElement | null): HTMLElement | null {
-    return null
+  findSubmitButton(_editor: HTMLElement | null): HTMLElement | null | undefined {
+    return undefined
   }
 
   /**
@@ -1091,8 +1093,8 @@ export abstract class SiteAdapter {
 
   /** 验证输入框是否有效 */
   isValidTextarea(element: HTMLElement): boolean {
-    // 排除扩展自身的 UI 元素（队列 overlay、面板等）
-    if (element.closest(".gh-main-panel") || element.closest(".gh-queue-panel")) return false
+    // 排除扩展自身的 UI 元素（面板、队列 overlay、弹窗层等）
+    if (isInsideOphelUi(element)) return false
     if (
       Array.from(element.classList).some(
         (cls) => cls.startsWith("gh-queue-") || cls.startsWith("gh-"),

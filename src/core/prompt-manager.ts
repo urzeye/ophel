@@ -9,7 +9,7 @@ import type { SiteAdapter } from "~adapters/base"
 import { VIRTUAL_CATEGORY } from "~constants"
 import { SITE_IDS } from "~constants/defaults"
 import { rememberQuickQuoteReferencesFromContent } from "~core/quick-quote-marker"
-import { DOMToolkit } from "~utils/dom-toolkit"
+import { DOMToolkit, isHiddenByAncestorStyle, isInsideOphelUi } from "~utils/dom-toolkit"
 import { getEditorText } from "~utils/editor-text"
 import {
   filterPrompts,
@@ -163,6 +163,14 @@ export class PromptManager {
     )
   }
 
+  hasEnabledSubmitButton(): boolean {
+    if (!this.adapter.supportsPromptSubmit()) return false
+    const submitSelectors = this.adapter.getSubmitButtonSelectors()
+    const editor = this.adapter.getTextareaElement() || this.adapter.findTextarea()
+    const submitButton = this.findBestSubmitButton(submitSelectors, editor)
+    return Boolean(submitButton && !this.isElementDisabled(submitButton))
+  }
+
   private isElementDisabled(element: HTMLElement | null): boolean {
     if (!element) return true
     return this.adapter.isSubmitButtonDisabled(element)
@@ -170,16 +178,8 @@ export class PromptManager {
 
   private isElementVisible(element: HTMLElement | null): boolean {
     if (!element || !element.isConnected) return false
-    if (element.closest(".gh-main-panel")) return false
-
-    const style = window.getComputedStyle(element)
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      parseFloat(style.opacity || "1") === 0
-    ) {
-      return false
-    }
+    if (isInsideOphelUi(element)) return false
+    if (isHiddenByAncestorStyle(element)) return false
 
     const rect = element.getBoundingClientRect()
     return rect.width > 0 && rect.height > 0
@@ -218,8 +218,8 @@ export class PromptManager {
     editor: HTMLElement | null,
   ): HTMLElement | null {
     const adapterButton = this.adapter.findSubmitButton(editor)
-    if (adapterButton && this.isElementVisible(adapterButton)) {
-      return adapterButton
+    if (adapterButton !== undefined) {
+      return adapterButton && this.isElementVisible(adapterButton) ? adapterButton : null
     }
 
     const candidates = this.collectSubmitButtons(submitSelectors).filter((button) =>
@@ -240,21 +240,23 @@ export class PromptManager {
       }
     }
 
+    // 非 <form> 场景以距输入框最近为准，不因最近按钮暂 disabled 就跨距离抢选远处其他按钮；
+    // 仅在与最小距离基本一致（<= 1px，同槽位候选）时优先已启用按钮，其余交由 waitForEnabledSubmitButton 等待。
     const editorRect = editor.getBoundingClientRect()
-    const enabledCandidates = candidates.filter((button) => !this.isElementDisabled(button))
-    const pool = enabledCandidates.length > 0 ? enabledCandidates : candidates
-    let bestButton = pool[0]
-    let bestDistance = Number.POSITIVE_INFINITY
-
-    for (const button of pool) {
-      const distance = this.getRectDistance(editorRect, button.getBoundingClientRect())
-      if (distance < bestDistance) {
-        bestDistance = distance
-        bestButton = button
+    const scored = candidates.map((button) => ({
+      button,
+      distance: this.getRectDistance(editorRect, button.getBoundingClientRect()),
+      disabled: this.isElementDisabled(button),
+    }))
+    let minDistance = Number.POSITIVE_INFINITY
+    for (const entry of scored) {
+      if (entry.distance < minDistance) {
+        minDistance = entry.distance
       }
     }
-
-    return bestButton
+    const nearest = scored.filter((entry) => entry.distance <= minDistance + 1)
+    const enabledNearest = nearest.find((entry) => !entry.disabled)
+    return (enabledNearest ?? nearest[0]).button
   }
 
   private async waitForEnabledSubmitButton(
@@ -432,6 +434,7 @@ export class PromptManager {
       .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
       .trim()
     if (!editor || !currentContent) return false
+    if (this.adapter.isGenerating?.()) return false
 
     return this.dispatchNativeSubmitByKeyboard(editor)
   }
@@ -506,6 +509,7 @@ export class PromptManager {
 
     if (!triggered) {
       if (!trimmedContent) return false
+      if (this.adapter.isGenerating?.()) return false
 
       const activeEditor =
         editor || this.adapter.getTextareaElement() || this.adapter.findTextarea()
