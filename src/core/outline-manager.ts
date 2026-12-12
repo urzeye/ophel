@@ -500,15 +500,13 @@ export class OutlineManager {
       // 程序化跳转完成后错峰刷新：仅当树里存在未挂载且无缓存位置的条目
       // （虚拟滚动 + 外部数据回填）才有意义，普通站点不受影响。
       // 必须用 immediate 绕过全局防抖，否则多次探测会被合并成一次过早的扫描
+      const immediate = event.data?.immediateRefresh && this.supportsAsyncOutlineNavigation()
       if (
         this.isActive &&
         this.isPageVisible &&
-        (this.hasPositionlessOutlineNodes() ||
-          (event.data?.immediateRefresh && this.usesVirtualOutlineFill()))
+        (this.hasPositionlessOutlineNodes() || immediate)
       ) {
-        if (event.data?.immediateRefresh) {
-          this.refresh(undefined, true)
-        }
+        if (immediate) this.refresh(undefined, true)
         for (const timer of this.jumpRefreshTimers) {
           clearTimeout(timer)
         }
@@ -1017,10 +1015,15 @@ export class OutlineManager {
   }
 
   async resolveOutlineTarget(
-    item: Pick<OutlineItem, "level" | "text" | "isUserQuery" | "id" | "navigationId">,
+    item: Pick<OutlineNode, "level" | "text" | "isUserQuery" | "id" | "navigationId" | "isGhost">,
     queryIndex?: number,
   ): Promise<Element | null> {
+    if (item.isGhost && this.supportsAsyncOutlineNavigation()) return null
     return this.siteAdapter.resolveOutlineTarget(item, queryIndex, this.activeSourceId)
+  }
+
+  supportsAsyncOutlineNavigation(): boolean {
+    return this.siteAdapter.supportsAsyncOutlineNavigation?.() ?? false
   }
 
   isOutlineNavigationActive(): boolean {
@@ -1031,19 +1034,19 @@ export class OutlineManager {
     return this.siteAdapter.getOutlineTargetTopMargin?.() ?? 0
   }
 
-  async scrollToOutlineTarget(element: HTMLElement): Promise<boolean> {
+  scrollToOutlineTarget(element: HTMLElement): void | Promise<boolean> {
     signalReadingHistoryUserNavigation()
-    const result = await this.siteAdapter.scrollToOutlineSourceTarget(element, this.activeSourceId)
-    if (result === false) return false
-    // 虚拟滚动站点稳态落定后（含 Stage 3 重抓替换新 DOM 节点），立即同步刷一次 flatNodes 的 element 引用，
-    // 避免 OutlineTab 紧接着下一帧的 runScrollSync 读到已断开的旧节点，再以 EVENT_OUTLINE_JUMP_COMPLETED 错峰兜底。
-    if (this.isActive && this.isPageVisible && this.hasPositionlessOutlineNodes()) {
-      this.refresh(undefined, true)
-    }
-    if (typeof window !== "undefined") {
+    const asyncNavigation = this.supportsAsyncOutlineNavigation()
+    const result = this.siteAdapter.scrollToOutlineSourceTarget(element, this.activeSourceId)
+    if (!asyncNavigation) return
+    if (!result) return Promise.resolve(false)
+    return result.then((settled) => {
+      if (!settled || this.destroyed) return false
+      // 稳定器可能换掉了原节点，先同步引用，再允许面板按当前窗口计算高亮。
+      if (this.getIsActive()) this.refresh(undefined, true)
       window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED }, "*")
-    }
-    return true
+      return true
+    })
   }
 
   scrollToOutlinePosition(position: number, behavior: ScrollBehavior = "smooth"): boolean {
@@ -1375,6 +1378,13 @@ export class OutlineManager {
         if (ghosts && targets && ghosts.length === 1 && targets.length === 1) {
           const bookmarkId = ghosts[0]
           const targetItem = targets[0]
+          const original = bookmarkById.get(bookmarkId)
+          if (
+            original &&
+            this.siteAdapter.canReclaimOutlineBookmark?.(original.signature, targetItem) === false
+          ) {
+            return
+          }
 
           // 计算新的签名（这是它现在的“合法身份”）
           const newSignature = this.generateSignature(targetItem)
@@ -1396,7 +1406,7 @@ export class OutlineManager {
       this.ghostBookmarkIds = new Set(unmatchedBookmarkIds)
 
       // 2. Insert Ghost Nodes
-      const ghosts: OutlineItem[] = []
+      const ghosts: ExtendedOutlineItem[] = []
       unmatchedBookmarkIds.forEach((bid) => {
         const bookmark = bookmarkById.get(bid)
         if (bookmark) {
@@ -1419,7 +1429,11 @@ export class OutlineManager {
         }
       })
 
-      if (ghosts.length > 0) {
+      if (ghosts.length > 0 && this.supportsAsyncOutlineNavigation()) {
+        // 虚拟列表的 offsetTop 只在当前窗口有效，遗留书签单独排在末尾，保留消息原序。
+        ghosts.sort((a, b) => (a.scrollTop ?? 0) - (b.scrollTop ?? 0))
+        outlineData = [...outlineData, ...ghosts]
+      } else if (ghosts.length > 0) {
         // Calculate offsets for real items to sort
         const getTop = (item: ExtendedOutlineItem) => {
           if (item.isGhost) return item.scrollTop
@@ -2217,12 +2231,8 @@ export class OutlineManager {
   }
 
   /**
-   * 仅基于本帧仍连接的 DOM 节点测量高亮，禁止把旧缓存 scrollTop 投影回视口。
-   * - 视口内有锚线上方（<= anchorY）的节点：按提问/标题优先级精确选取；
-   * - 长回复尾部边界（视口内节点全部在 anchorY 下方，或视口落入超长正文间隙无任何可见节点）：
-   *   先取已挂载且位于 anchorY 上方的最近节点（仍在 DOM 内、仅滚出视口顶部），
-   *   若上方节点已被虚拟列表卸载则回退 findEstimatedVirtualActiveNode 按锚点折线估算，
-   *   避免长回复尾部返回 null 或提前抢亮下一轮刚露头的标题。
+   * 只比较本帧仍挂在视口里的节点。API 回填条目和已卸载条目没有视觉坐标，
+   * 不参与高亮；一个都没有时返回 null，由调用方保持上一次结果。
    */
   private findLiveVirtualActiveNode(scrollContainer: HTMLElement): OutlineNode | null {
     const viewportRect = this.getScrollViewportRect(scrollContainer)
@@ -2230,6 +2240,7 @@ export class OutlineManager {
 
     const anchorY = viewportRect.top + Math.min(Math.max(viewportRect.height * 0.25, 48), 160)
     const live: MeasuredOutlineNode[] = []
+    const asyncNavigation = this.supportsAsyncOutlineNavigation()
     let latestMountedAboveAnchor: MeasuredOutlineNode | null = null
 
     const measureElement = (element: Element): MeasuredOutlineElement | null => {
@@ -2257,10 +2268,12 @@ export class OutlineManager {
       const measured = measureElement(element)
       if (!measured) continue
       const bottom = measured.top + measured.height
-      if (measured.top <= anchorY) {
-        if (!latestMountedAboveAnchor || measured.top >= latestMountedAboveAnchor.top) {
-          latestMountedAboveAnchor = { node, ...measured }
-        }
+      if (
+        asyncNavigation &&
+        measured.top <= anchorY &&
+        (!latestMountedAboveAnchor || measured.top >= latestMountedAboveAnchor.top)
+      ) {
+        latestMountedAboveAnchor = { node, ...measured }
       }
       if (bottom <= viewportRect.top || measured.top >= viewportRect.bottom) continue
       live.push({ node, ...measured })
@@ -2293,20 +2306,16 @@ export class OutlineManager {
 
     let activeHeading: MeasuredOutlineNode | null = null
     let nextVisibleHeading: MeasuredOutlineNode | null = null
-    let firstVisibleNode: MeasuredOutlineNode | null = null
-    for (const item of live) {
-      if (!firstVisibleNode || item.top < firstVisibleNode.top) {
-        firstVisibleNode = item
-      }
-      if (item.node.isUserQuery) continue
-      const bottom = item.top + item.height
-      if (item.top <= anchorY) {
-        if (!activeHeading || item.top > activeHeading.top) {
-          activeHeading = item
+    for (const heading of live) {
+      if (heading.node.isUserQuery) continue
+      const bottom = heading.top + heading.height
+      if (heading.top <= anchorY) {
+        if (!activeHeading || heading.top > activeHeading.top) {
+          activeHeading = heading
         }
-      } else if (item.top < viewportRect.bottom && bottom > viewportRect.top) {
-        if (!nextVisibleHeading || item.top < nextVisibleHeading.top) {
-          nextVisibleHeading = item
+      } else if (heading.top < viewportRect.bottom && bottom > viewportRect.top) {
+        if (!nextVisibleHeading || heading.top < nextVisibleHeading.top) {
+          nextVisibleHeading = heading
         }
       }
     }
@@ -2322,20 +2331,16 @@ export class OutlineManager {
       return liveFirst?.node ?? latestUserQueryBeforeAnchor.node
     }
 
+    if (!asyncNavigation) return activeHeading?.node ?? nextVisibleHeading?.node ?? null
+    // 长回复尾部不能抢亮下方刚露头的下一轮；物理贴顶时则跳过顶部留白。
     if (activeHeading) return activeHeading.node
-
-    // 长回复尾部边界：视口内所有可见节点都在 anchorY 下方（例如下一轮提问/标题刚露头），
-    // 必须先回退锚线上方仍挂载的节点或虚拟坐标估算，不能把高亮提前跳到下一轮标题。
     if (latestMountedAboveAnchor) return latestMountedAboveAnchor.node
-    // 滚动条已物理贴顶（scrollTop <= 2）时，上方无更高可阅读内容（仅顶部 padding 或未加载指示器），
-    // 直接选中视口首条可见节点，避免估算器把未加载历史误映射进顶部空白区。
-    if (scrollContainer.scrollTop <= 2 && firstVisibleNode) {
-      return firstVisibleNode.node
-    }
-    const estimated = this.findEstimatedVirtualActiveNode(scrollContainer, viewportRect, anchorY)
-    if (estimated) return estimated
-
-    return firstVisibleNode?.node ?? nextVisibleHeading?.node ?? null
+    const firstVisible = live.reduce((first, item) => (item.top < first.top ? item : first))
+    if (scrollContainer.scrollTop <= 2) return firstVisible.node
+    return (
+      this.findEstimatedVirtualActiveNode(scrollContainer, viewportRect, anchorY) ??
+      firstVisible.node
+    )
   }
 
   /**

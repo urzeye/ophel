@@ -244,7 +244,6 @@ export function syncOutlineVisibilityHighlight(params: OutlineVisibilityHighligh
     getScrollContainer,
     findMountedActiveNode,
     holdsVirtualHighlight,
-    isOutlineNavigationActive,
     findRetainedOutlineNode,
     getVisibleHeadingHighlightIndex,
     getVisibleHighlightIndex,
@@ -265,7 +264,7 @@ export function syncOutlineVisibilityHighlight(params: OutlineVisibilityHighligh
   // 普通站点 hasPositionlessOutlineNodes 恒为 false，行为不变
   if (
     followMode === "current" &&
-    !isOutlineNavigationActive?.() &&
+    !params.isOutlineNavigationActive?.() &&
     (activeIndex !== null || hasPositionless) &&
     (!nodeIsCurrent || hasPositionless)
   ) {
@@ -1002,7 +1001,6 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     itemIndexByNodeIndex: new Map(),
   })
   const jumpRequestIdRef = useRef(0)
-  const activeJumpRequestIdRef = useRef<number | null>(null)
   const activeLocateHighlightRef = useRef<{
     index: number
     requestId: number
@@ -1519,8 +1517,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       getScrollContainer: () => manager.getScrollContainer(),
       findMountedActiveNode: (container) => manager.findMountedActiveNode(container),
       holdsVirtualHighlight: () => manager.holdsVirtualHighlight(),
-      isOutlineNavigationActive: () =>
-        activeJumpRequestIdRef.current !== null || manager.isOutlineNavigationActive(),
+      isOutlineNavigationActive: () => manager.isOutlineNavigationActive(),
       findRetainedOutlineNode: (previous) => manager.findRetainedOutlineNode(previous),
       getVisibleHeadingHighlightIndex,
       getVisibleHighlightIndex,
@@ -1627,8 +1624,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
     const runScrollSync = () => {
       if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
-      // 程序化跳转探测或稳态保护期间抑制滚动间谍，避免中间滚动帧覆盖刚点击的目标高亮
-      if (activeJumpRequestIdRef.current !== null || manager.isOutlineNavigationActive()) return
+      if (manager.isOutlineNavigationActive()) return
 
       // 与 MutationObserver（含前台节流的 characterData 监听）配合：
       // 若纯文本扩展/思考块撑高/编辑重生成导致容器总高度变化，补充标记位置缓存失效，避免坐标漂移。
@@ -1854,87 +1850,89 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     async (node: OutlineNode) => {
       signalReadingHistoryUserNavigation()
       const jumpRequestId = ++jumpRequestIdRef.current
-      activeJumpRequestIdRef.current = jumpRequestId
       clearLocateHighlight({ clearForceVisible: true })
-      // 跳转开始即给出瞬时高亮反馈，期间滚动间谍由 activeJumpRequestIdRef 抑制，
-      // 若跳转失败/中止，finally 释放抑制后触发一次 scrollSync 自动恢复真实高亮。
-      updateActiveIndex(node.index, node)
-      updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
+      updateVisibleHighlightIndex(getVisibleHighlightIndex(activeIndexRef.current))
+      let targetElement = node.element
+      let anchorCaptured = false
+      const asyncNavigation = manager.supportsAsyncOutlineNavigation()
 
-      try {
-        let targetElement = node.element
-        let anchorCaptured = false
+      // 元素失效时重新查找
+      if (!targetElement || !targetElement.isConnected) {
+        if (onJumpBefore) {
+          await onJumpBefore()
+          anchorCaptured = true
+        }
 
-        // 元素失效时重新查找
-        if (!targetElement || !targetElement.isConnected) {
-          if (onJumpBefore) {
-            await onJumpBefore()
-            anchorCaptured = true
+        if (asyncNavigation && jumpRequestId !== jumpRequestIdRef.current) return
+        const found = await manager.resolveOutlineTarget(node, node.queryIndex)
+        if (found) {
+          targetElement = found as HTMLElement
+          node.element = targetElement
+        }
+      }
+
+      if (jumpRequestId !== jumpRequestIdRef.current) {
+        return
+      }
+
+      if (targetElement && targetElement.isConnected) {
+        // 方案 A：目标标题已在容器顶部附近，跳转不会引起实际滚动，
+        // 此时跳过锚点保存，避免重复点击同一标题把锚点覆盖为当前位置
+        let skipAnchor = false
+        if (onJumpBefore && !anchorCaptured) {
+          const container = manager.getScrollContainer()
+          if (container) {
+            const offset =
+              (targetElement as HTMLElement).getBoundingClientRect().top -
+              container.getBoundingClientRect().top
+            skipAnchor = Math.abs(offset - manager.getOutlineTargetTopMargin()) < 4
           }
+        }
 
-          const found = await manager.resolveOutlineTarget(node, node.queryIndex)
-          if (found) {
-            targetElement = found as HTMLElement
-            node.element = targetElement
-          }
+        // 等待锚点保存完成后再跳转（instant 模式必须）
+        if (onJumpBefore && !anchorCaptured && !skipAnchor) {
+          await onJumpBefore()
         }
 
         if (jumpRequestId !== jumpRequestIdRef.current) {
           return
         }
 
-        if (targetElement && targetElement.isConnected) {
-          // 方案 A：目标标题已在容器顶部对齐线附近，跳转不会引起实际滚动，
-          // 此时跳过锚点保存，避免重复点击同一标题把锚点覆盖为当前位置
-          let skipAnchor = false
-          if (onJumpBefore && !anchorCaptured) {
-            const container = manager.getScrollContainer()
-            if (container) {
-              const offset =
-                (targetElement as HTMLElement).getBoundingClientRect().top -
-                container.getBoundingClientRect().top
-              const targetTopMargin = manager.getOutlineTargetTopMargin?.() ?? 0
-              skipAnchor = Math.abs(offset - targetTopMargin) < 4
-            }
-          }
-
-          // 等待锚点保存完成后再跳转（instant 模式必须）
-          if (onJumpBefore && !anchorCaptured && !skipAnchor) {
-            await onJumpBefore()
-          }
-
-          if (jumpRequestId !== jumpRequestIdRef.current) {
+        // 通过 adapter 滚动——避免 scrollIntoView 在 Shadow DOM 场景下
+        // 意外滚动外层容器（如 Gemini Enterprise 的 mat-sidenav-content）
+        const pending = manager.scrollToOutlineTarget(targetElement as HTMLElement)
+        if (pending) {
+          // 只在落定后提交高亮与完成回调。失败时仍保留原高亮，手动模式也无需回滚。
+          const settled = await pending
+          if (jumpRequestId !== jumpRequestIdRef.current) return
+          if (!settled) {
+            triggerScrollSyncRef.current?.()
             return
           }
-
-          updateActiveIndex(node.index, node)
-          updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
-
-          // 先加高亮脉冲与完成回调，再等待虚拟滚动稳态保护落定
-          targetElement.classList.add("outline-highlight")
-          setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
-          onJumped?.()
-
-          // 通过 adapter 滚动——避免 scrollIntoView 在 Shadow DOM 场景下
-          // 意外滚动外层容器（如 Gemini Enterprise 的 mat-sidenav-content），
-          // 并在虚拟滚动站点等待目标锚定稳定器收敛后统一派发 EVENT_OUTLINE_JUMP_COMPLETED
-          await manager.scrollToOutlineTarget(targetElement as HTMLElement)
-        } else if (
-          node.isGhost &&
-          node.scrollTop !== undefined &&
-          manager.scrollToOutlinePosition(node.scrollTop)
-        ) {
-          // Ghost 节点（收藏对应内容不存在）：使用保存的 scrollTop 回退
-          updateActiveIndex(node.index, node)
-          updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
-          showToast(t("bookmarkContentMissing"), 3000)
-          onJumped?.()
+          const retained = manager.findRetainedOutlineNode(node)
+          if (!retained) return
+          node = retained
+          targetElement = retained.element ?? targetElement
         }
-      } finally {
-        if (activeJumpRequestIdRef.current === jumpRequestId) {
-          activeJumpRequestIdRef.current = null
-          triggerScrollSyncRef.current?.()
-        }
+        updateActiveIndex(node.index, node)
+        updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
+
+        // 高亮效果
+        targetElement.classList.add("outline-highlight")
+        setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
+        onJumped?.()
+      } else if (
+        node.isGhost &&
+        node.scrollTop !== undefined &&
+        manager.scrollToOutlinePosition(node.scrollTop)
+      ) {
+        // Ghost 节点（收藏对应内容不存在）：使用保存的 scrollTop 回退
+        updateActiveIndex(node.index, node)
+        updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
+        showToast(t("bookmarkContentMissing"), 3000)
+        onJumped?.()
+      } else if (asyncNavigation) {
+        triggerScrollSyncRef.current?.()
       }
     },
     [

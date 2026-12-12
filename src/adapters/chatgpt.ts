@@ -20,18 +20,19 @@ import {
   type ExportAssetCollector,
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
+import type { LoadHistoryOptions, LoadHistoryResult } from "~utils/history-loader"
 import {
   EVENT_OUTLINE_DATA_UPDATED,
   EVENT_OUTLINE_JUMP_COMPLETED,
   EVENT_PAGE_URL_CHANGE,
 } from "~utils/messaging"
 import {
-  dropTrailingFillDuplicates,
   isApiOutlineStale,
   mergeByBranchMessageOrder,
   shouldAttemptApiOutlineFetch,
   type BranchMergeEntry,
 } from "~utils/outline-api-source"
+import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
 import { hashTextForCache } from "~utils/text-hash"
 import type {
   VirtualOutlinePositionSnapshot,
@@ -69,6 +70,7 @@ import {
   parseChatGPTApiUserNavId,
   parseChatGPTHistoryOutline,
   type ChatGPTHistoryOutlineData,
+  type ChatGPTHistoryOutlineHeading,
 } from "./chatgpt-history-outline"
 import {
   CHATGPT_CONFIG,
@@ -285,7 +287,6 @@ interface ChatGPTNavTargetSpec {
 }
 
 interface ChatGPTActiveNavState {
-  seq: number
   sessionId: string
   controller: AbortController
   userAborted: boolean
@@ -382,7 +383,6 @@ export class ChatGPTAdapter extends SiteAdapter {
   private apiOutlineParseFailures = 0
 
   // 四阶段精准导航状态、Stage 3 接力上下文与后台持久锚定守护
-  private outlineNavSeq = 0
   private activeNavState: ChatGPTActiveNavState | null = null
   private backgroundAnchorGuard: ChatGPTBackgroundAnchorGuard | null = null
   private pendingStage3Target: {
@@ -482,6 +482,25 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   isUserConversationPage(): boolean {
     return this.isStandardConversationApiPage() || this.isDotsPage()
+  }
+
+  override supportsAsyncOutlineNavigation(): boolean {
+    return this.isStandardConversationApiPage()
+  }
+
+  override usesVirtualOutlineFill(): boolean {
+    return this.isStandardConversationApiPage() && super.usesVirtualOutlineFill()
+  }
+
+  override canReclaimOutlineBookmark(signature: string, item: OutlineItem): boolean {
+    if (!this.supportsAsyncOutlineNavigation()) return true
+    // 旧版以挂载单元的 key 为前缀。只迁移同一单元的旧签名，不按标题猜测消息归属。
+    const unit = item.element
+      ?.closest("[data-content-search-unit-key]")
+      ?.getAttribute("data-content-search-unit-key")
+    if (!unit || !item.id) return false
+    const suffix = item.id.indexOf("::h")
+    return signature === unit + (suffix < 0 ? "" : item.id.slice(suffix))
   }
 
   /**
@@ -3421,10 +3440,6 @@ export class ChatGPTAdapter extends SiteAdapter {
     return null
   }
 
-  private getChatGPTTurnId(element: Element | null): string | null {
-    return this.resolveElementTurnKey(element)
-  }
-
   private getChatGPTMessageId(element: Element | null): string | null {
     if (!element) return null
     const messageIds = this.resolveElementMessageIds(element)
@@ -3580,8 +3595,9 @@ export class ChatGPTAdapter extends SiteAdapter {
       this.apiOutlineParseFailures = 0
       this.apiOutlineLastFetchAt = 0
       this.apiOutlineLastFetchFailed = false
-      this.stopBackgroundAnchorGuard()
-      this.abortActiveOutlineNavigation()
+      // 首次拉取也可能由当前会话的阅读恢复触发，只回收旧会话的任务。
+      if (this.backgroundAnchorGuard?.sessionId !== sessionId) this.stopBackgroundAnchorGuard()
+      if (this.activeNavState?.sessionId !== sessionId) this.abortActiveOutlineNavigation()
     }
 
     const scrollContainer = this.getScrollContainer()
@@ -3692,190 +3708,141 @@ export class ChatGPTAdapter extends SiteAdapter {
       : "unchanged"
   }
 
-  /**
-   * API 模式下统一归并并冻结 OutlineItem.text / id / navigationId 口径：
-   * - 已知分支消息无论当前是否挂载，text 与 id 均以 API 冻结口径为准，
-   *   仅将当前可见 DOM 的 element 无缝绑定上去，确保滚动换窗时 outlineKey 恒定零抖动；
-   * - 刚发送/流式生成中尚未入库的新消息以 unmatchedDomEntries 按顺序归并到尾部，
-   *   并做尾部同名去重避免临时 ID 与新拉回的 API 数据重复。
-   */
+  /** 绑定与跳转共用同一套匹配。重复标题只挂载一部分时，无法推断已挂载的是第几项。 */
+  private matchChatGPTHeadings(
+    headings: ChatGPTHistoryOutlineHeading[],
+    mounted: OutlineItem[],
+  ): number[] {
+    const keyOf = (heading: { level: number; text: string }) =>
+      `${heading.level}:${this.normalizeHeadingMatchText(heading.text)}`
+    const expectedCounts = new Map<string, number>()
+    for (const heading of headings) {
+      const key = keyOf(heading)
+      expectedCounts.set(key, (expectedCounts.get(key) ?? 0) + 1)
+    }
+    const mountedIndexes = new Map<string, number[]>()
+    mounted.forEach((item, index) => {
+      const key = keyOf(item)
+      const indexes = mountedIndexes.get(key)
+      if (indexes) indexes.push(index)
+      else mountedIndexes.set(key, [index])
+    })
+
+    const sameStructure =
+      headings.length === mounted.length &&
+      headings.every((heading, index) => heading.level === mounted[index].level)
+
+    return headings.map((heading, index) => {
+      const key = keyOf(heading)
+      const indexes = mountedIndexes.get(key)
+      if (indexes) {
+        return indexes.length === expectedCounts.get(key) ? indexes[heading.occurrence] : -1
+      }
+
+      // 仅公式渲染导致文本变形且两边层级序列完整时按序匹配，不占用其他标题的精确匹配。
+      if (
+        sameStructure &&
+        expectedCounts.get(key) === 1 &&
+        !expectedCounts.has(keyOf(mounted[index])) &&
+        mounted[index].element?.querySelector(".katex, math")
+      ) {
+        return index
+      }
+      return -1
+    })
+  }
+
+  /** 每条消息只归并一次，保留同一回复内的 API 标题顺序和 DOM 中新分支的相对位置。 */
   private mergeChatGPTApiOutline(
     domItems: OutlineItem[],
     data: ChatGPTHistoryOutlineData,
     options: { maxLevel: number; includeUserQueries: boolean; showWordCount: boolean },
   ): OutlineItem[] {
     const { maxLevel, includeUserQueries, showWordCount } = options
-
-    const mountedUserElementByMsgId = new Map<string, Element>()
-    const mountedHeadingsByMsgId = new Map<string, OutlineItem[]>()
-    const orderedDomTokens: Array<
-      | { kind: "matched"; messageId: string }
-      | { kind: "unmatched"; entry: BranchMergeEntry<OutlineItem> }
-    > = []
-    const unmatchedQueryKeys = new Map<string, number>()
-    const unmatchedHeadingKeys = new Map<string, number>()
-
+    const mountedById = new Map<string, OutlineItem[]>()
+    const orderedDom: Array<string | BranchMergeEntry<OutlineItem>> = []
     for (const item of domItems) {
+      if (item.element?.closest('[data-dil-response] [data-d-component="grid-item"]')) continue
       const role = item.isUserQuery ? "user" : "assistant"
-      const resolvedId = this.resolveApiMessageId(item.element, role, data)
-      if (resolvedId) {
-        orderedDomTokens.push({ kind: "matched", messageId: resolvedId })
-        if (item.isUserQuery && item.level === 0) {
-          if (item.element && !mountedUserElementByMsgId.has(resolvedId)) {
-            mountedUserElementByMsgId.set(resolvedId, item.element)
-          }
-        } else if (!item.isUserQuery) {
-          const list = mountedHeadingsByMsgId.get(resolvedId)
-          if (list) list.push(item)
-          else mountedHeadingsByMsgId.set(resolvedId, [item])
-        }
+      const messageId = this.resolveApiMessageId(item.element, role, data)
+      if (!messageId) {
+        // 未入库的新消息可与任意离屏消息同名，不能按文本扣除旧条目及其收藏。
+        orderedDom.push({ messageId: this.resolveElementMessageIds(item.element)[0] ?? null, item })
         continue
       }
-
-      const rawId = this.resolveElementMessageIds(item.element)[0] ?? null
-      orderedDomTokens.push({ kind: "unmatched", entry: { messageId: rawId, item } })
-      if (item.isUserQuery && item.level === 0) {
-        const key = normalizeChatGPTUserQueryText(item.text)
-        unmatchedQueryKeys.set(key, (unmatchedQueryKeys.get(key) ?? 0) + 1)
-      } else if (!item.isUserQuery) {
-        const key = `${item.level}:${this.normalizeHeadingMatchText(item.text)}`
-        unmatchedHeadingKeys.set(key, (unmatchedHeadingKeys.get(key) ?? 0) + 1)
+      const mounted = mountedById.get(messageId)
+      if (mounted) mounted.push(item)
+      else {
+        mountedById.set(messageId, [item])
+        orderedDom.push(messageId)
       }
     }
 
-    const matchedEntriesByMsgId = new Map<string, BranchMergeEntry<OutlineItem>[]>()
-    const pushMatchedEntry = (messageId: string, item: OutlineItem): void => {
-      const list = matchedEntriesByMsgId.get(messageId)
-      const entry: BranchMergeEntry<OutlineItem> = { messageId, item }
-      if (list) list.push(entry)
-      else matchedEntriesByMsgId.set(messageId, [entry])
-    }
-    const fillQueryEntries: BranchMergeEntry<OutlineItem>[] = []
-    const fillHeadingEntries: BranchMergeEntry<OutlineItem>[] = []
-
+    const entriesById = new Map<string, BranchMergeEntry<OutlineItem>[]>()
+    const fillEntries: BranchMergeEntry<OutlineItem>[] = []
     for (const messageId of data.visibleMessageIds) {
+      const mounted = mountedById.get(messageId)
+      const entries: BranchMergeEntry<OutlineItem>[] = mounted ? [] : fillEntries
+      if (mounted) entriesById.set(messageId, entries)
       const userQuery = data.userQueryByMessageId.get(messageId)
       if (userQuery) {
         if (!includeUserQueries) continue
-        const mountedEl = mountedUserElementByMsgId.get(messageId) ?? null
         const item: OutlineItem = {
           level: 0,
           text: userQuery.displayText,
-          element: mountedEl,
+          element: mounted?.[0]?.element ?? null,
           isUserQuery: true,
           isTruncated: userQuery.isTruncated,
           id: userQuery.messageId,
           navigationId: userQuery.navigationId,
           wordCount: showWordCount ? userQuery.replyWordCount : undefined,
         }
-        if (mountedEl) {
-          pushMatchedEntry(messageId, item)
-        } else {
-          fillQueryEntries.push({ messageId, item })
-        }
+        entries.push({ messageId, item })
         continue
       }
 
       const assistant = data.assistantByMessageId.get(messageId)
       if (!assistant) continue
+      const headings = assistant.headings.filter((heading) => heading.level <= maxLevel)
+      const domHeadings = mounted ?? []
+      const matches = mounted ? this.matchChatGPTHeadings(headings, mounted) : []
 
-      const visibleHeadings = assistant.headings.filter((heading) => heading.level <= maxLevel)
-      const domHeadings = mountedHeadingsByMsgId.get(messageId) ?? []
-      // 当 API 解析器对该消息未收录任何标题（例如非标/HTML 渲染标题），保留当前已挂载的 DOM 标题，
-      // 避免 API 缓存就绪后原本可见可导航的标题消失；若 API 已解析出标题，则严格以 API 冻结口径为准，
-      // 防止交互示例卡片等非 Markdown 伪标题在滚屏时引起 outlineKey 抖动。
-      if (assistant.headings.length === 0) {
-        for (const domHeading of domHeadings) {
-          pushMatchedEntry(messageId, domHeading)
+      // HTML 标题没有 Markdown 序号，按 DOM 在相邻已匹配标题之间补入。
+      // 已解析的普通回复不额外收录 DIL 组件生成的卡片标题。
+      let cursor = 0
+      const appendExtraHeadings = (end: number) => {
+        if (assistant.headings.length > 0 && !assistant.hasHtmlHeadings) return
+        while (cursor < end) {
+          const item = domHeadings[cursor++]
+          if (headings.some((h) => h.level === item.level && h.text === item.text)) continue
+          entries.push({ messageId, item })
         }
-        continue
       }
-      if (visibleHeadings.length === 0) continue
 
-      const usedDomIndexes = new Set<number>()
-      const sameLengthFallback = domHeadings.length === visibleHeadings.length
-
-      visibleHeadings.forEach((heading, visibleIdx) => {
-        let matchedDomIndex = -1
-        const normalizedTarget = this.normalizeHeadingMatchText(heading.text)
-
-        // 1. 优先同级 + 规范化文本精确配对
-        for (let i = 0; i < domHeadings.length; i += 1) {
-          if (usedDomIndexes.has(i)) continue
-          const domHeading = domHeadings[i]
-          if (
-            domHeading.level === heading.level &&
-            this.normalizeHeadingMatchText(domHeading.text) === normalizedTarget
-          ) {
-            matchedDomIndex = i
-            break
-          }
+      headings.forEach((heading, index) => {
+        const domIndex = matches[index] ?? -1
+        if (domIndex >= 0) {
+          appendExtraHeadings(domIndex)
+          cursor = domIndex + 1
         }
-
-        // 2. 兼容行内公式/装饰渲染导致的微小文本差异：同消息总标题数一致且同级按序对应
-        if (
-          matchedDomIndex === -1 &&
-          sameLengthFallback &&
-          !usedDomIndexes.has(visibleIdx) &&
-          domHeadings[visibleIdx]?.level === heading.level
-        ) {
-          matchedDomIndex = visibleIdx
-        }
-
-        const matchedEl = matchedDomIndex >= 0 ? domHeadings[matchedDomIndex].element : null
-        if (matchedDomIndex >= 0) {
-          usedDomIndexes.add(matchedDomIndex)
-        }
-
         const item: OutlineItem = {
           level: heading.level,
           text: heading.text,
-          element: matchedEl,
+          element: domHeadings[domIndex]?.element ?? null,
           isUserQuery: false,
           id: heading.id,
           navigationId: heading.navigationId,
           wordCount: showWordCount ? heading.wordCount : undefined,
         }
-        if (matchedEl) {
-          pushMatchedEntry(messageId, item)
-        } else {
-          fillHeadingEntries.push({ messageId, item })
-        }
+        entries.push({ messageId, item })
       })
+      appendExtraHeadings(domHeadings.length)
     }
 
-    const dedupedFillEntries = [
-      ...dropTrailingFillDuplicates(
-        fillQueryEntries,
-        (item) => normalizeChatGPTUserQueryText(item.text),
-        unmatchedQueryKeys,
-      ),
-      ...dropTrailingFillDuplicates(
-        fillHeadingEntries,
-        (item) => `${item.level}:${this.normalizeHeadingMatchText(item.text)}`,
-        unmatchedHeadingKeys,
-      ),
-    ]
-
-    // 保留 domItems 的原生交错顺序：中段切分支/编辑产生的新节点紧跟在最近已知消息之后，
-    // 不被错误甩到后面已挂载消息的尾部。
-    const domEntries: BranchMergeEntry<OutlineItem>[] = []
-    for (const token of orderedDomTokens) {
-      if (token.kind === "unmatched") {
-        domEntries.push(token.entry)
-        continue
-      }
-      const entries = matchedEntriesByMsgId.get(token.messageId)
-      if (entries) {
-        domEntries.push(...entries)
-        matchedEntriesByMsgId.delete(token.messageId)
-      }
-    }
-    for (const remaining of matchedEntriesByMsgId.values()) {
-      domEntries.push(...remaining)
-    }
-
-    return mergeByBranchMessageOrder(data.branchMessageIds, domEntries, dedupedFillEntries)
+    const domEntries = orderedDom.flatMap((token) =>
+      typeof token === "string" ? entriesById.get(token) ?? [] : [token],
+    )
+    return mergeByBranchMessageOrder(data.branchMessageIds, domEntries, fillEntries)
   }
 
   extractOutline(maxLevel = 6, includeUserQueries = false, showWordCount = false): OutlineItem[] {
@@ -4234,6 +4201,73 @@ export class ChatGPTAdapter extends SiteAdapter {
     return null
   }
 
+  /** 服务端历史翻页和首轮挂载共用一次导航，切会话或用户接管后不再写滚动位置。 */
+  override async loadVirtualHistory(options: LoadHistoryOptions): Promise<LoadHistoryResult> {
+    let container = this.getScrollContainer()
+    const previousScrollTop = container?.scrollTop ?? 0
+    const initialHeight = container?.scrollHeight ?? 0
+    const result = (success: boolean, silent = false): LoadHistoryResult => {
+      const finalHeight = container?.scrollHeight ?? initialHeight
+      return {
+        success,
+        silent,
+        previousScrollTop,
+        finalHeight,
+        heightAdded: finalHeight - initialHeight,
+      }
+    }
+    if (!container || options.signal?.aborted) return result(false)
+    if (!options.preserveReadingHistoryRestore) signalReadingHistoryUserNavigation()
+
+    const nav = this.startOutlineNavSession(options.signal)
+    try {
+      let height = initialHeight
+      let unchanged = 0
+      let silent = false
+      // 虚拟列表换窗时高度可能下降，每轮均更新基准。加载指示器仍在时允许慢分页。
+      for (let round = 0; round < 50; round++) {
+        if (this.isNavStateCancelled(nav)) return result(false)
+        this.scrollContainerInstant(container, 0)
+        container.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }))
+        await this.sleepAbortable(1200, nav.controller.signal)
+        if (this.isNavStateCancelled(nav)) return result(false)
+        if (!container.isConnected) {
+          container = this.getScrollContainer()
+          if (!container) return result(false)
+          height = container.scrollHeight
+          unchanged = 0
+          continue
+        }
+
+        const nextHeight = container.scrollHeight
+        if (options.targetHeight !== undefined && nextHeight >= options.targetHeight) break
+        const grew = nextHeight > height
+        height = nextHeight
+        if (grew) {
+          unchanged = 0
+          options.onProgress?.(`${Math.round(height / 1000)}k`)
+          continue
+        }
+        const loading = this.hasUnloadedConversationHistory()
+        if (!loading && round === 0 && height === initialHeight && options.allowShortCircuit) {
+          silent = true
+          break
+        }
+        if (++unchanged >= (loading ? 10 : 2)) break
+      }
+
+      if (this.isNavStateCancelled(nav)) return result(false)
+      const settled = await this.waitForNavEdge("start", nav)
+      if (!settled || this.isNavStateCancelled(nav)) return result(false)
+      if (!options.preserveReadingHistoryRestore) {
+        window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED }, "*")
+      }
+      return result(true, silent)
+    } finally {
+      this.finishOutlineNavSession(nav)
+    }
+  }
+
   override isOutlineNavigationActive(): boolean {
     return this.activeNavState !== null || Boolean(this.backgroundAnchorGuard?.reacquiring)
   }
@@ -4250,7 +4284,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   override getOutlineTargetTopMargin(): number {
-    return CHATGPT_TARGET_TOP_MARGIN_PX
+    return this.supportsAsyncOutlineNavigation() ? CHATGPT_TARGET_TOP_MARGIN_PX : 0
   }
 
   private isEventInsideOphelUi(event: Event): boolean {
@@ -4342,11 +4376,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     this.stopBackgroundAnchorGuard()
     this.abortActiveOutlineNavigation(false)
 
-    const seq = ++this.outlineNavSeq
     const sessionId = this.getSessionId()
     const controller = new AbortController()
     const state: ChatGPTActiveNavState = {
-      seq,
       sessionId,
       controller,
       userAborted: false,
@@ -4364,6 +4396,7 @@ export class ChatGPTAdapter extends SiteAdapter {
         listenRouteChanges: true,
       },
     )
+    if (externalSignal?.aborted) controller.abort()
 
     this.activeNavState = state
     return state
@@ -4378,6 +4411,15 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   private isNavStateCancelled(state: ChatGPTActiveNavState): boolean {
     return state.controller.signal.aborted || this.getSessionId() !== state.sessionId
+  }
+
+  // 每轮落点检查会先滚动再判定。路由事件可能迟于 URL 变化，读取容器前就要拦住旧任务。
+  private readNavScrollContainer(state: ChatGPTActiveNavState): HTMLElement | null {
+    if (this.isNavStateCancelled(state)) {
+      state.controller.abort()
+      return null
+    }
+    return this.getScrollContainer()
   }
 
   private async sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -4595,58 +4637,39 @@ export class ChatGPTAdapter extends SiteAdapter {
       return null
     }
 
-    // AI Reply Heading：先严格归属到目标 assistant messageId，再仅在该消息的标题序列内定位
     if (!spec.messageId) return null
-    const allHeadings = Array.from(container.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
-      (el): el is HTMLElement => {
-        if (!(el instanceof HTMLElement)) return false
-        if (this.isExcludedChatGPTNode(el)) return false
-        if (this.shouldSkipElement(el) || this.isInRenderedMarkdownContainer(el)) return false
-        const text = (el.textContent || "").trim()
-        if (!text) return false
-        if (apiData) {
-          return this.resolveApiMessageId(el, "assistant", apiData) === spec.messageId
-        }
-        return this.resolveElementMessageIds(el).includes(spec.messageId!)
-      },
-    )
-
-    if (allHeadings.length === 0) return null
-
-    const normalizedTarget = this.normalizeHeadingMatchText(spec.text)
-
-    // 1. 优先同序号 + 同级 + 文本精确匹配
-    if (spec.orderInMessage !== undefined) {
-      const direct = allHeadings[spec.orderInMessage]
-      if (
-        direct &&
-        Number(direct.tagName.charAt(1)) === spec.level &&
-        this.normalizeHeadingMatchText(direct.textContent || "") === normalizedTarget
-      ) {
-        return direct
-      }
+    const assistant = apiData?.assistantByMessageId.get(spec.messageId)
+    const mounted: Array<OutlineItem & { element: HTMLElement }> = []
+    for (const element of Array.from(container.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+      if (!(element instanceof HTMLElement) || this.isExcludedChatGPTNode(element)) continue
+      if (this.shouldSkipElement(element) || this.isInRenderedMarkdownContainer(element)) continue
+      if (element.closest('[data-dil-response] [data-d-component="grid-item"]')) continue
+      const belongsToMessage =
+        apiData && assistant
+          ? this.resolveApiMessageId(element, "assistant", apiData) === spec.messageId
+          : this.resolveElementMessageIds(element).includes(spec.messageId)
+      if (!belongsToMessage) continue
+      const text = this.normalizeHeadingMatchText(element.textContent || "")
+      if (text) mounted.push({ element, level: Number(element.tagName.charAt(1)), text })
     }
 
-    // 2. 同消息内同级 + 文本精确匹配（按 occurrence 区分同名标题）
-    const exactMatches = allHeadings.filter(
-      (h) =>
-        Number(h.tagName.charAt(1)) === spec.level &&
-        this.normalizeHeadingMatchText(h.textContent || "") === normalizedTarget,
-    )
-    if (exactMatches.length > 0) {
-      const occ = spec.occurrence ?? 0
-      return exactMatches[occ] ?? exactMatches[0]
+    if (mounted.length === 0) return null
+    const text = this.normalizeHeadingMatchText(spec.text)
+    const matchesTarget = (heading: { level: number; text: string }) =>
+      heading.level === spec.level && heading.text === text
+    const expected = assistant?.headings.filter(matchesTarget) ?? []
+    if (assistant && expected.length > 0) {
+      const target =
+        spec.occurrence !== undefined || expected.length === 1
+          ? expected[spec.occurrence ?? 0]
+          : expected.find((heading) => heading.orderInMessage === spec.orderInMessage)
+      if (!target) return null
+      const matches = this.matchChatGPTHeadings(assistant.headings, mounted)
+      return mounted[matches[target.orderInMessage]]?.element ?? null
     }
 
-    // 3. 兼容行内 KaTeX/富文本渲染差异：仅在同消息内同序号且同级时采信
-    if (spec.orderInMessage !== undefined) {
-      const direct = allHeadings[spec.orderInMessage]
-      if (direct && Number(direct.tagName.charAt(1)) === spec.level) {
-        return direct
-      }
-    }
-
-    return null
+    // DOM 独有标题或刚生成的新消息仍须命中原出现序号，绝不退回第一个同名标题。
+    return mounted.filter(matchesTarget)[spec.occurrence ?? 0]?.element ?? null
   }
 
   /** Stage 0.2：查找可能已存在但内容尚未挂载的 turn 空壳（中过渡版虚拟滚动兼容）。 */
@@ -4790,6 +4813,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       const ok = await this.sleepAbortable(CHATGPT_PROBE_SETTLE_POLL_MS, navState.controller.signal)
       if (!ok) return null
     }
+    if (this.isNavStateCancelled(navState)) return null
     return this.findTargetElementInDom(scope, spec, apiData)
   }
 
@@ -4865,9 +4889,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     navState: ChatGPTActiveNavState,
     options?: { allowRollbackOnMiss?: boolean },
   ): Promise<{ element: HTMLElement | null; everObserved: boolean }> {
-    const scrollContainer = this.getScrollContainer()
+    const scrollContainer = this.readNavScrollContainer(navState)
+    if (!scrollContainer) return { element: null, everObserved: false }
     const scope = this.getOutlineExtractionContainer() || scrollContainer
-    if (!scrollContainer || !scope) return { element: null, everObserved: false }
 
     // Stage 0.1：已挂载直达
     const directHit = this.findTargetElementInDom(scope, spec, apiData)
@@ -4936,6 +4960,8 @@ export class ChatGPTAdapter extends SiteAdapter {
           `shell:${attempt}`,
           navState,
         )
+        // 等待取消和未挂载都返回 null，取消时不能继续本轮的估算滚动。
+        if (this.isNavStateCancelled(navState)) return { element: null, everObserved }
         if (settledHit) return { element: settledHit, everObserved: true }
       }
 
@@ -5057,7 +5083,7 @@ export class ChatGPTAdapter extends SiteAdapter {
           !this.hasVirtualizedTurnsBelow(currentScope)
         if (nearBottom) {
           const ok = await this.sleepAbortable(220, navState.controller.signal)
-          if (!ok) return { element: null, everObserved }
+          if (!ok || this.isNavStateCancelled(navState)) return { element: null, everObserved }
           const retryHit = this.findTargetElementInDom(currentScope, spec, apiData)
           if (retryHit) {
             return { element: retryHit, everObserved: true }
@@ -5160,9 +5186,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     // 非标准会话或尚无 API 数据时，走严格容器限定的同步查找
     if (!apiData || !spec.messageId) {
       this.stopBackgroundAnchorGuard()
-      if (scope && spec.messageId) {
-        const exact = this.findTargetElementInDom(scope, spec, null)
-        if (exact) return exact
+      this.abortActiveOutlineNavigation()
+      if (spec.messageId && this.supportsAsyncOutlineNavigation()) {
+        return scope ? this.findTargetElementInDom(scope, spec, null) : null
       }
       return super.resolveOutlineTarget(item, queryIndex, sourceId)
     }
@@ -5802,6 +5828,15 @@ export class ChatGPTAdapter extends SiteAdapter {
     return true
   }
 
+  private failBackgroundReacquire(guard: ChatGPTBackgroundAnchorGuard): void {
+    if (!this.isBackgroundGuardValid(guard)) return
+    this.stopBackgroundAnchorGuard()
+    // 重抓期间暂停了高亮跟随，失败后按当前窗口刷新，不能宣告跳转成功。
+    if (typeof window !== "undefined") {
+      window.postMessage({ type: EVENT_OUTLINE_DATA_UPDATED }, "*")
+    }
+  }
+
   private handleBackgroundGuardDisconnect(guard: ChatGPTBackgroundAnchorGuard): void {
     if (!this.isBackgroundGuardValid(guard) || guard.reacquiring) return
 
@@ -5834,7 +5869,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     if (!guard.spec || !guard.apiData || guard.reacquireCount >= CHATGPT_STAGE3_MAX_REACQUIRE) {
       // 已达重抓预算或缺少定位信息：停在当前位置，安全撤防不弹回旧轮
-      this.stopBackgroundAnchorGuard()
+      this.failBackgroundReacquire(guard)
       return
     }
 
@@ -5844,14 +5879,13 @@ export class ChatGPTAdapter extends SiteAdapter {
   private async reacquireInBackgroundGuard(guard: ChatGPTBackgroundAnchorGuard): Promise<void> {
     if (!this.isBackgroundGuardValid(guard) || guard.reacquiring) return
     if (!guard.spec || !guard.apiData) {
-      this.stopBackgroundAnchorGuard()
+      this.failBackgroundReacquire(guard)
       return
     }
 
     guard.reacquireCount += 1
     guard.reacquiring = true
     const reacquireNavState: ChatGPTActiveNavState = {
-      seq: this.outlineNavSeq,
       sessionId: guard.sessionId,
       controller: guard.controller,
       userAborted: false,
@@ -5869,7 +5903,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
       const reacquired = located.element
       if (!reacquired || !reacquired.isConnected) {
-        this.stopBackgroundAnchorGuard()
+        this.failBackgroundReacquire(guard)
         return
       }
 
@@ -5897,9 +5931,10 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (typeof window !== "undefined") {
         window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED, immediateRefresh: true }, "*")
       }
-    } catch {
-      if (this.backgroundAnchorGuard === guard) {
-        this.stopBackgroundAnchorGuard()
+    } catch (error) {
+      if (this.isBackgroundGuardValid(guard)) {
+        console.warn("[ChatGPTAdapter] Failed to reacquire outline target:", error)
+        this.failBackgroundReacquire(guard)
       }
     } finally {
       if (this.backgroundAnchorGuard === guard) {
@@ -6136,7 +6171,11 @@ export class ChatGPTAdapter extends SiteAdapter {
     const remainingHardMs = Math.max(50, CHATGPT_BG_GUARD_MAX_MS - (Date.now() - startedAt))
     guard.maxTimer = setTimeout(() => {
       if (this.backgroundAnchorGuard === guard) {
-        this.stopBackgroundAnchorGuard()
+        if (guard.reacquiring && this.isBackgroundGuardValid(guard)) {
+          this.failBackgroundReacquire(guard)
+        } else {
+          this.stopBackgroundAnchorGuard()
+        }
       }
     }, remainingHardMs)
 
@@ -6157,9 +6196,11 @@ export class ChatGPTAdapter extends SiteAdapter {
    */
   override async scrollToOutlineTarget(element: HTMLElement): Promise<boolean> {
     this.stopBackgroundAnchorGuard()
+    this.abortActiveOutlineNavigation()
+    if (!element.isConnected) return false
 
     const scrollContainer = this.getScrollContainer()
-    if (!scrollContainer) {
+    if (!scrollContainer || !this.supportsAsyncOutlineNavigation()) {
       super.scrollToOutlineTarget(element)
       return true
     }
@@ -6311,12 +6352,11 @@ export class ChatGPTAdapter extends SiteAdapter {
             const located = await this.probeAndLocateTarget(spec, apiData, navState, {
               allowRollbackOnMiss: false,
             })
+            if (this.isNavStateCancelled(navState)) return false
             reacquired = located.element
           }
-          if (!reacquired) {
-            // 曾经观测到目标：停留在当前位置，绝不弹回旧轮
-            return !this.isNavStateCancelled(navState)
-          }
+          // 目标丢失时停在当前位置，不回滚，也不触发跳转完成通知。
+          if (!reacquired?.isConnected) return false
           this.transferOutlineHighlight(currentTarget, reacquired, 2000)
           currentTarget = reacquired
           stableFrames = 0
@@ -6552,27 +6592,40 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   override async restoreVirtualAnchor(anchor: AnchorData, signal?: AbortSignal): Promise<boolean> {
-    this.stopBackgroundAnchorGuard()
+    if (signal?.aborted) return false
     if (anchor.type !== "virtual-row" || typeof anchor.rowKey !== "string" || !anchor.rowKey) {
       return false
     }
-    const rowKey = anchor.rowKey
+    const navState = this.startOutlineNavSession(signal)
+    try {
+      return await this.restoreNavAnchor(anchor, anchor.rowKey, navState)
+    } finally {
+      this.finishOutlineNavSession(navState)
+    }
+  }
+
+  private async restoreNavAnchor(
+    anchor: AnchorData,
+    rowKey: string,
+    navState: ChatGPTActiveNavState,
+  ): Promise<boolean> {
+    const { sessionId, controller } = navState
+    const signal = controller.signal
     const offset = anchor.offset || 0
 
-    // 等待滚动容器与虚拟列表就绪（最长 10 秒，用户操作通过 signal 中止）
+    // 等待、探测、落点校准共用一次导航，避免取消后因目标碰巧挂载又恢复滚动。
     const readyDeadline = Date.now() + 10000
     while (!this.getScrollContainer() || !this.isVirtualScrollConversation()) {
-      if (signal?.aborted) return false
+      if (this.isNavStateCancelled(navState)) return false
       if (Date.now() >= readyDeadline) return false
       await this.sleepAbortable(100, signal)
     }
 
-    const container = this.getScrollContainer()
+    const container = this.readNavScrollContainer(navState)
+    if (!container) return false
     const scope = this.getOutlineExtractionContainer() || container
-    if (!container || !scope) return false
 
     // 若尚未拉取 API 大纲，触发一次并等待（给探测提供 visibleSlot 与权重）
-    const sessionId = this.getSessionId()
     if (!this.apiOutlineData || this.apiOutlineData.sessionId !== sessionId) {
       this.maybeRefreshApiOutline(scope)
       if (this.apiOutlineFetchPromise) {
@@ -6583,7 +6636,7 @@ export class ChatGPTAdapter extends SiteAdapter {
         await fetchWait
       }
     }
-    if (signal?.aborted) return false
+    if (this.isNavStateCancelled(navState)) return false
 
     const apiData =
       this.apiOutlineData && this.apiOutlineData.sessionId === sessionId
@@ -6622,18 +6675,12 @@ export class ChatGPTAdapter extends SiteAdapter {
         level: 0,
         text: "",
       }
-      const navState = this.startOutlineNavSession(signal)
-      try {
-        await this.probeAndLocateTarget(spec, apiData, navState, {
-          allowRollbackOnMiss: false,
-        })
-      } finally {
-        this.finishOutlineNavSession(navState)
-      }
+      await this.probeAndLocateTarget(spec, apiData, navState, { allowRollbackOnMiss: false })
+      if (this.isNavStateCancelled(navState)) return false
       target = findAnchorElement()
     }
 
-    if (signal?.aborted || !target) return false
+    if (!target) return false
 
     if (anchor.textSignature) {
       const currentSig = this.extractTextWithLineBreaks(target, true).substring(0, 50)
@@ -6650,8 +6697,8 @@ export class ChatGPTAdapter extends SiteAdapter {
       return Math.abs(visualOffset + offset) <= 24
     }
 
-    return settleVirtualScroll(
-      () => this.getScrollContainer(),
+    const settled = await settleVirtualScroll(
+      () => this.readNavScrollContainer(navState),
       isAligned,
       (currentContainer) => {
         const el = findAnchorElement()
@@ -6665,16 +6712,32 @@ export class ChatGPTAdapter extends SiteAdapter {
       signal,
       { timeoutMs: 4000 },
     )
+    return settled && !this.isNavStateCancelled(navState)
   }
 
   override async waitForVirtualListEdge(
     edge: "start" | "end",
     signal?: AbortSignal,
   ): Promise<boolean> {
-    this.stopBackgroundAnchorGuard()
-    if (!this.isVirtualScrollConversation()) return true
+    if (signal?.aborted) return false
+    const navState = this.startOutlineNavSession(signal)
+    try {
+      return await this.waitForNavEdge(edge, navState)
+    } finally {
+      this.finishOutlineNavSession(navState)
+    }
+  }
 
-    const sessionId = this.getSessionId()
+  private async waitForNavEdge(
+    edge: "start" | "end",
+    navState: ChatGPTActiveNavState,
+  ): Promise<boolean> {
+    if (this.isNavStateCancelled(navState)) return false
+    if (!this.isVirtualScrollConversation()) {
+      return edge === "end" || !this.hasUnloadedConversationHistory()
+    }
+
+    const { sessionId } = navState
     const isEdgeSettled = (container: HTMLElement): boolean => {
       const scope = this.getOutlineExtractionContainer() || container
       const apiData =
@@ -6748,17 +6811,18 @@ export class ChatGPTAdapter extends SiteAdapter {
       return rect.bottom > cRect.top + 1 && rect.top < cRect.bottom - 1
     }
 
-    return settleVirtualScroll(
-      () => this.getScrollContainer(),
+    const settled = await settleVirtualScroll(
+      () => this.readNavScrollContainer(navState),
       isEdgeSettled,
       (container) => {
         const targetTop =
           edge === "start" ? 0 : Math.max(0, container.scrollHeight - container.clientHeight)
         this.scrollContainerInstant(container, targetTop)
       },
-      signal,
+      navState.controller.signal,
       { timeoutMs: 2400 },
     )
+    return settled && !this.isNavStateCancelled(navState)
   }
 
   // ==================== 生成状态检测 ====================

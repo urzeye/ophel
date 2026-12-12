@@ -74,8 +74,6 @@ export interface ChatGPTHistoryParsedPages {
   currentNode: string
   /** 全部规范化消息（时间升序，含 system / hidden / tool） */
   allMessages: ChatGPTHistoryNormalizedMessage[]
-  /** 剔除 system 与隐藏消息后的可见消息序列（时间升序） */
-  visibleMessages: ChatGPTHistoryNormalizedMessage[]
   /** 按 turn_exchange_id 或 user 边界分组、并将无 user 续答并入上一轮后的轮次列表 */
   mergedTurns: ChatGPTHistoryTurnGroup[]
 }
@@ -346,7 +344,6 @@ export function parseChatGPTHistoryPages(pages: unknown[]): ChatGPTHistoryParsed
     sessionId,
     currentNode,
     allMessages,
-    visibleMessages,
     mergedTurns,
   }
 }

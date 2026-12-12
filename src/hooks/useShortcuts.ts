@@ -152,7 +152,8 @@ export function useShortcuts({
       // 虚拟列表站点没等到真正到顶时，不再二次滚动，也不提示成功
       if (!result.success) return
 
-      await smartScrollToTop(adapter)
+      // 接管历史加载的站点已经确认过首轮挂载，避免重新启动一次滚动。
+      if (!adapter.supportsAsyncOutlineNavigation?.()) await smartScrollToTop(adapter)
 
       showToast(t("scrolledToTop"))
     })
@@ -270,6 +271,7 @@ export function useShortcuts({
   const navigateHeading = useCallback(
     async (direction: "prev" | "next") => {
       if (!outlineManager) return
+      const asyncNavigation = outlineManager.supportsAsyncOutlineNavigation()
       const requestId = ++headingNavRequestIdRef.current
 
       // 面板折叠或停留在其他 Tab 时大纲暂停了后台更新，按键跳转前先同步拉取最新树（含消费待重建标记）
@@ -304,16 +306,14 @@ export function useShortcuts({
         const idx = flatItems.findIndex((item) => item.index === lastNavigatedIndexRef.current)
         if (idx !== -1) {
           // 检查该项的元素是否在视口附近（±2屏以内）
-          // 虚拟滚动站点上未连接的节点已被卸载（必然已离开视口），
-          // 不得调用有滚动副作用的 resolveOutlineTarget 把页面拉回旧位置。
           const targetItem = flatItems[idx]
           let element = targetItem.element
-          if ((!element || !element.isConnected) && !outlineManager.holdsVirtualHighlight()) {
+          // 异步定位可能触发探测滚动，不用它检查上次目标是否仍可见。
+          if (!asyncNavigation && (!element || !element.isConnected)) {
             element = (await outlineManager.resolveOutlineTarget(
               targetItem,
               targetItem.queryIndex,
             )) as HTMLElement
-            if (requestId !== headingNavRequestIdRef.current) return
           }
           if (element && element.isConnected) {
             const rect = element.getBoundingClientRect()
@@ -352,11 +352,10 @@ export function useShortcuts({
 
       const targetItem = flatItems[targetFlatIndex]
       if (targetItem) {
-        // 更新追踪的索引
-        lastNavigatedIndexRef.current = targetItem.index
-
-        // 1. 在大纲中揭示并高亮
-        outlineManager.revealNode(targetItem.index)
+        if (!asyncNavigation) {
+          lastNavigatedIndexRef.current = targetItem.index
+          outlineManager.revealNode(targetItem.index)
+        }
 
         // 2. 页面滚动到目标位置
         let element = targetItem.element
@@ -366,17 +365,23 @@ export function useShortcuts({
             targetItem,
             targetItem.queryIndex,
           )) as HTMLElement
-          if (requestId !== headingNavRequestIdRef.current) return
+          if (asyncNavigation && requestId !== headingNavRequestIdRef.current) return
           if (element) {
             targetItem.element = element
           }
         }
 
-        if (requestId !== headingNavRequestIdRef.current) return
         if (element && element.isConnected) {
+          const pending = outlineManager.scrollToOutlineTarget(element as HTMLElement)
+          if (pending) {
+            if (!(await pending) || requestId !== headingNavRequestIdRef.current) return
+            const retained = outlineManager.findRetainedOutlineNode(targetItem)
+            if (!retained) return
+            lastNavigatedIndexRef.current = retained.index
+            outlineManager.revealNode(retained.index)
+          }
           const toastText = targetItem.text?.replace(/\s+/g, " ").trim() || t("locatingOutline")
           showToast(toastText, 1000, { className: "gh-toast--outline-nav", maxWidth: 360 })
-          await outlineManager.scrollToOutlineTarget(element as HTMLElement)
         }
       }
     },

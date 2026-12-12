@@ -11,6 +11,7 @@ import { loadConversationList } from "~utils/conversation-list-loader"
 import { DOMToolkit, isInsideOphelUi } from "~utils/dom-toolkit"
 import { createExportAssetCollector, type ExportAssetCollector } from "~utils/export-assets"
 import type { ExportBundle, ExportFormat, ExportMessage } from "~utils/exporter"
+import type { LoadHistoryOptions, LoadHistoryResult } from "~utils/history-loader"
 import { t } from "~utils/i18n"
 import { createSiteInstanceKey, isMultiHostBuiltinSite } from "~utils/site-identity"
 import type { ExportPackaging } from "~utils/storage"
@@ -1203,6 +1204,9 @@ export abstract class SiteAdapter {
     return this.getSiteTraits().historyLazyLoad ?? true
   }
 
+  /** 同时需要服务端翻页和虚拟窗口定位的站点可以接管去顶部。 */
+  loadVirtualHistory?(options: LoadHistoryOptions): Promise<LoadHistoryResult>
+
   /**
    * 本次导出能否跳过 DOM 历史预加载（滚顶等收敛）。
    * 接口或正文快照导出在 config `traits.apiFirstExport` / `traits.domSnapshotExport`
@@ -1591,7 +1595,7 @@ export abstract class SiteAdapter {
   /**
    * 大纲是否含虚拟滚动场景下的无位置回填条目（config `traits.virtualOutlineFill`
    * 声明）。仅这类站点需要在程序化跳转后立即刷新大纲并按页面位置重算高亮；
-   * 其他站点的缓存回填条目（ChatGPT/Claude/豆包）不声明，行为保持不变。
+   * 其他站点的缓存回填条目不声明，行为保持不变。
    */
   usesVirtualOutlineFill(): boolean {
     return this.getSiteTraits().virtualOutlineFill ?? false
@@ -1687,6 +1691,9 @@ export abstract class SiteAdapter {
     return true
   }
 
+  /** 可对旧书签的同名匹配追加身份校验，防止虚拟窗口把书签转移到另一轮。 */
+  canReclaimOutlineBookmark?(_signature: string, _item: OutlineItem): boolean
+
   /**
    * 根据标题级别和文本查找元素（支持 Shadow DOM 穿透）
    * 用于大纲跳转时元素失效后的重新查找
@@ -1774,6 +1781,11 @@ export abstract class SiteAdapter {
     return this.findElementByHeading(item.level, item.text)
   }
 
+  /** 显式启用异步定位和落点确认，与已有的 virtualOutlineFill 独立。 */
+  supportsAsyncOutlineNavigation(): boolean {
+    return false
+  }
+
   /**
    * 适配器当前是否正在执行异步大纲导航（探测滚动或落定稳态保护）。
    * 期间 OutlineTab 滚动间谍应暂停覆盖高亮，避免中间探测过程造成高亮跳动。
@@ -1795,7 +1807,7 @@ export abstract class SiteAdapter {
    * 默认使用 scrollIntoView；子类可覆盖以避免外层容器被意外滚动（如 Shadow DOM 场景），
    * 或返回 Promise 等待虚拟滚动稳态落定（返回 false 表示被用户交互/新请求中断）。
    */
-  scrollToOutlineTarget(element: HTMLElement): void | boolean | Promise<void | boolean> {
+  scrollToOutlineTarget(element: HTMLElement): void | Promise<boolean> {
     element.scrollIntoView({
       behavior: "instant",
       block: "start",
@@ -1819,7 +1831,7 @@ export abstract class SiteAdapter {
   scrollToOutlineSourceTarget(
     element: HTMLElement,
     sourceId = "conversation",
-  ): void | boolean | Promise<void | boolean> {
+  ): void | Promise<boolean> {
     void sourceId
     return this.scrollToOutlineTarget(element)
   }

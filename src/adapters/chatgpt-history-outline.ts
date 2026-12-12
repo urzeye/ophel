@@ -9,11 +9,11 @@
  */
 
 import type { ApiOutlineSourceData } from "~utils/outline-api-source"
+import { createCommonmarkParser } from "~utils/markdown"
 import {
   hashOutlineText,
   markdownPlainLength,
-  parseMarkdownHeadingSections,
-  stripMarkdownInline,
+  type MarkdownHeadingSection,
 } from "~utils/outline-heading-cache"
 
 import {
@@ -43,7 +43,7 @@ export interface ChatGPTHistoryOutlineHeading {
   id: string
   /** 稳定导航 ID：`chatgpt:api-h:${messageId}:${level}:${orderInMessage}:${hash}` */
   navigationId: string
-  /** 标题在所属消息所有有效 ATX 标题中的 0-based 序号 */
+  /** 标题在所属消息所有有效 Markdown 标题中的 0-based 序号 */
   orderInMessage: number
 }
 
@@ -73,6 +73,8 @@ export interface ChatGPTHistoryOutlineAssistantMessage {
   queryIndex: number
   visibleSlot: number
   plainLength: number
+  /** 原始 HTML 块可能含 Markdown 解析器未列出的标题，交给挂载后的 DOM 补齐。 */
+  hasHtmlHeadings: boolean
   headings: ChatGPTHistoryOutlineHeading[]
 }
 
@@ -227,6 +229,68 @@ const estimateAssistantSlotWeight = (
   )
 }
 
+let headingParser: ReturnType<typeof createCommonmarkParser> | undefined
+
+/** 只跳过已闭合且包含键值对的开头元数据，普通分隔线不能吞掉下文。 */
+function skipFrontmatter(lines: string[]): number {
+  if (!/^---[ \t]*$/.test(lines[0])) return 0
+  let hasKey = false
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i]
+    if (/^(?:---|\.\.\.)[ \t]*$/.test(line)) return hasKey ? i + 1 : 0
+    if (/^[\w.-]+:(?:[ \t]|$)/.test(line)) hasKey = true
+    else if (!/^(?:[ \t]|$)/.test(line)) return 0
+  }
+  return 0
+}
+
+/** 正文只做块级解析，标题再解析行内标记，使实体和转义字符与 DOM 的 textContent 一致。 */
+function parseChatGPTHeadingSections(markdown: string): {
+  sections: MarkdownHeadingSection[]
+  hasHtmlHeadings: boolean
+} {
+  if (!/[#=<-]/.test(markdown)) return { sections: [], hasHtmlHeadings: false }
+  const normalized = markdown.replace(/\r\n?/g, "\n")
+  const lines = normalized.split("\n")
+  const start = skipFrontmatter(lines)
+  const md = (headingParser ??= createCommonmarkParser().enable(["table", "strikethrough"]))
+  const tokens: ReturnType<typeof md.parse> = []
+  md.block.parse(start ? lines.slice(start).join("\n") : normalized, md, {}, tokens)
+
+  let hasHtmlHeadings = false
+  const headings: { level: number; text: string; from: number; to: number }[] = []
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (token.type === "html_block" && /<h[1-6]\b/i.test(token.content)) hasHtmlHeadings = true
+    if (token.type !== "heading_open" || !token.map) continue
+    const inline = tokens[i + 1]
+    if (inline?.type !== "inline") continue
+    const children = md.parseInline(inline.content, {})[0]?.children ?? []
+    const text = children
+      .map((part) => {
+        if (part.type === "softbreak" || part.type === "hardbreak") return " "
+        if (part.type === "text" || part.type === "code_inline") return part.content
+        return ""
+      })
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim()
+    const from = start + token.map[0]
+    const to = start + token.map[1]
+    headings.push({ level: Number(token.tag.slice(1)), text, from, to })
+    // 父章节估算字数时只计入子标题文字，去掉 ATX 标记和 Setext 下划线。
+    lines[from] = text
+    lines.fill("", from + 1, to)
+  }
+
+  const sections = headings.map(({ level, text, to }, index) => {
+    let end = index + 1
+    while (end < headings.length && headings[end].level > level) end++
+    return { level, text, body: lines.slice(to, headings[end]?.from).join("\n") }
+  })
+  return { sections, hasHtmlHeadings }
+}
+
 /**
  * 解析 conversations 全部分页响应为大纲数据模型。
  * 分页结构不完整或任一硬校验不通过时返回 null（调用方安全退回纯 DOM 扫描）。
@@ -305,30 +369,28 @@ export function parseChatGPTHistoryOutline(pages: unknown[]): ChatGPTHistoryOutl
 
       const headerCounts: Record<string, number> = {}
       const headings: ChatGPTHistoryOutlineHeading[] = []
-      if (markdown.trim()) {
-        const sections = parseMarkdownHeadingSections(markdown)
-        for (const section of sections) {
-          const text = stripMarkdownInline(section.text)
-          if (!text) continue
-          const orderInMessage = headings.length
-          const countKey = `h${section.level}-${text}`
-          const occurrence = headerCounts[countKey] || 0
-          headerCounts[countKey] = occurrence + 1
-          headings.push({
-            level: section.level,
-            text,
-            wordCount: markdownPlainLength(section.body),
-            occurrence,
-            id: `${assistantMsg.id}::${countKey}::${occurrence}`,
-            navigationId: buildChatGPTApiHeadingNavId(
-              assistantMsg.id,
-              section.level,
-              orderInMessage,
-              text,
-            ),
+      const { sections, hasHtmlHeadings } = parseChatGPTHeadingSections(markdown)
+      for (const section of sections) {
+        const text = section.text
+        if (!text) continue
+        const orderInMessage = headings.length
+        const countKey = `h${section.level}-${text}`
+        const occurrence = headerCounts[countKey] || 0
+        headerCounts[countKey] = occurrence + 1
+        headings.push({
+          level: section.level,
+          text,
+          wordCount: markdownPlainLength(section.body),
+          occurrence,
+          id: `${assistantMsg.id}::${countKey}::${occurrence}`,
+          navigationId: buildChatGPTApiHeadingNavId(
+            assistantMsg.id,
+            section.level,
             orderInMessage,
-          })
-        }
+            text,
+          ),
+          orderInMessage,
+        })
       }
 
       const imageCount = assistantMsg.imageAssetPointers.length + assistantMsg.attachments.length
@@ -342,11 +404,12 @@ export function parseChatGPTHistoryOutline(pages: unknown[]): ChatGPTHistoryOutl
         queryIndex: queryCount,
         visibleSlot: slot,
         plainLength,
+        hasHtmlHeadings,
         headings,
       })
 
       signatureParts.push(
-        `a:${assistantMsg.id}:${plainLength}:${headings.map((h) => `${h.level}:${h.text}`).join(",")}`,
+        `a:${assistantMsg.id}:${plainLength}:${hasHtmlHeadings}:${headings.map((h) => `${h.level}:${h.text}`).join(",")}`,
       )
     }
 
