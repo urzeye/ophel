@@ -1775,10 +1775,27 @@ export abstract class SiteAdapter {
   }
 
   /**
-   * 将大纲目标元素滚动到可见区域。
-   * 默认使用 scrollIntoView；子类可覆盖以避免外层容器被意外滚动（如 Shadow DOM 场景）。
+   * 适配器当前是否正在执行异步大纲导航（探测滚动或落定稳态保护）。
+   * 期间 OutlineTab 滚动间谍应暂停覆盖高亮，避免中间探测过程造成高亮跳动。
    */
-  scrollToOutlineTarget(element: HTMLElement): void {
+  isOutlineNavigationActive(): boolean {
+    return false
+  }
+
+  /**
+   * 大纲目标对齐时的顶部安全留白（px）。
+   * 默认 0（紧贴容器顶边）；覆写对齐留白的站点同步声明，供重复点击跳过锚点保存时核对。
+   */
+  getOutlineTargetTopMargin(): number {
+    return 0
+  }
+
+  /**
+   * 将大纲目标元素滚动到可见区域。
+   * 默认使用 scrollIntoView；子类可覆盖以避免外层容器被意外滚动（如 Shadow DOM 场景），
+   * 或返回 Promise 等待虚拟滚动稳态落定（返回 false 表示被用户交互/新请求中断）。
+   */
+  scrollToOutlineTarget(element: HTMLElement): void | boolean | Promise<void | boolean> {
     element.scrollIntoView({
       behavior: "instant",
       block: "start",
@@ -1799,9 +1816,12 @@ export abstract class SiteAdapter {
     return sourceId
   }
 
-  scrollToOutlineSourceTarget(element: HTMLElement, sourceId = "conversation"): void {
+  scrollToOutlineSourceTarget(
+    element: HTMLElement,
+    sourceId = "conversation",
+  ): void | boolean | Promise<void | boolean> {
     void sourceId
-    this.scrollToOutlineTarget(element)
+    return this.scrollToOutlineTarget(element)
   }
 
   /** 获取导出配置 */

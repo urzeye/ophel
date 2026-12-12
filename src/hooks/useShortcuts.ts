@@ -266,9 +266,11 @@ export function useShortcuts({
   // 上一个/下一个标题
   // 追踪上次导航的目标索引，避免重复依赖视口判定
   const lastNavigatedIndexRef = useRef<number | null>(null)
+  const headingNavRequestIdRef = useRef(0)
   const navigateHeading = useCallback(
     async (direction: "prev" | "next") => {
       if (!outlineManager) return
+      const requestId = ++headingNavRequestIdRef.current
 
       // 面板折叠或停留在其他 Tab 时大纲暂停了后台更新，按键跳转前先同步拉取最新树（含消费待重建标记）
       outlineManager.ensureFresh()
@@ -302,13 +304,16 @@ export function useShortcuts({
         const idx = flatItems.findIndex((item) => item.index === lastNavigatedIndexRef.current)
         if (idx !== -1) {
           // 检查该项的元素是否在视口附近（±2屏以内）
+          // 虚拟滚动站点上未连接的节点已被卸载（必然已离开视口），
+          // 不得调用有滚动副作用的 resolveOutlineTarget 把页面拉回旧位置。
           const targetItem = flatItems[idx]
           let element = targetItem.element
-          if (!element || !element.isConnected) {
+          if ((!element || !element.isConnected) && !outlineManager.holdsVirtualHighlight()) {
             element = (await outlineManager.resolveOutlineTarget(
               targetItem,
               targetItem.queryIndex,
             )) as HTMLElement
+            if (requestId !== headingNavRequestIdRef.current) return
           }
           if (element && element.isConnected) {
             const rect = element.getBoundingClientRect()
@@ -361,15 +366,17 @@ export function useShortcuts({
             targetItem,
             targetItem.queryIndex,
           )) as HTMLElement
+          if (requestId !== headingNavRequestIdRef.current) return
           if (element) {
             targetItem.element = element
           }
         }
 
+        if (requestId !== headingNavRequestIdRef.current) return
         if (element && element.isConnected) {
-          outlineManager.scrollToOutlineTarget(element as HTMLElement)
           const toastText = targetItem.text?.replace(/\s+/g, " ").trim() || t("locatingOutline")
           showToast(toastText, 1000, { className: "gh-toast--outline-nav", maxWidth: 360 })
+          await outlineManager.scrollToOutlineTarget(element as HTMLElement)
         }
       }
     },

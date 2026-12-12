@@ -25,6 +25,8 @@
 export const CHATGPT_CM_BATCH_MOUNT_TOGGLE_MESSAGE = "OPHEL_CHATGPT_CM_BATCH_MOUNT_TOGGLE"
 
 const INIT_FLAG = "__ophelChatGptCmBatchMount"
+/** 跨世界同步当前暂扣 CodeMirror 队列长度（供扩展 ISOLATED world 的导航稳定器读取） */
+export const CHATGPT_CM_BATCH_MOUNT_QUEUED_DATASET_KEY = "ophelChatgptCmQueued"
 /** 已知的同类 userscript 拦截补丁标志，存在时让位避免双重劫持 */
 const EXTERNAL_PATCH_FLAG = "__CHATGPT_CM_PERF_FIX__"
 /** 累计多少个"未经拦截直接进入文档的编辑器根"后判定指纹疑似过期并提示 */
@@ -81,6 +83,16 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     stale: false,
   }
 
+  const syncQueuedDataset = () => {
+    const root = pageDocument.documentElement
+    if (!root) return
+    if (queue.length > 0) {
+      root.dataset[CHATGPT_CM_BATCH_MOUNT_QUEUED_DATASET_KEY] = String(queue.length)
+    } else {
+      delete root.dataset[CHATGPT_CM_BATCH_MOUNT_QUEUED_DATASET_KEY]
+    }
+  }
+
   pageWindow[INIT_FLAG] = {
     state: () => ({ ...stats, enabled, queued: queue.length }),
   }
@@ -133,6 +145,7 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
       }
     } finally {
       flushing = false
+      syncQueuedDataset()
     }
     stats.batches += 1
   }
@@ -164,6 +177,7 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
         queuedChildren.add(el)
         handledChildren.add(el)
         queue.push({ parent: this, child: el })
+        syncQueuedDataset()
         stats.intercepted += 1
         // 首次成功拦截即可证明指纹依然有效，立即卸载调试用 body 监听
         stopLeakWatch()

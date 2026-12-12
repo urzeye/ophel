@@ -11,7 +11,7 @@ import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navig
 
 // 与 signalReadingHistoryUserNavigation 同条件：用户主动跳转完成后广播，
 // 大纲管理器收到后立即刷新对齐新阅读位置（阅读历史自动恢复不触发）
-function notifyOutlineJumpCompleted(preserveReadingHistoryRestore?: boolean): void {
+export function notifyOutlineJumpCompleted(preserveReadingHistoryRestore?: boolean): void {
   if (preserveReadingHistoryRestore) return
   if (typeof window === "undefined") return
   window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED }, "*")
@@ -67,6 +67,11 @@ export async function smartScrollToTop(
     preserveReadingHistoryRestore?: boolean
     restoreToken?: string
     signal?: AbortSignal
+    /**
+     * 兼具服务端历史懒加载与虚拟滚动的站点（如 ChatGPT），
+     * 由 loadHistoryUntil 在全部历史翻页完成后再等待虚拟列表顶部稳态并广播完成事件。
+     */
+    deferVirtualEdgeWait?: boolean
   } = {},
 ): Promise<{
   container: HTMLElement
@@ -105,10 +110,12 @@ export async function smartScrollToTop(
     } as any)
 
     // 大纲刷新必须等虚拟列表把第一条挂进视口。scrollTop 先变成 0 时，屏幕上可能还是后半段。
-    const virtualEdgeSettled = adapter?.usesVirtualOutlineFill()
-      ? await adapter.waitForVirtualListEdge("start", options.signal)
-      : true
-    if (virtualEdgeSettled) {
+    // 当调用方需要继续执行服务端向上翻页（deferVirtualEdgeWait）时，先返回让翻页循环完成。
+    const virtualEdgeSettled =
+      adapter?.usesVirtualOutlineFill() && !options.deferVirtualEdgeWait
+        ? await adapter.waitForVirtualListEdge("start", options.signal)
+        : true
+    if (virtualEdgeSettled && !options.deferVirtualEdgeWait) {
       notifyOutlineJumpCompleted(options.preserveReadingHistoryRestore)
     }
     return { container, previousScrollTop, scrollHeight, virtualEdgeSettled }
