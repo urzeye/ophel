@@ -3780,9 +3780,18 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (!assistant) continue
 
       const visibleHeadings = assistant.headings.filter((heading) => heading.level <= maxLevel)
+      const domHeadings = mountedHeadingsByMsgId.get(messageId) ?? []
+      // 当 API 解析器对该消息未收录任何标题（例如非标/HTML 渲染标题），保留当前已挂载的 DOM 标题，
+      // 避免 API 缓存就绪后原本可见可导航的标题消失；若 API 已解析出标题，则严格以 API 冻结口径为准，
+      // 防止交互示例卡片等非 Markdown 伪标题在滚屏时引起 outlineKey 抖动。
+      if (assistant.headings.length === 0) {
+        for (const domHeading of domHeadings) {
+          pushMatchedEntry(messageId, domHeading)
+        }
+        continue
+      }
       if (visibleHeadings.length === 0) continue
 
-      const domHeadings = mountedHeadingsByMsgId.get(messageId) ?? []
       const usedDomIndexes = new Set<number>()
       const sameLengthFallback = domHeadings.length === visibleHeadings.length
 
