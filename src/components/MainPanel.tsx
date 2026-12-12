@@ -986,10 +986,11 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       }
       const abortCheckInterval = setInterval(checkAbort, 100)
 
-      // 延迟显示遮罩的定时器。DeepSeek / Claude 没有服务端历史加载，
-      // 去顶部只是在等虚拟列表换窗口，不能弹出「正在加载历史记录」。
+      // 延迟显示遮罩的定时器。无服务端历史懒加载的站点（如 DeepSeek / Claude）
+      // 去顶部只是在等虚拟列表换窗口，不弹出「正在加载历史记录」；
+      // 兼具虚拟滚动与服务端分页的站点（如 ChatGPT）仍按 needsHistoryLazyLoad 显示。
       let overlayTimer: ReturnType<typeof setTimeout> | null = null
-      if (!adapter?.usesVirtualOutlineFill?.()) {
+      if (adapter?.needsHistoryLazyLoad?.() ?? true) {
         overlayTimer = setTimeout(() => {
           if (!abortLoadingRef.current) {
             setIsLoadingHistory(true)

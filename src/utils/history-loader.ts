@@ -6,7 +6,11 @@
  */
 
 import type { SiteAdapter } from "~adapters/base"
-import { getTopScrollPosition, smartScrollToTop } from "~utils/scroll-helper"
+import {
+  getTopScrollPosition,
+  notifyOutlineJumpCompleted,
+  smartScrollToTop,
+} from "~utils/scroll-helper"
 
 // ==================== 类型定义 ====================
 
@@ -92,11 +96,47 @@ export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<Loa
     allowShortCircuit = false,
   } = options
 
+  // 兼具虚拟滚动与服务端懒加载的站点（如 ChatGPT）：先滚顶驱动服务端翻页，
+  // 翻页收敛后再等虚拟列表首轮稳态挂载并广播跳转完成，避免翻页前误判或早退。
+  const deferVirtualEdgeWait = Boolean(
+    adapter && adapter.needsHistoryLazyLoad() && adapter.usesVirtualOutlineFill(),
+  )
+
+  const finalizeHistoryLoad = async (result: LoadHistoryResult): Promise<LoadHistoryResult> => {
+    if (!deferVirtualEdgeWait || !adapter || !result.success || signal?.aborted) {
+      return result
+    }
+    const settled = await adapter.waitForVirtualListEdge("start", signal)
+    if (settled && !signal?.aborted) {
+      notifyOutlineJumpCompleted(preserveReadingHistoryRestore)
+    }
+    return {
+      ...result,
+      success: settled && !signal?.aborted,
+      finalHeight: container.scrollHeight,
+    }
+  }
+
+  const scrollToTopBypassingLock = (target: HTMLElement): void => {
+    const top = getTopScrollPosition(target)
+    if (typeof target.scrollTo === "function") {
+      target.scrollTo({
+        top,
+        behavior: "instant",
+        ...({ __bypassLock: true } as Record<string, unknown>),
+      } as ScrollToOptions)
+    } else {
+      target.scrollTop = top
+    }
+    target.dispatchEvent(new Event("scroll", { bubbles: true }))
+  }
+
   // 获取初始滚动信息并滚动到顶部
   let { previousScrollTop, container, virtualEdgeSettled } = await smartScrollToTop(adapter, {
     preserveReadingHistoryRestore,
     restoreToken,
     signal,
+    deferVirtualEdgeWait,
   })
 
   // 站点无服务端历史懒加载（全量渲染或纯前端虚拟滚动）：
@@ -151,17 +191,17 @@ export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<Loa
 
     // 超时保护
     if (loopCount >= CONFIG.MAX_TOTAL_ROUNDS) {
-      return {
+      return finalizeHistoryLoad({
         success: true,
         finalHeight: container.scrollHeight,
         heightAdded: container.scrollHeight - initialHeight,
         previousScrollTop,
         silent: false,
-      }
+      })
     }
 
     // 强制保持在顶部并派发 WheelEvent 触发懒加载
-    container.scrollTop = getTopScrollPosition(container)
+    scrollToTopBypassingLock(container)
     container.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }))
 
     // 等待懒加载触发
@@ -178,8 +218,11 @@ export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<Loa
       }
     }
 
-    // 尝试刷新容器引用
-    if (adapter && (container.tagName === "HTML" || container.tagName === "BODY")) {
+    // 尝试刷新容器引用（初始回退为 HTML/BODY 或容器因虚拟列表/SPA 重建断开连接时）
+    if (
+      adapter &&
+      (!container.isConnected || container.tagName === "HTML" || container.tagName === "BODY")
+    ) {
       const newContainer = adapter.getScrollContainer()
       if (
         newContainer &&
@@ -192,7 +235,7 @@ export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<Loa
         initialHeight = container.scrollHeight
         lastHeight = container.scrollHeight
         // 重新滚动到顶部
-        container.scrollTop = getTopScrollPosition(container)
+        scrollToTopBypassingLock(container)
       }
     }
 
@@ -201,13 +244,13 @@ export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<Loa
 
     // 检查是否达到目标高度（用于阅读恢复）
     if (targetHeight !== undefined && currentHeight >= targetHeight) {
-      return {
+      return finalizeHistoryLoad({
         success: true,
         finalHeight: currentHeight,
         heightAdded: currentHeight - initialHeight,
         previousScrollTop,
         silent: false,
-      }
+      })
     }
 
     if (currentHeight > lastHeight) {
@@ -220,44 +263,52 @@ export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<Loa
 
       // 快速完成检查
       const isContentReady = container.scrollHeight > container.clientHeight + 100
-      const isFirstRoundNoChange = loopCount === 1 && currentHeight === initialHeight
+      const hasUnloadedHistory = adapter?.hasUnloadedConversationHistory?.() ?? false
+      // 虚拟滚动站点在滚顶换窗时卸载大块长回复可能导致 scrollHeight 临时下降；
+      // 若顶部仍报告有未加载历史，同步拉低高度基准，避免后续小幅翻页增量被高基准掩盖漏检。
+      if (hasUnloadedHistory && currentHeight < lastHeight) {
+        lastHeight = currentHeight
+      }
+      const isFirstRoundNoChange =
+        loopCount === 1 && currentHeight === initialHeight && !hasUnloadedHistory
 
-      // 用户主动点击去顶部时：首轮无变化 = 没有更多历史可加载，直接结束
+      // 用户主动点击去顶部时：首轮无变化且站点未报告残缺历史 = 没有更多历史可加载，直接结束
       if (isFirstRoundNoChange && allowShortCircuit) {
-        return {
+        return finalizeHistoryLoad({
           success: true,
           finalHeight: currentHeight,
           heightAdded: 0,
           previousScrollTop,
           silent: true,
-        }
+        })
       }
 
-      // 阅读恢复场景：首轮无变化且内容已就绪
+      // 阅读恢复场景：首轮无变化且内容已就绪（且站点未报告残缺历史）
       if (isFirstRoundNoChange && isContentReady) {
-        return {
+        return finalizeHistoryLoad({
           success: true,
           finalHeight: currentHeight,
           heightAdded: 0,
           previousScrollTop,
           silent: true,
-        }
+        })
       }
 
-      // 动态调整最大等待轮次：如果内容未就绪，多等几轮
-      const maxNoChangeRounds = isContentReady
-        ? CONFIG.MAX_NO_CHANGE_ROUNDS
-        : CONFIG.MAX_INITIAL_WAIT_ROUNDS
+      // 动态调整最大等待轮次：如果内容未就绪或仍存在未加载历史指示器，多等几轮
+      const maxNoChangeRounds =
+        isContentReady && !hasUnloadedHistory
+          ? CONFIG.MAX_NO_CHANGE_ROUNDS
+          : CONFIG.MAX_INITIAL_WAIT_ROUNDS
 
       if (noChangeCount >= maxNoChangeRounds) {
         // 加载完成
-        return {
+        return finalizeHistoryLoad({
           success: true,
           finalHeight: currentHeight,
           heightAdded: currentHeight - initialHeight,
           previousScrollTop,
           silent: false,
-        }
+        })
       }
     }
   }

@@ -35,7 +35,7 @@ export interface ChatGPTHistoryExportData {
   messages: ChatGPTHistoryExportMessage[]
 }
 
-interface ChatGPTHistoryNormalizedMessage {
+export interface ChatGPTHistoryNormalizedMessage {
   id: string
   role: string
   contentType: string
@@ -50,7 +50,7 @@ interface ChatGPTHistoryNormalizedMessage {
   imageGenTitle: string
 }
 
-interface ChatGPTHistoryPage {
+export interface ChatGPTHistoryPage {
   sessionId: string
   currentNode: string | null
   pageInfo: {
@@ -60,6 +60,24 @@ interface ChatGPTHistoryPage {
     hasNextPage: boolean
   }
   messages: ChatGPTHistoryNormalizedMessage[]
+}
+
+export interface ChatGPTHistoryTurnGroup {
+  userMessage: ChatGPTHistoryNormalizedMessage | null
+  assistantMessages: ChatGPTHistoryNormalizedMessage[]
+  /** 生成图挂在 tool 消息上（图像生成工具结果），assistant 正文可能完全为空 */
+  generatedImages: ChatGPTHistoryImagePointer[]
+}
+
+export interface ChatGPTHistoryParsedPages {
+  sessionId: string
+  currentNode: string
+  /** 全部规范化消息（时间升序，含 system / hidden / tool） */
+  allMessages: ChatGPTHistoryNormalizedMessage[]
+  /** 剔除 system 与隐藏消息后的可见消息序列（时间升序） */
+  visibleMessages: ChatGPTHistoryNormalizedMessage[]
+  /** 按 turn_exchange_id 或 user 边界分组、并将无 user 续答并入上一轮后的轮次列表 */
+  mergedTurns: ChatGPTHistoryTurnGroup[]
 }
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
@@ -198,15 +216,15 @@ export function parseChatGPTHistoryPage(payload: unknown): ChatGPTHistoryPage | 
 }
 
 /**
- * 解析 conversations 全部分页为导出消息序列（时间升序）。
- * 完整性门槛，任一不满足返回 null（调用方回退滚动收集）：
+ * 解析 conversations 全部分页为规范化消息与轮次序列（导出与大纲共用）。
+ * 完整性门槛，任一不满足返回 null（调用方回退 DOM 路径）：
  * - 每页都通过结构硬校验且 sessionId 一致；
  * - 首页 current_node 存在；
  * - 末页 has_previous_page === false（已到达历史起点）；
  * - 分页间消息 id 无重叠（翻页游标失效会拉回重复页，据此识别游标链断裂）。
  * 续答按时间顺序并入上一轮，首轮允许仅有回复。
  */
-export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExportData | null {
+export function parseChatGPTHistoryPages(pages: unknown[]): ChatGPTHistoryParsedPages | null {
   if (!Array.isArray(pages) || pages.length === 0) return null
 
   const validPages: ChatGPTHistoryPage[] = []
@@ -218,7 +236,8 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
 
   const sessionId = validPages[0].sessionId
   if (validPages.some((page) => page.sessionId !== sessionId)) return null
-  if (!validPages[0].currentNode) return null
+  const currentNode = validPages[0].currentNode
+  if (!currentNode) return null
   if (validPages[validPages.length - 1].pageInfo.hasPreviousPage !== false) return null
 
   const seenIds = new Set<string>()
@@ -235,20 +254,18 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     .reverse()
     .flatMap((page) => page.messages)
 
-  type TurnGroup = {
-    userMessage: ChatGPTHistoryNormalizedMessage | null
-    assistantMessages: ChatGPTHistoryNormalizedMessage[]
-    /** 生成图挂在 tool 消息上（图像生成工具结果），assistant 正文可能完全为空 */
-    generatedImages: ChatGPTHistoryImagePointer[]
-  }
-
-  const createTurn = (userMessage: ChatGPTHistoryNormalizedMessage | null): TurnGroup => ({
+  const createTurn = (
+    userMessage: ChatGPTHistoryNormalizedMessage | null,
+  ): ChatGPTHistoryTurnGroup => ({
     userMessage,
     assistantMessages: [],
     generatedImages: [],
   })
 
-  const applyToTurn = (turn: TurnGroup, message: ChatGPTHistoryNormalizedMessage): void => {
+  const applyToTurn = (
+    turn: ChatGPTHistoryTurnGroup,
+    message: ChatGPTHistoryNormalizedMessage,
+  ): void => {
     // 同 turn 可能有多条 assistant/text（工具调用后追答）：DOM 导出按顺序拼接 turn 内全部
     // 正文，接口路径必须同口径，只留末条会让长会话丢掉大部分回复。
     // multimodal_text 同样承载正文（生成图片场景）
@@ -268,9 +285,9 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     }
   }
 
-  // system（系统提示）与隐藏消息（界面不可见 / 工具调用载荷）不参与导出：
+  // system（系统提示）与隐藏消息（界面不可见 / 工具调用载荷）不参与正文与大纲：
   // 隐藏 user（如上下文注入）若混入分组会抢占 turn.userMessage 挤掉真实提问。
-  // turn_exchange_id 是否存在只在参与导出的消息上判定，避免 system/隐藏消息
+  // turn_exchange_id 是否存在只在参与分组的消息上判定，避免 system/隐藏消息
   // 缺字段把整批退化到老版分组。
   const visibleMessages = allMessages.filter(
     (message) => message.role !== "system" && !message.hidden,
@@ -280,9 +297,9 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
   // assistant/tool 归入当前 turn。user 之前出现的 assistant/tool 归入一个无提问
   // 的前导 turn。
   const useExchangeIds = visibleMessages.every((message) => message.turnExchangeId)
-  const turns: TurnGroup[] = []
+  const turns: ChatGPTHistoryTurnGroup[] = []
   if (useExchangeIds) {
-    const byExchangeId = new Map<string, TurnGroup>()
+    const byExchangeId = new Map<string, ChatGPTHistoryTurnGroup>()
     for (const message of visibleMessages) {
       let turn = byExchangeId.get(message.turnExchangeId)
       if (!turn) {
@@ -296,7 +313,7 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
       applyToTurn(turn, message)
     }
   } else {
-    let current: TurnGroup | null = null
+    let current: ChatGPTHistoryTurnGroup | null = null
     for (const message of visibleMessages) {
       if (message.role === "user") {
         current = createTurn(message)
@@ -314,7 +331,7 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
   // 没有 user 的 exchange 分组是续答（工具驱动或连续生成），并入上一组。
   // 此前是整批返回 null 退回 DOM 采集，而 ChatGPT 虚拟滚动下 DOM 只能拿到当前
   // 挂载的一小段，等于把完整接口数据换成残缺结果。
-  const mergedTurns: TurnGroup[] = []
+  const mergedTurns: ChatGPTHistoryTurnGroup[] = []
   for (const turn of turns) {
     const previous = mergedTurns[mergedTurns.length - 1]
     if (!turn.userMessage && previous) {
@@ -324,6 +341,23 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     }
     mergedTurns.push(turn)
   }
+
+  return {
+    sessionId,
+    currentNode,
+    allMessages,
+    visibleMessages,
+    mergedTurns,
+  }
+}
+
+/**
+ * 解析 conversations 全部分页为导出消息序列（时间升序）。
+ */
+export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExportData | null {
+  const parsed = parseChatGPTHistoryPages(pages)
+  if (!parsed) return null
+  const { sessionId, mergedTurns } = parsed
 
   const messages: ChatGPTHistoryExportMessage[] = []
   for (const turn of mergedTurns) {

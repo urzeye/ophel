@@ -2140,9 +2140,9 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         }
 
         if (targetElement && targetElement.isConnected) {
-          outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
           targetElement.classList.add("outline-highlight")
           setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
+          await outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
           return
         }
 
