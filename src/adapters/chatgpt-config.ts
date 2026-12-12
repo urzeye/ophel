@@ -228,8 +228,7 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
     // MutationObserver 链路不保证触发；开启周期性保底刷新让大纲收敛到当前对话。
     // apiFirstExport：会话页可走 conversations 接口导出全量历史，
     // 不依赖 DOM 历史预加载（运行时收窄见 canSkipExportHistoryPreload）。
-    // virtualOutlineFill 不声明：该 trait 会切换高亮（仅按挂载行计算）与阅读
-    // 历史恢复（virtual-row 锚点）路径，ChatGPT 沿用既有高亮与恢复行为。
+    // API 大纲单独使用挂载行高亮，保留原有阅读历史恢复路径。
     traits: { periodicOutlineRefresh: true, apiFirstExport: true },
     selectors: {
       textarea: [

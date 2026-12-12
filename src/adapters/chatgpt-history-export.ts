@@ -297,7 +297,7 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
   // assistant/tool 归入当前 turn。user 之前出现的 assistant/tool 归入一个无提问
   // 的前导 turn。
   const useExchangeIds = visibleMessages.every((message) => message.turnExchangeId)
-  let turns: TurnGroup[] = []
+  const turns: TurnGroup[] = []
   if (useExchangeIds) {
     const byExchangeId = new Map<string, TurnGroup>()
     for (const message of visibleMessages) {
@@ -341,10 +341,9 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     }
     mergedTurns.push(turn)
   }
-  turns = mergedTurns
 
   const messages: ChatGPTHistoryExportMessage[] = []
-  for (const turn of turns) {
+  for (const turn of mergedTurns) {
     const user = turn.userMessage
     if (user) {
       const userText = user.text.trim()

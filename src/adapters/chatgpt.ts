@@ -199,7 +199,8 @@ const CHATGPT_API_OUTLINE_PARSE_FAILURE_LIMIT = 3
 // 接口回填条目跳转：每次滚动后等待虚拟列表重挂载的时长与最大尝试次数
 const CHATGPT_API_OUTLINE_PROBE_SETTLE_MS = 220
 // 远距离跳转需要 ChatGPT 向服务端翻页加载旧轮次，挂载延迟可能超过一秒
-const CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS = 8
+const CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS = 16
+const CHATGPT_API_OUTLINE_STABLE_SAMPLES = 5
 
 /** 接口回填大纲条目的 id 引用（chatgpt:api-u/api-h 前缀 id 的解析结果） */
 interface ChatGPTApiOutlineRef {
@@ -3711,21 +3712,12 @@ export class ChatGPTAdapter extends SiteAdapter {
         usedItems.add(byTurn)
         return byTurn
       }
-      // turn id 对不上（结构变更）时按归一化文本兜底，容忍大纲条目的截断；
-      // 只允许落在 turn 未知的条目上——turn 已解析为他轮的条目被抢会让早期
-      // 未挂载轮抢走当前可见轮的 DOM，双向跳转一起错绑
-      const key = this.normalizeOutlineMatchText(entry.text)
-      if (!key) return null
-      const byText = domQueries.find((item) => {
-        if (usedItems.has(item) || !item.element) return false
-        if (
-          this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(item.element), data) !== null
-        ) {
-          return false
-        }
-        const text = this.normalizeOutlineMatchText(this.extractUserQueryText(item.element))
-        return !!text && (text === key || text.startsWith(key) || key.startsWith(text))
-      })
+      const match = this.matchUnknownQuery(
+        domQueries.flatMap((item) => (item.element && !usedItems.has(item) ? [item.element] : [])),
+        entry.text,
+        data,
+      )
+      const byText = match && domQueries.find((item) => item.element === match)
       if (byText) {
         usedItems.add(byText)
         return byText
@@ -3881,6 +3873,11 @@ export class ChatGPTAdapter extends SiteAdapter {
    */
   private getOutlineDomTurnKey(element: Element | null): string | null {
     if (!element) return null
+    const message = element.closest("[data-message-id], [data-chatgpt-search-message-ids]")
+    const id =
+      message?.getAttribute("data-message-id") ||
+      message?.getAttribute("data-chatgpt-search-message-ids")?.trim().split(/\s+/)[0]
+    if (id && this.apiOutlineData?.turnIdByMessageId.has(id)) return id
     const keyed = element.closest("[data-turn-key], [data-content-search-turn-key]")
     const key =
       keyed?.getAttribute("data-turn-key") || keyed?.getAttribute("data-content-search-turn-key")
@@ -3922,6 +3919,10 @@ export class ChatGPTAdapter extends SiteAdapter {
     return null
   }
 
+  resolvesOutlineScroll(item: Pick<OutlineItem, "id" | "navigationId">): boolean {
+    return !!this.parseApiOutlineRef(item.navigationId || item.id)
+  }
+
   async resolveOutlineTarget(
     item: Pick<OutlineItem, "level" | "text" | "isUserQuery" | "id" | "navigationId">,
     queryIndex?: number,
@@ -3937,9 +3938,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   /**
-   * 接口回填条目没有 DOM 元素：按分支序号估算目标位置，滚动把对应轮次挂载出来
-   * 后按 turn id 定位；文本兜底只在最后一次探测启用且禁止跨轮匹配。找不到时
-   * 仅当滚动位置仍由探测控制才还原，返回 null。
+   * 按消息定位并等待补载后的位置稳定。失败时不写回旧坐标，避免页面回弹。
    */
   private async resolveApiOutlineTarget(
     ref: ChatGPTApiOutlineRef,
@@ -3955,45 +3954,87 @@ export class ChatGPTAdapter extends SiteAdapter {
     // 代际序号：之后有新的跳转点击或会话切换时，本探测立即失效退出
     const seq = ++this.apiOutlineProbeSeq
 
-    // 文本兜底只在最后一次探测启用：探测途中滚动会经过他轮同名内容，
-    // 提前放开会在目标未挂载时直接错跳；turn 限定的匹配任何阶段都安全
+    const queryText =
+      data.userQueries.find((query) => query.messageId === ref.messageId)?.text ?? item.text
     const findTarget = (allowTextFallback: boolean): Element | null =>
       ref.kind === "query"
-        ? this.findMountedUserQueryElement(turnId, item.text, data, allowTextFallback)
+        ? this.findMountedUserQueryElement(turnId, queryText, data, allowTextFallback)
         : this.findMountedHeadingElement(turnId, ref, item.text, data, allowTextFallback)
-
-    const immediate = findTarget(false)
-    if (immediate) return immediate
 
     const targetIndex = data.branchMessageIds.indexOf(ref.messageId)
     if (targetIndex < 0) return null
 
-    const originScrollTop = container.scrollTop
-    let lastProbeScrollTop: number | null = null
-
-    for (let attempt = 0; attempt < CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS; attempt += 1) {
-      const estimate = this.estimateScrollTopForMessageIndex(container, data, targetIndex)
-      // 估算值不变不等于目标已挂载（旧消息可能仍在向服务端请求），不能据此提前
-      // 退出——否则慢挂载场景在第一跳后就放弃。只在估算变化时滚动，把每次等待
-      // 窗口都留给虚拟列表完成挂载
-      if (Math.abs(estimate - container.scrollTop) >= 8) {
-        container.scrollTop = estimate
-        lastProbeScrollTop = estimate
+    const events = new AbortController()
+    const cancel = () => events.abort()
+    for (const type of ["wheel", "touchstart", "pointerdown"]) {
+      container.addEventListener(type, cancel, {
+        passive: true,
+        capture: true,
+        signal: events.signal,
+      })
+    }
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (["ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", " "].includes(event.key))
+          cancel()
+      },
+      { capture: true, signal: events.signal },
+    )
+    try {
+      let stable = 0
+      let previous: Element | null = null
+      let probes = 0
+      // A reply above the target can grow or replace the whole row after the first jump.
+      const limit = CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS + 2 * CHATGPT_API_OUTLINE_STABLE_SAMPLES
+      for (let tick = 0; tick < limit; tick++) {
+        if (
+          events.signal.aborted ||
+          seq !== this.apiOutlineProbeSeq ||
+          this.getSessionId() !== sessionId ||
+          !container.isConnected ||
+          !this.apiOutlineData?.turnIdByMessageId.has(ref.messageId)
+        )
+          return null
+        const found = findTarget(
+          ref.kind === "query" || probes >= CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS,
+        )
+        if (!found) {
+          if (++probes > CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS) return null
+          // Hidden context records can precede the first visible prompt.
+          const estimate =
+            ref.messageId === data.userQueries[0]?.messageId
+              ? 0
+              : this.estimateScrollTopForMessageIndex(container, data, targetIndex)
+          if (Math.abs(estimate - container.scrollTop) >= 8) container.scrollTop = estimate
+          previous = null
+          stable = 0
+        } else {
+          const rect = found.getBoundingClientRect()
+          const top = container.getBoundingClientRect().top + container.clientTop
+          const delta = rect.top - top - Math.min(80, container.clientHeight * 0.15)
+          const next = Math.max(
+            0,
+            Math.min(container.scrollHeight - container.clientHeight, container.scrollTop + delta),
+          )
+          if (Math.abs(next - container.scrollTop) > 3) {
+            container.scrollTop = next
+            stable = 0
+          } else if (
+            found === previous &&
+            rect.bottom > top &&
+            rect.top < top + container.clientHeight
+          ) {
+            if (++stable >= CHATGPT_API_OUTLINE_STABLE_SAMPLES) return found
+          } else stable = 0
+          previous = found
+        }
+        await this.sleep(CHATGPT_API_OUTLINE_PROBE_SETTLE_MS)
       }
-      await this.sleep(CHATGPT_API_OUTLINE_PROBE_SETTLE_MS)
-      // 新探测或会话切换已接管滚动：直接退出，不还原也不继续
-      if (seq !== this.apiOutlineProbeSeq) return null
-      if (this.getSessionId() !== sessionId || !container.isConnected) return null
-      const found = findTarget(attempt === CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS - 1)
-      if (found) return found
+      return null
+    } finally {
+      events.abort()
     }
-
-    // 仅当滚动位置仍停在最后一次探测值附近（仍由探测控制）才还原；
-    // 从未滚动过、用户中途手动滚动或列表自发调整过位置时都保持现状
-    if (lastProbeScrollTop !== null && Math.abs(container.scrollTop - lastProbeScrollTop) < 8) {
-      container.scrollTop = originScrollTop
-    }
-    return null
   }
 
   /** 用当前挂载轮次的位置锚点估算分支序号对应的 scrollTop。 */
@@ -4074,26 +4115,39 @@ export class ChatGPTAdapter extends SiteAdapter {
     const root: ParentNode = this.findCurrentResponseContainer() || document
     const selector = this.getUserQuerySelector()
     if (!selector) return null
-    const candidates = Array.from(root.querySelectorAll(selector))
+    const candidates = Array.from(root.querySelectorAll(selector)).filter(
+      (element) =>
+        element.getClientRects().length &&
+        !element.closest('[hidden], [aria-hidden="true"], [inert]'),
+    )
     const byTurn = candidates.find(
       (element) =>
         this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(element), data) === turnId,
     )
     if (byTurn) return byTurn
 
-    if (!allowTextFallback) return null
+    return allowTextFallback ? this.matchUnknownQuery(candidates, text, data) : null
+  }
+
+  private matchUnknownQuery(
+    candidates: Element[],
+    text: string,
+    data: ChatGPTHistoryOutlineData,
+  ): Element | null {
+    if (!candidates.length) return null
     const key = this.normalizeOutlineMatchText(text)
     if (!key) return null
-    // 只匹配 turn 未知的候选：turn 已解析的同名提问属于他轮，匹配上会错跳
-    return (
-      candidates.find((element) => {
-        if (this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(element), data) !== null) {
-          return false
-        }
-        const current = this.normalizeOutlineMatchText(this.extractUserQueryText(element))
-        return !!current && (current === key || current.startsWith(key) || key.startsWith(current))
-      }) ?? null
+    const matches = candidates.filter(
+      (element) =>
+        !this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(element), data) &&
+        this.normalizeOutlineMatchText(this.extractUserQueryText(element)) === key,
     )
+    if (matches.length !== 1) return null
+    // An unmounted duplicate is just as ambiguous as two visible rows.
+    return data.userQueries.filter((query) => this.normalizeOutlineMatchText(query.text) === key)
+      .length === 1
+      ? matches[0]
+      : null
   }
 
   private findMountedHeadingElement(
@@ -4109,6 +4163,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     if (!target) return null
     const matchesTarget = (heading: Element) =>
       Number(heading.tagName.slice(1)) === ref.level &&
+      isVisible(heading) &&
       !this.shouldSkipElement(heading) &&
       !this.isInRenderedMarkdownContainer(heading) &&
       this.normalizeOutlineMatchText(heading.textContent || "") === target
@@ -4144,7 +4199,7 @@ export class ChatGPTAdapter extends SiteAdapter {
             sameBefore += 1
           }
         }
-        return headings[Math.min(sameBefore, headings.length - 1)]
+        return headings[sameBefore] ?? null
       }
     }
 
@@ -4202,19 +4257,26 @@ export class ChatGPTAdapter extends SiteAdapter {
         }
         if (messageId === ref.messageId) break
       }
-      return headings[Math.min(sameBefore, headings.length - 1)]
+      return headings[sameBefore] ?? null
     }
 
     if (!allowTextFallback) return null
     // 旧结构兜底（turn 标识缺失）：当前容器内按文本匹配，禁止抢已知他轮的标题
     const root: ParentNode = container || document
-    return (
-      Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).find(
-        (heading) =>
-          matchesTarget(heading) &&
-          this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(heading), data) === null,
-      ) ?? null
+    const matches = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
+      (heading) =>
+        matchesTarget(heading) &&
+        this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(heading), data) === null,
     )
+    if (matches.length !== 1) return null
+    let occurrences = 0
+    for (const headings of data.headingsByMessageId.values()) {
+      for (const heading of headings) {
+        if (heading.level === ref.level && this.normalizeOutlineMatchText(heading.text) === target)
+          occurrences++
+      }
+    }
+    return occurrences === 1 ? matches[0] : null
   }
 
   // ==================== 生成状态检测 ====================

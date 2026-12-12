@@ -1848,7 +1848,8 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       const jumpRequestId = ++jumpRequestIdRef.current
       clearLocateHighlight({ clearForceVisible: true })
       updateVisibleHighlightIndex(getVisibleHighlightIndex(activeIndexRef.current))
-      let targetElement = node.element
+      const resolvedScroll = manager.resolvesOutlineScroll(node)
+      let targetElement = resolvedScroll ? null : node.element
       let anchorCaptured = false
 
       // 元素失效时重新查找
@@ -1856,6 +1857,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
         if (onJumpBefore) {
           await onJumpBefore()
           anchorCaptured = true
+          if (jumpRequestId !== jumpRequestIdRef.current) return
         }
 
         const found = await manager.resolveOutlineTarget(node, node.queryIndex)
@@ -1894,9 +1896,15 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
         // 通过 adapter 滚动——避免 scrollIntoView 在 Shadow DOM 场景下
         // 意外滚动外层容器（如 Gemini Enterprise 的 mat-sidenav-content）
-        manager.scrollToOutlineTarget(targetElement as HTMLElement)
-        updateActiveIndex(node.index, node)
-        updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
+        if (!resolvedScroll) manager.scrollToOutlineTarget(targetElement as HTMLElement)
+        const current = resolvedScroll ? manager.findRetainedOutlineNode(node) : node
+        if (!current) return
+        if (resolvedScroll) {
+          current.element = targetElement
+          manager.updateScrollPositions()
+        }
+        updateActiveIndex(current.index, current)
+        updateVisibleHighlightIndex(getVisibleHighlightIndex(current.index))
 
         // 高亮效果
         targetElement.classList.add("outline-highlight")

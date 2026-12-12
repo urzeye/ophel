@@ -2127,7 +2127,8 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           outlineManager.getTree(),
           item.outlineTarget.index,
         )
-        let targetElement = targetNode?.element || null
+        const resolvedScroll = outlineManager.resolvesOutlineScroll(item.outlineTarget)
+        let targetElement = resolvedScroll ? null : targetNode?.element || null
 
         if (!targetElement || !targetElement.isConnected) {
           const found = await outlineManager.resolveOutlineTarget(
@@ -2144,7 +2145,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         }
 
         if (targetElement && targetElement.isConnected) {
-          outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
+          if (!resolvedScroll) outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
           targetElement.classList.add("outline-highlight")
           setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
           return
