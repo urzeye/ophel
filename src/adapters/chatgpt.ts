@@ -20,7 +20,11 @@ import {
   type ExportAssetCollector,
 } from "~utils/export-assets"
 import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/exporter"
-import { EVENT_OUTLINE_DATA_UPDATED } from "~utils/messaging"
+import {
+  EVENT_OUTLINE_DATA_UPDATED,
+  EVENT_OUTLINE_JUMP_COMPLETED,
+  EVENT_PAGE_URL_CHANGE,
+} from "~utils/messaging"
 import {
   dropTrailingFillDuplicates,
   isApiOutlineStale,
@@ -220,13 +224,31 @@ const CHATGPT_TOP_PAGINATION_ACTIVE_WAIT_MS = 6000
 const CHATGPT_TOP_PAGINATION_MAX_WAITS = 12
 const CHATGPT_SHELL_MOUNT_WAIT_MS = 900
 
-// Stage 3 目标锚定稳定器参数（对抗上方 AI 回复展开与 CodeMirror 宏任务延迟挂载）
-const CHATGPT_STAGE3_MIN_MS = 320
-const CHATGPT_STAGE3_MAX_MS = 2400
-const CHATGPT_STAGE3_STABLE_FRAMES = 8
-const CHATGPT_STAGE3_QUIET_AFTER_ADJUST_MS = 220
-const CHATGPT_STAGE3_TOLERANCE_PX = 6
-const CHATGPT_STAGE3_MAX_REACQUIRE = 2
+// Stage 3 前台短确认参数（首次瞬时对齐 + 捕获首波即时抖动/CM 批挂，随后无缝交接给后台守护）
+const CHATGPT_STAGE3_FOREGROUND_MIN_MS = 180
+const CHATGPT_STAGE3_FOREGROUND_MAX_MS = 750
+const CHATGPT_STAGE3_FOREGROUND_STABLE_FRAMES = 4
+const CHATGPT_STAGE3_FOREGROUND_QUIET_MS = 120
+const CHATGPT_STAGE3_TOLERANCE_PX = 2
+const CHATGPT_STAGE3_MAX_REACQUIRE = 3
+
+// 后台持久事件驱动锚定守护参数（对抗 .thread-scroll-container overflow-anchor: none 下的延迟水合撑高）
+const CHATGPT_BG_GUARD_MAX_MS = 8000
+const CHATGPT_BG_GUARD_QUIET_MS = 1500
+const CHATGPT_BG_GUARD_PENDING_RECHECK_MS = 350
+const CHATGPT_BG_GUARD_TOLERANCE_PX = 2
+const CHATGPT_BG_GUARD_MAX_ADJUSTMENTS = 80
+const CHATGPT_BG_GUARD_BURST_WINDOW_MS = 16
+const CHATGPT_BG_GUARD_MAX_BURST_ADJUSTMENTS = 4
+const CHATGPT_BG_GUARD_RESIZE_TURN_LIMIT = 8
+const CHATGPT_BG_GUARD_HYDRATION_CHECK_TURN_LIMIT = 3
+const CHATGPT_BG_GUARD_HYDRATION_MAX_DISTANCE_PX = 6000
+const CHATGPT_BG_GUARD_HYDRATION_MIN_PLAIN_LENGTH = 120
+const CHATGPT_BG_GUARD_HYDRATION_MIN_WEIGHT = 360
+const CHATGPT_BG_GUARD_UNHYDRATED_HEIGHT_PX = 48
+const CHATGPT_BG_GUARD_HYDRATED_LARGE_HEIGHT_PX = 180
+const CHATGPT_BG_GUARD_UNHYDRATED_TEXT_LENGTH = 24
+const CHATGPT_BG_GUARD_EXTERNAL_SCROLL_THRESHOLD_PX = 16
 
 // 精确消息 UUID 属性优先级（独立 closest，避免逗号选择器被外层 turn 容器遮蔽）
 const CHATGPT_MESSAGE_ID_ATTRS = [
@@ -267,6 +289,36 @@ interface ChatGPTActiveNavState {
   sessionId: string
   controller: AbortController
   userAborted: boolean
+  cleanupListeners: () => void
+}
+
+interface ChatGPTBackgroundAnchorGuard {
+  sessionId: string
+  startedAt: number
+  lastActivityAt: number
+  scrollContainer: HTMLElement
+  observeRoot: HTMLElement
+  currentTarget: HTMLElement
+  spec: ChatGPTNavTargetSpec | null
+  apiData: ChatGPTHistoryOutlineData | null
+  controller: AbortController
+  mutationObserver: MutationObserver | null
+  resizeObserver: ResizeObserver | null
+  observedResizeTargets: Set<Element>
+  precedingResizeTargets: Set<Element>
+  observedSizes: WeakMap<Element, number>
+  quietTimer: ReturnType<typeof setTimeout> | null
+  maxTimer: ReturnType<typeof setTimeout> | null
+  deferredRafId: number | null
+  expectedScrollTop: number
+  lastTargetContentTop: number | null
+  lastScrollHeight: number
+  adjustmentCount: number
+  burstWindowStart: number
+  burstAdjustments: number
+  reacquireCount: number
+  reacquiring: boolean
+  isAdjusting: boolean
   cleanupListeners: () => void
 }
 
@@ -329,9 +381,10 @@ export class ChatGPTAdapter extends SiteAdapter {
   private apiOutlineLastFetchFailed = false
   private apiOutlineParseFailures = 0
 
-  // 四阶段精准导航状态与 Stage 3 稳定器接力上下文
+  // 四阶段精准导航状态、Stage 3 接力上下文与后台持久锚定守护
   private outlineNavSeq = 0
   private activeNavState: ChatGPTActiveNavState | null = null
+  private backgroundAnchorGuard: ChatGPTBackgroundAnchorGuard | null = null
   private pendingStage3Target: {
     element: HTMLElement
     spec: ChatGPTNavTargetSpec
@@ -635,10 +688,18 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   navigateToConversation(id: string, url?: string): boolean {
+    this.stopBackgroundAnchorGuard()
+    this.abortActiveOutlineNavigation(true)
     const targetUrl =
       url || this.config.conversation.urlTemplate.replace("{id}", encodeURIComponent(id))
     if (this.navigateViaHistory(targetUrl)) return true
     return super.navigateToConversation(id, targetUrl)
+  }
+
+  override startNewConversation(): boolean {
+    this.stopBackgroundAnchorGuard()
+    this.abortActiveOutlineNavigation(true)
+    return super.startNewConversation()
   }
 
   async deleteConversationOnSite(
@@ -1692,7 +1753,11 @@ export class ChatGPTAdapter extends SiteAdapter {
    * 通过 __bypassLock 绕过主世界 preventAutoScroll 劫持，避免滚动被拦截导致定位回弹，
    * 并主动派发 scroll 事件唤醒 ChatGPT 虚拟列表窗口重算。
    */
-  private scrollContainerInstant(container: HTMLElement, top: number): number {
+  private scrollContainerInstant(
+    container: HTMLElement,
+    top: number,
+    options?: { dispatchScrollEvent?: boolean },
+  ): number {
     const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
     const clamped = Math.min(maxScroll, Math.max(0, Number.isFinite(top) ? top : 0))
     if (typeof container.scrollTo === "function") {
@@ -1704,7 +1769,9 @@ export class ChatGPTAdapter extends SiteAdapter {
     } else {
       container.scrollTop = clamped
     }
-    container.dispatchEvent(new Event("scroll", { bubbles: true }))
+    if (options?.dispatchScrollEvent !== false) {
+      container.dispatchEvent(new Event("scroll", { bubbles: true }))
+    }
     return container.scrollTop
   }
 
@@ -3513,6 +3580,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       this.apiOutlineParseFailures = 0
       this.apiOutlineLastFetchAt = 0
       this.apiOutlineLastFetchFailed = false
+      this.stopBackgroundAnchorGuard()
       this.abortActiveOutlineNavigation()
     }
 
@@ -4158,11 +4226,98 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   override isOutlineNavigationActive(): boolean {
-    return this.activeNavState !== null
+    return this.activeNavState !== null || Boolean(this.backgroundAnchorGuard?.reacquiring)
+  }
+
+  /** 当前是否存在活跃的后台持久锚定守护（供观测与测试验证） */
+  isOutlineAnchorGuardActive(): boolean {
+    return this.backgroundAnchorGuard !== null
+  }
+
+  override prepareProgrammaticScroll(_container: HTMLElement): void {
+    // 外部程序化滚动（去顶/去底/锚点返回/幽灵书签/QuickQuote）立即撤防，绝不反向拉回
+    this.stopBackgroundAnchorGuard()
+    this.abortActiveOutlineNavigation(true)
   }
 
   override getOutlineTargetTopMargin(): number {
     return CHATGPT_TARGET_TOP_MARGIN_PX
+  }
+
+  private isEventInsideOphelUi(event: Event): boolean {
+    const path = typeof event.composedPath === "function" ? event.composedPath() : []
+    for (const node of path) {
+      if (node instanceof Element) {
+        const tag = node.tagName.toUpperCase()
+        if (tag === "PLASMO-CSUI" || node.id === "ophel-userscript-root") {
+          return true
+        }
+        if (isInsideOphelUi(node)) {
+          return true
+        }
+      }
+    }
+    return event.target instanceof Element && isInsideOphelUi(event.target)
+  }
+
+  private attachNavUserInterruptListeners(
+    onUserCancel: () => void,
+    options?: {
+      externalSignal?: AbortSignal
+      onExternalAbort?: () => void
+      listenRouteChanges?: boolean
+    },
+  ): () => void {
+    const cancelOnTrustedInput = (event: Event) => {
+      if (!event.isTrusted) return
+      // 在 Ophel 侧边栏内滚大纲列表或点折叠箭头不应打断主页面锚定；
+      // 若点击了另一条大纲项，新请求的导航会话会立即抢占中止旧导航/旧守护。
+      if (this.isEventInsideOphelUi(event)) return
+      if (event.type === "keydown") {
+        const keyEvent = event as KeyboardEvent
+        if (!CHATGPT_NAV_CANCEL_KEYS.has(keyEvent.key)) return
+        // Ctrl/Alt/Meta+Space（切换输入法、Spotlight 等系统组合键）不应误中止页面导航
+        if (keyEvent.key === " " && (keyEvent.ctrlKey || keyEvent.altKey || keyEvent.metaKey)) {
+          return
+        }
+      }
+      onUserCancel()
+    }
+
+    const onRouteOrLifecycleExit = () => {
+      onUserCancel()
+    }
+
+    const onExternalAbort = () => {
+      options?.onExternalAbort?.()
+    }
+
+    const inputEvents = ["wheel", "touchstart", "touchmove", "pointerdown", "mousedown", "keydown"]
+    const routeEvents = options?.listenRouteChanges
+      ? [EVENT_PAGE_URL_CHANGE, "popstate", "hashchange", "pagehide"]
+      : []
+
+    if (typeof window !== "undefined") {
+      for (const eventName of inputEvents) {
+        window.addEventListener(eventName, cancelOnTrustedInput, { capture: true, passive: true })
+      }
+      for (const eventName of routeEvents) {
+        window.addEventListener(eventName, onRouteOrLifecycleExit, { passive: true })
+      }
+    }
+    options?.externalSignal?.addEventListener("abort", onExternalAbort, { once: true })
+
+    return () => {
+      if (typeof window !== "undefined") {
+        for (const eventName of inputEvents) {
+          window.removeEventListener(eventName, cancelOnTrustedInput, { capture: true })
+        }
+        for (const eventName of routeEvents) {
+          window.removeEventListener(eventName, onRouteOrLifecycleExit)
+        }
+      }
+      options?.externalSignal?.removeEventListener("abort", onExternalAbort)
+    }
   }
 
   private abortActiveOutlineNavigation(userAborted = false): void {
@@ -4175,6 +4330,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private startOutlineNavSession(externalSignal?: AbortSignal): ChatGPTActiveNavState {
+    this.stopBackgroundAnchorGuard()
     this.abortActiveOutlineNavigation(false)
 
     const seq = ++this.outlineNavSeq
@@ -4188,59 +4344,17 @@ export class ChatGPTAdapter extends SiteAdapter {
       cleanupListeners: () => {},
     }
 
-    const isEventInsideOphelUi = (event: Event): boolean => {
-      const path = typeof event.composedPath === "function" ? event.composedPath() : []
-      for (const node of path) {
-        if (node instanceof Element) {
-          const tag = node.tagName.toUpperCase()
-          if (tag === "PLASMO-CSUI" || node.id === "ophel-userscript-root") {
-            return true
-          }
-          if (isInsideOphelUi(node)) {
-            return true
-          }
-        }
-      }
-      return event.target instanceof Element && isInsideOphelUi(event.target)
-    }
-
-    const cancelOnTrustedInput = (event: Event) => {
-      if (!event.isTrusted) return
-      // 在 Ophel 侧边栏内滚大纲列表或点折叠箭头不应打断主页面 Stage 3 防漂移锚定；
-      // 若点击了另一条大纲项，新请求的 startOutlineNavSession 会通过 seq 立即抢占中止旧导航。
-      if (isEventInsideOphelUi(event)) return
-      if (event.type === "keydown") {
-        const keyEvent = event as KeyboardEvent
-        if (!CHATGPT_NAV_CANCEL_KEYS.has(keyEvent.key)) return
-        // Ctrl/Alt/Meta+Space（切换输入法、Spotlight 等系统组合键）不应误中止页面导航
-        if (keyEvent.key === " " && (keyEvent.ctrlKey || keyEvent.altKey || keyEvent.metaKey)) {
-          return
-        }
-      }
-      state.userAborted = true
-      controller.abort()
-    }
-
-    const onExternalAbort = () => {
-      controller.abort()
-    }
-
-    const events = ["wheel", "touchstart", "touchmove", "pointerdown", "mousedown", "keydown"]
-    if (typeof window !== "undefined") {
-      for (const eventName of events) {
-        window.addEventListener(eventName, cancelOnTrustedInput, { capture: true, passive: true })
-      }
-    }
-    externalSignal?.addEventListener("abort", onExternalAbort, { once: true })
-
-    state.cleanupListeners = () => {
-      if (typeof window !== "undefined") {
-        for (const eventName of events) {
-          window.removeEventListener(eventName, cancelOnTrustedInput, { capture: true })
-        }
-      }
-      externalSignal?.removeEventListener("abort", onExternalAbort)
-    }
+    state.cleanupListeners = this.attachNavUserInterruptListeners(
+      () => {
+        state.userAborted = true
+        controller.abort()
+      },
+      {
+        externalSignal,
+        onExternalAbort: () => controller.abort(),
+        listenRouteChanges: true,
+      },
+    )
 
     this.activeNavState = state
     return state
@@ -5036,6 +5150,7 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     // 非标准会话或尚无 API 数据时，走严格容器限定的同步查找
     if (!apiData || !spec.messageId) {
+      this.stopBackgroundAnchorGuard()
       if (scope && spec.messageId) {
         const exact = this.findTargetElementInDom(scope, spec, null)
         if (exact) return exact
@@ -5092,14 +5207,948 @@ export class ChatGPTAdapter extends SiteAdapter {
     return typeof queued === "number" && queued > 0
   }
 
+  private transferOutlineHighlight(
+    fromElement: HTMLElement,
+    toElement: HTMLElement,
+    remainingMs = 2000,
+  ): void {
+    if (!fromElement.classList.contains("outline-highlight") || remainingMs <= 0) return
+    toElement.classList.add("outline-highlight")
+    setTimeout(() => {
+      toElement.classList.remove("outline-highlight")
+    }, remainingMs)
+  }
+
   /**
-   * Stage 3 目标锚定稳定器：
-   * 对齐顶部安全余量（24px）后，在有界稳态窗口内以 rAF + ResizeObserver 追踪目标视觉相对坐标：
-   * - 上方 AI 回复展开、图片/表格撑高、CodeMirror 宏任务延迟挂载或 scrollLock 拦截导致目标漂移时瞬时拉回；
-   * - 若剧烈撑高把目标挤出虚拟视口，按 spec 执行有限次原地重抓；
-   * - 任意用户真实输入（isTrusted）、新跳转请求或会话切换毫秒级立即让权。
+   * 优先返回外层虚拟化 turn 壳（[data-virtualized-turn]），确保兄弟遍历与 ResizeObserver
+   * 作用在真实列表项层级而非内层 [data-turn-key]。
+   */
+  private findTurnWrapperElement(el: Element): HTMLElement | null {
+    const virtualTurn = el.closest("[data-virtualized-turn]")
+    if (virtualTurn instanceof HTMLElement) return virtualTurn
+    const fallbackTurn = el.closest(
+      '[data-turn-id-container], [data-turn-key], section[data-turn], [data-testid^="conversation-turn-"]',
+    )
+    return fallbackTurn instanceof HTMLElement ? fallbackTurn : null
+  }
+
+  private resolveTurnWrapperKey(turnEl: HTMLElement): string | null {
+    const direct = this.resolveElementTurnKey(turnEl)
+    if (direct) return direct
+    const nested = turnEl.querySelector(
+      "[data-turn-key], [data-content-search-turn-key], [data-turn-id-container], [data-turn-id]",
+    )
+    if (!nested) return null
+    return this.resolveElementTurnKey(nested)
+  }
+
+  private isTurnLikeElement(el: Element): el is HTMLElement {
+    if (!(el instanceof HTMLElement)) return false
+    return (
+      el.hasAttribute("data-virtualized-turn") ||
+      el.hasAttribute("data-turn-id-container") ||
+      el.hasAttribute("data-turn-key") ||
+      el.matches('section[data-turn], [data-testid^="conversation-turn-"]')
+    )
+  }
+
+  private collectPrecedingTurnWrappers(
+    targetTurn: HTMLElement,
+    observeRoot: ParentNode,
+    limit: number,
+  ): HTMLElement[] {
+    const result: HTMLElement[] = []
+    let prev = targetTurn.previousElementSibling
+    while (prev && result.length < limit) {
+      if (this.isTurnLikeElement(prev)) {
+        result.push(prev)
+      }
+      prev = prev.previousElementSibling
+    }
+    if (result.length > 0) {
+      return result
+    }
+
+    // 兼容非直接兄弟排布的过渡 DOM 结构
+    const allTurns = Array.from(
+      observeRoot.querySelectorAll(
+        '[data-virtualized-turn], [data-turn-id-container], section[data-turn], [data-testid^="conversation-turn-"]',
+      ),
+    ).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && !this.isExcludedChatGPTNode(el),
+    )
+    const targetIdx = allTurns.indexOf(targetTurn)
+    if (targetIdx <= 0) return []
+    const start = Math.max(0, targetIdx - limit)
+    for (let i = targetIdx - 1; i >= start; i -= 1) {
+      result.push(allTurns[i])
+    }
+    return result
+  }
+
+  private hasVisibleLoadingIndicatorInside(root: ParentNode): boolean {
+    const indicators = Array.from(root.querySelectorAll("[data-loading-indicator]"))
+    for (const indicator of indicators) {
+      if (!(indicator instanceof HTMLElement)) continue
+      if (this.isExcludedChatGPTNode(indicator)) continue
+      if (indicator.closest("button, header, form")) continue
+      const style = window.getComputedStyle(indicator)
+      if (style.display === "none" || style.visibility === "hidden") continue
+      const rect = indicator.getBoundingClientRect()
+      if (rect.width > 0 || rect.height > 0) return true
+    }
+    return false
+  }
+
+  private isRichContentHydrated(container: HTMLElement): boolean {
+    const richNodes = Array.from(
+      container.querySelectorAll("pre, table, img, canvas, .cm-editor, .katex"),
+    )
+    for (const node of richNodes) {
+      if (!(node instanceof HTMLElement) || this.isExcludedChatGPTNode(node)) continue
+      const rect = node.getBoundingClientRect()
+      if (rect.height >= 24 && rect.width > 0) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private isAssistantBodyNodeHydrated(node: HTMLElement): boolean {
+    const rect = node.getBoundingClientRect()
+    if (rect.height < CHATGPT_BG_GUARD_UNHYDRATED_HEIGHT_PX) return false
+    const textLen = (node.textContent || "").trim().length
+    if (textLen >= CHATGPT_BG_GUARD_UNHYDRATED_TEXT_LENGTH) return true
+    if (rect.height >= CHATGPT_BG_GUARD_HYDRATED_LARGE_HEIGHT_PX && textLen > 0) return true
+    return this.isRichContentHydrated(node)
+  }
+
+  /**
+   * 检测单个已挂载 turn 是否处于“仅挂出 user 提问骨架、AI 回复尚未水合或正在加载”的待展开态。
+   * 仅检查该 turn 内部，绝不读取对话顶部远处的历史翻页 loading indicator，避免假阳性续命。
+   */
+  private isTurnElementLoadingOrUnhydrated(
+    turnEl: HTMLElement,
+    apiData: ChatGPTHistoryOutlineData | null,
+  ): boolean {
+    if (this.hasVisibleLoadingIndicatorInside(turnEl)) {
+      return true
+    }
+    if (!apiData) return false
+
+    const turnKey = this.resolveTurnWrapperKey(turnEl)
+    if (!turnKey) return false
+
+    const assistantIds = apiData.assistantMessageIdsByTurnUserId.get(turnKey)
+    if (!assistantIds || assistantIds.length === 0) return false
+
+    let expectedPlainLength = 0
+    let expectedWeight = 0
+    for (const id of assistantIds) {
+      const assistant = apiData.assistantByMessageId.get(id)
+      if (!assistant) continue
+      expectedPlainLength += assistant.plainLength
+      expectedWeight += apiData.slotWeights[assistant.visibleSlot] ?? 0
+    }
+    if (
+      expectedPlainLength < CHATGPT_BG_GUARD_HYDRATION_MIN_PLAIN_LENGTH &&
+      expectedWeight < CHATGPT_BG_GUARD_HYDRATION_MIN_WEIGHT
+    ) {
+      return false
+    }
+
+    // 优先检查精确正文容器，避免仅挂出含 sr-only 与操作按钮的外层助手壳被误判为已水合；
+    // 且必须在同一个节点上同时满足高度与内容阈值，严禁跨节点混拼。
+    const bodyNodes = Array.from(
+      turnEl.querySelectorAll(
+        "[data-response-body], [data-dil-response], [data-markdown-text-style]",
+      ),
+    ).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && !this.isExcludedChatGPTNode(el),
+    )
+    if (bodyNodes.length > 0) {
+      return !bodyNodes.some((node) => this.isAssistantBodyNodeHydrated(node))
+    }
+
+    // 兼容不含新版正文容器属性的过渡/旧版结构：要求外层助手节点内确实出现实际内容块
+    const fallbackSelector = [
+      "[data-chatgpt-assistant-response]",
+      this.config.selectors.assistantResponse,
+    ]
+      .filter(Boolean)
+      .join(", ")
+    if (!fallbackSelector) return true
+
+    const fallbackNodes = Array.from(turnEl.querySelectorAll(fallbackSelector)).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && !this.isExcludedChatGPTNode(el),
+    )
+    if (fallbackNodes.length === 0) return true
+
+    for (const node of fallbackNodes) {
+      if (!this.isAssistantBodyNodeHydrated(node)) continue
+      const contentBlock = node.querySelector(
+        "p, ul, ol, blockquote, h1, h2, h3, pre, table, img, canvas, .cm-editor, .katex",
+      )
+      if (contentBlock instanceof HTMLElement && !contentBlock.closest("button")) {
+        return false
+      }
+    }
+
+    return true
+  }
+
+  private hasPendingHydrationAboveTarget(guard: ChatGPTBackgroundAnchorGuard): boolean {
+    if (this.hasPendingCodeMirrorBatchMount()) return true
+    if (!guard.currentTarget.isConnected) return true
+
+    const targetTurn = this.findTurnWrapperElement(guard.currentTarget)
+    if (!targetTurn) return false
+
+    const containerRect = guard.scrollContainer.getBoundingClientRect()
+    const precedingTurns = this.collectPrecedingTurnWrappers(
+      targetTurn,
+      guard.observeRoot,
+      CHATGPT_BG_GUARD_HYDRATION_CHECK_TURN_LIMIT,
+    )
+    for (const turn of precedingTurns) {
+      const turnRect = turn.getBoundingClientRect()
+      if (turnRect.bottom < containerRect.top - CHATGPT_BG_GUARD_HYDRATION_MAX_DISTANCE_PX) {
+        continue
+      }
+      if (this.isTurnElementLoadingOrUnhydrated(turn, guard.apiData)) {
+        return true
+      }
+    }
+
+    // 目标为 AI 子标题时，同轮内部位于该子标题上方的内容也可能仍在加载/水合
+    const isHeadingTarget =
+      guard.spec?.kind === "heading" || /^h[1-6]$/i.test(guard.currentTarget.tagName)
+    if (isHeadingTarget && this.hasVisibleLoadingIndicatorInside(targetTurn)) {
+      return true
+    }
+
+    return false
+  }
+
+  private isBackgroundGuardValid(guard: ChatGPTBackgroundAnchorGuard): boolean {
+    return (
+      this.backgroundAnchorGuard === guard &&
+      !guard.controller.signal.aborted &&
+      this.getSessionId() === guard.sessionId &&
+      guard.scrollContainer.isConnected
+    )
+  }
+
+  private stopBackgroundAnchorGuard(): void {
+    const guard = this.backgroundAnchorGuard
+    if (!guard) return
+    this.backgroundAnchorGuard = null
+    guard.reacquiring = false
+    guard.controller.abort()
+    guard.mutationObserver?.disconnect()
+    guard.mutationObserver = null
+    guard.resizeObserver?.disconnect()
+    guard.resizeObserver = null
+    guard.observedResizeTargets.clear()
+    guard.precedingResizeTargets.clear()
+    if (guard.quietTimer !== null) {
+      clearTimeout(guard.quietTimer)
+      guard.quietTimer = null
+    }
+    if (guard.maxTimer !== null) {
+      clearTimeout(guard.maxTimer)
+      guard.maxTimer = null
+    }
+    if (guard.deferredRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(guard.deferredRafId)
+      guard.deferredRafId = null
+    }
+    guard.cleanupListeners()
+  }
+
+  private syncBackgroundGuardResizeTargets(guard: ChatGPTBackgroundAnchorGuard): void {
+    const ro = guard.resizeObserver
+    if (!ro || !this.isBackgroundGuardValid(guard)) return
+
+    const desired = new Set<Element>()
+    const preceding = new Set<Element>()
+
+    if (guard.currentTarget.isConnected) {
+      const targetTurn = this.findTurnWrapperElement(guard.currentTarget)
+      if (targetTurn) {
+        desired.add(targetTurn)
+        // 直接观察 turn 所在列表父容器（flex-col），不依赖末尾会被移除的 [data-virtualized-turns-below]
+        if (
+          targetTurn.parentElement instanceof HTMLElement &&
+          targetTurn.parentElement !== guard.scrollContainer
+        ) {
+          desired.add(targetTurn.parentElement)
+        }
+        for (const turn of this.collectPrecedingTurnWrappers(
+          targetTurn,
+          guard.observeRoot,
+          CHATGPT_BG_GUARD_RESIZE_TURN_LIMIT,
+        )) {
+          desired.add(turn)
+          preceding.add(turn)
+        }
+      } else if (
+        guard.observeRoot instanceof HTMLElement &&
+        guard.observeRoot !== guard.scrollContainer
+      ) {
+        desired.add(guard.observeRoot)
+      }
+
+      // 当目标是 AI 回复内子标题时，[data-virtualized-turn] 的 contain:size 可能暂未更新外层高度，
+      // 额外观察其所在正文容器以捕获同轮子标题上方代码块/段落/图片展开。
+      if (guard.spec?.kind === "heading" || /^h[1-6]$/i.test(guard.currentTarget.tagName)) {
+        const bodyContainer = guard.currentTarget.closest(
+          "[data-dil-response], [data-response-body], [data-markdown-text-style]",
+        )
+        if (bodyContainer instanceof HTMLElement) {
+          desired.add(bodyContainer)
+        }
+      }
+    }
+
+    guard.precedingResizeTargets = preceding
+
+    for (const existing of Array.from(guard.observedResizeTargets)) {
+      if (!desired.has(existing) || !existing.isConnected) {
+        ro.unobserve(existing)
+        guard.observedResizeTargets.delete(existing)
+      }
+    }
+    for (const next of desired) {
+      if (!guard.observedResizeTargets.has(next)) {
+        guard.observedResizeTargets.add(next)
+        ro.observe(next)
+      }
+    }
+  }
+
+  private isMutationRelevantToGuard(
+    guard: ChatGPTBackgroundAnchorGuard,
+    mutations: MutationRecord[],
+  ): { relevant: boolean; structuralChange: boolean; turnListChanged: boolean } {
+    const target = guard.currentTarget
+    let relevant = false
+    let structuralChange = false
+    let turnListChanged = false
+
+    for (const mutation of mutations) {
+      const mTarget = mutation.target
+      if (mTarget === target) {
+        if (mutation.type === "attributes") {
+          relevant = true
+        }
+        continue
+      }
+
+      const pos = target.compareDocumentPosition(mTarget)
+      if (pos & Node.DOCUMENT_POSITION_DISCONNECTED) {
+        relevant = true
+        turnListChanged = true
+        continue
+      }
+
+      // 位于目标下方或目标内部后代的变更不影响目标顶部纵坐标，直接跳过（零重排）
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING || pos & Node.DOCUMENT_POSITION_CONTAINED_BY) {
+        continue
+      }
+
+      // 必须先于 DOCUMENT_POSITION_PRECEDING 判定 CONTAINS：
+      // DOM 规范中祖先节点同时具备 CONTAINS | PRECEDING，若顺序颠倒会把祖先上位于目标下方的增删误判为上方变更。
+      if (pos & Node.DOCUMENT_POSITION_CONTAINS) {
+        if (mutation.type === "attributes") {
+          relevant = true
+          continue
+        }
+        if (mutation.type === "childList") {
+          let touchesAboveOrTarget = false
+          for (const node of Array.from(mutation.addedNodes)) {
+            const isAtOrAboveTarget =
+              node === target ||
+              node.contains(target) ||
+              !(
+                target.compareDocumentPosition(node) &
+                (Node.DOCUMENT_POSITION_FOLLOWING | Node.DOCUMENT_POSITION_CONTAINED_BY)
+              )
+            if (isAtOrAboveTarget) {
+              touchesAboveOrTarget = true
+              if (
+                node instanceof Element &&
+                (this.isTurnLikeElement(node) || node.querySelector("[data-virtualized-turn]"))
+              ) {
+                turnListChanged = true
+              }
+            }
+          }
+          if (mutation.removedNodes.length > 0) {
+            // 移除节点已断连，通过 previousSibling 位置判断是否完全位于目标之后
+            const prevSib = mutation.previousSibling
+            const removedAfterTarget =
+              prevSib !== null &&
+              (prevSib === target ||
+                prevSib.contains(target) ||
+                Boolean(target.compareDocumentPosition(prevSib) & Node.DOCUMENT_POSITION_FOLLOWING))
+            if (!removedAfterTarget) {
+              touchesAboveOrTarget = true
+              for (const node of Array.from(mutation.removedNodes)) {
+                if (
+                  node instanceof Element &&
+                  (this.isTurnLikeElement(node) || node.querySelector("[data-virtualized-turn]"))
+                ) {
+                  turnListChanged = true
+                  break
+                }
+              }
+            }
+          }
+          if (touchesAboveOrTarget) {
+            relevant = true
+            structuralChange = true
+          }
+        }
+        continue
+      }
+
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) {
+        relevant = true
+        if (
+          mutation.type === "childList" &&
+          (mutation.addedNodes.length > 0 || mutation.removedNodes.length > 0)
+        ) {
+          structuralChange = true
+          for (const node of Array.from(mutation.addedNodes)) {
+            if (
+              node instanceof Element &&
+              (this.isTurnLikeElement(node) || node.querySelector("[data-virtualized-turn]"))
+            ) {
+              turnListChanged = true
+              break
+            }
+          }
+        }
+      }
+    }
+
+    return { relevant, structuralChange, turnListChanged }
+  }
+
+  private scheduleBackgroundGuardQuietCheck(guard: ChatGPTBackgroundAnchorGuard): void {
+    if (!this.isBackgroundGuardValid(guard)) return
+    if (guard.quietTimer !== null) {
+      clearTimeout(guard.quietTimer)
+      guard.quietTimer = null
+    }
+
+    const now = Date.now()
+    const remainingTotal = CHATGPT_BG_GUARD_MAX_MS - (now - guard.startedAt)
+    if (remainingTotal <= 0) {
+      this.stopBackgroundAnchorGuard()
+      return
+    }
+
+    const remainingQuiet = Math.max(0, CHATGPT_BG_GUARD_QUIET_MS - (now - guard.lastActivityAt))
+    const delay = Math.min(
+      remainingTotal,
+      remainingQuiet > 0 ? remainingQuiet : CHATGPT_BG_GUARD_PENDING_RECHECK_MS,
+    )
+
+    guard.quietTimer = setTimeout(() => {
+      guard.quietTimer = null
+      if (!this.isBackgroundGuardValid(guard)) return
+
+      if (guard.reacquiring) {
+        this.scheduleBackgroundGuardQuietCheck(guard)
+        return
+      }
+
+      if (!guard.currentTarget.isConnected) {
+        this.handleBackgroundGuardDisconnect(guard)
+        return
+      }
+
+      // 到期前做一次兜底坐标核对（捕获不触发 MO/RO 的罕见布局变化）
+      const adjusted = this.compensateInBackgroundGuard(guard)
+      if (!this.isBackgroundGuardValid(guard)) return
+      if (adjusted) return
+
+      const currentNow = Date.now()
+      if (currentNow - guard.startedAt >= CHATGPT_BG_GUARD_MAX_MS) {
+        this.stopBackgroundAnchorGuard()
+        return
+      }
+
+      if (this.hasPendingHydrationAboveTarget(guard)) {
+        this.scheduleBackgroundGuardQuietCheck(guard)
+        return
+      }
+
+      if (currentNow - guard.lastActivityAt >= CHATGPT_BG_GUARD_QUIET_MS - 20) {
+        this.stopBackgroundAnchorGuard()
+        return
+      }
+
+      this.scheduleBackgroundGuardQuietCheck(guard)
+    }, delay)
+  }
+
+  private syncGuardScrollBaseline(guard: ChatGPTBackgroundAnchorGuard): void {
+    const sc = guard.scrollContainer
+    guard.expectedScrollTop = sc.scrollTop
+    guard.lastScrollHeight = sc.scrollHeight
+    guard.lastTargetContentTop = guard.currentTarget.isConnected
+      ? this.getRelativeTopInScrollContainer(sc, guard.currentTarget)
+      : null
+  }
+
+  private isDisconnectCausedByExternalScroll(guard: ChatGPTBackgroundAnchorGuard): boolean {
+    const sc = guard.scrollContainer
+    return (
+      Math.abs(sc.scrollTop - guard.expectedScrollTop) >
+        CHATGPT_BG_GUARD_EXTERNAL_SCROLL_THRESHOLD_PX &&
+      Math.abs(sc.scrollHeight - guard.lastScrollHeight) <=
+        CHATGPT_BG_GUARD_EXTERNAL_SCROLL_THRESHOLD_PX
+    )
+  }
+
+  private compensateInBackgroundGuard(guard: ChatGPTBackgroundAnchorGuard): boolean {
+    if (!this.isBackgroundGuardValid(guard) || guard.isAdjusting || guard.reacquiring) {
+      return false
+    }
+    if (!guard.currentTarget.isConnected) {
+      return false
+    }
+
+    const sc = guard.scrollContainer
+    const maxScroll = Math.max(0, sc.scrollHeight - sc.clientHeight)
+    const visualError =
+      guard.currentTarget.getBoundingClientRect().top -
+      sc.getBoundingClientRect().top -
+      CHATGPT_TARGET_TOP_MARGIN_PX
+
+    // 物理贴底（下方无虚拟轮次）或物理贴顶时不再无意义滚动
+    if (sc.scrollTop >= maxScroll - 2 && visualError > 0 && !this.hasVirtualizedTurnsBelow(sc)) {
+      return false
+    }
+    if (sc.scrollTop <= 2 && visualError < 0) {
+      return false
+    }
+
+    if (Math.abs(visualError) <= CHATGPT_BG_GUARD_TOLERANCE_PX) {
+      return false
+    }
+
+    const prevTop = sc.scrollTop
+    const desiredTop = Math.min(maxScroll, Math.max(0, prevTop + visualError))
+    if (Math.abs(desiredTop - prevTop) < 1) {
+      return false
+    }
+
+    // 熔断与短突发限频，防止异常站点脚本形成死循环或微任务风暴
+    if (guard.adjustmentCount >= CHATGPT_BG_GUARD_MAX_ADJUSTMENTS) {
+      this.stopBackgroundAnchorGuard()
+      return false
+    }
+
+    const now = Date.now()
+    if (now - guard.burstWindowStart <= CHATGPT_BG_GUARD_BURST_WINDOW_MS) {
+      guard.burstAdjustments += 1
+      if (guard.burstAdjustments > CHATGPT_BG_GUARD_MAX_BURST_ADJUSTMENTS) {
+        if (guard.deferredRafId === null && typeof requestAnimationFrame === "function") {
+          guard.deferredRafId = requestAnimationFrame(() => {
+            guard.deferredRafId = null
+            guard.burstWindowStart = Date.now()
+            guard.burstAdjustments = 0
+            this.compensateInBackgroundGuard(guard)
+          })
+        }
+        return false
+      }
+    } else {
+      guard.burstWindowStart = now
+      guard.burstAdjustments = 1
+    }
+
+    guard.isAdjusting = true
+    try {
+      // Paint 前同步修改 scrollTop 且不手派同步 scroll 事件，
+      // 避免在 MutationObserver / ResizeObserver 内重入 React 渲染或触发 ResizeObserver loop；
+      // 浏览器会在下一帧前自然派发原生 scroll 事件驱动虚拟列表与大纲高亮对齐。
+      this.scrollContainerInstant(sc, desiredTop, { dispatchScrollEvent: false })
+    } finally {
+      guard.isAdjusting = false
+    }
+
+    if (Math.abs(sc.scrollTop - prevTop) < 0.5) {
+      return false
+    }
+
+    guard.adjustmentCount += 1
+    guard.lastActivityAt = now
+    this.syncGuardScrollBaseline(guard)
+    this.scheduleBackgroundGuardQuietCheck(guard)
+    return true
+  }
+
+  private handleBackgroundGuardDisconnect(guard: ChatGPTBackgroundAnchorGuard): void {
+    if (!this.isBackgroundGuardValid(guard) || guard.reacquiring) return
+
+    // 若 scrollTop 独立跳变而 scrollHeight 未显著增长，说明是外部滚动（如原生滚动条拖拽 / Cmd+F）
+    // 把目标滚出虚拟窗口，绝非上方撑高挤卸载，必须 0ms 撤防严禁拽回旧轮。
+    if (this.isDisconnectCausedByExternalScroll(guard)) {
+      this.stopBackgroundAnchorGuard()
+      return
+    }
+
+    const scope = this.getOutlineExtractionContainer() || guard.scrollContainer
+    const immediate = guard.spec
+      ? this.findTargetElementInDom(scope, guard.spec, guard.apiData)
+      : null
+    if (immediate && immediate.isConnected) {
+      const remainingHighlightMs = Math.max(0, 2000 - (Date.now() - guard.startedAt))
+      this.transferOutlineHighlight(guard.currentTarget, immediate, remainingHighlightMs)
+      guard.currentTarget = immediate
+      guard.lastActivityAt = Date.now()
+      this.syncBackgroundGuardResizeTargets(guard)
+      if (!this.compensateInBackgroundGuard(guard)) {
+        this.syncGuardScrollBaseline(guard)
+        this.scheduleBackgroundGuardQuietCheck(guard)
+      }
+      if (typeof window !== "undefined") {
+        window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED, immediateRefresh: true }, "*")
+      }
+      return
+    }
+
+    if (!guard.spec || !guard.apiData || guard.reacquireCount >= CHATGPT_STAGE3_MAX_REACQUIRE) {
+      // 已达重抓预算或缺少定位信息：停在当前位置，安全撤防不弹回旧轮
+      this.stopBackgroundAnchorGuard()
+      return
+    }
+
+    void this.reacquireInBackgroundGuard(guard)
+  }
+
+  private async reacquireInBackgroundGuard(guard: ChatGPTBackgroundAnchorGuard): Promise<void> {
+    if (!this.isBackgroundGuardValid(guard) || guard.reacquiring) return
+    if (!guard.spec || !guard.apiData) {
+      this.stopBackgroundAnchorGuard()
+      return
+    }
+
+    guard.reacquireCount += 1
+    guard.reacquiring = true
+    const reacquireNavState: ChatGPTActiveNavState = {
+      seq: this.outlineNavSeq,
+      sessionId: guard.sessionId,
+      controller: guard.controller,
+      userAborted: false,
+      cleanupListeners: () => {},
+    }
+
+    try {
+      const located = await this.probeAndLocateTarget(
+        guard.spec,
+        guard.apiData,
+        reacquireNavState,
+        { allowRollbackOnMiss: false },
+      )
+      if (!this.isBackgroundGuardValid(guard)) return
+
+      const reacquired = located.element
+      if (!reacquired || !reacquired.isConnected) {
+        this.stopBackgroundAnchorGuard()
+        return
+      }
+
+      const remainingHighlightMs = Math.max(0, 2000 - (Date.now() - guard.startedAt))
+      this.transferOutlineHighlight(guard.currentTarget, reacquired, remainingHighlightMs)
+      guard.currentTarget = reacquired
+      guard.isAdjusting = true
+      try {
+        this.alignElementToTopMargin(
+          guard.scrollContainer,
+          reacquired,
+          CHATGPT_TARGET_TOP_MARGIN_PX,
+        )
+      } finally {
+        guard.isAdjusting = false
+      }
+      this.syncGuardScrollBaseline(guard)
+      guard.lastActivityAt = Date.now()
+      guard.reacquiring = false
+
+      this.syncBackgroundGuardResizeTargets(guard)
+      this.compensateInBackgroundGuard(guard)
+      this.scheduleBackgroundGuardQuietCheck(guard)
+
+      if (typeof window !== "undefined") {
+        window.postMessage({ type: EVENT_OUTLINE_JUMP_COMPLETED, immediateRefresh: true }, "*")
+      }
+    } catch {
+      if (this.backgroundAnchorGuard === guard) {
+        this.stopBackgroundAnchorGuard()
+      }
+    } finally {
+      if (this.backgroundAnchorGuard === guard) {
+        guard.reacquiring = false
+      }
+    }
+  }
+
+  private startBackgroundAnchorGuard(params: {
+    scrollContainer: HTMLElement
+    target: HTMLElement
+    spec: ChatGPTNavTargetSpec | null
+    apiData: ChatGPTHistoryOutlineData | null
+    sessionId: string
+    startedAt: number
+    reacquireCount: number
+  }): void {
+    this.stopBackgroundAnchorGuard()
+
+    const { scrollContainer, target, spec, apiData, sessionId, startedAt, reacquireCount } = params
+    if (!scrollContainer.isConnected || this.getSessionId() !== sessionId) return
+
+    const conversationRoot = scrollContainer.querySelector(
+      '[data-thread-find-target="conversation"]',
+    )
+    const extractionRoot = this.getOutlineExtractionContainer()
+    let observeRoot: HTMLElement = scrollContainer
+    if (
+      conversationRoot instanceof HTMLElement &&
+      (!target.isConnected || conversationRoot.contains(target))
+    ) {
+      observeRoot = conversationRoot
+    } else if (
+      extractionRoot instanceof HTMLElement &&
+      (!target.isConnected || extractionRoot.contains(target))
+    ) {
+      observeRoot = extractionRoot
+    }
+
+    const now = Date.now()
+    const controller = new AbortController()
+    const guard: ChatGPTBackgroundAnchorGuard = {
+      sessionId,
+      startedAt,
+      lastActivityAt: now,
+      scrollContainer,
+      observeRoot,
+      currentTarget: target,
+      spec,
+      apiData,
+      controller,
+      mutationObserver: null,
+      resizeObserver: null,
+      observedResizeTargets: new Set<Element>(),
+      precedingResizeTargets: new Set<Element>(),
+      observedSizes: new WeakMap<Element, number>(),
+      quietTimer: null,
+      maxTimer: null,
+      deferredRafId: null,
+      expectedScrollTop: scrollContainer.scrollTop,
+      lastTargetContentTop: target.isConnected
+        ? this.getRelativeTopInScrollContainer(scrollContainer, target)
+        : null,
+      lastScrollHeight: scrollContainer.scrollHeight,
+      adjustmentCount: 0,
+      burstWindowStart: now,
+      burstAdjustments: 0,
+      reacquireCount,
+      reacquiring: false,
+      isAdjusting: false,
+      cleanupListeners: () => {},
+    }
+
+    // 在捕获阶段先于站点自身 scroll 虚拟列表监听器检测外部主动滚动
+    // （覆盖 macOS overlay scrollbar 拖拽、Cmd+F 页内查找、Tab 焦点滚动等不触发 mousedown 的交互）：
+    // 若 scrollTop 独立跳变而目标文档坐标/总高度未变，立即 0ms 撤防，绝不把用户拽回旧轮。
+    const onContainerScrollCapture = (event: Event) => {
+      if (event.target !== guard.scrollContainer) return
+      if (!this.isBackgroundGuardValid(guard) || guard.isAdjusting || guard.reacquiring) return
+
+      const sc = guard.scrollContainer
+      const scrollDelta = Math.abs(sc.scrollTop - guard.expectedScrollTop)
+      if (scrollDelta <= CHATGPT_BG_GUARD_EXTERNAL_SCROLL_THRESHOLD_PX) {
+        // 严禁在小步偏移时覆盖 expectedScrollTop，防止用户慢速拖动原生滚动条每帧 < 16px 逐步累加漂移绕过撤防；
+        // 仅当目标确实仍精准停在对齐线附近（例如自身补偿回执或微小 scroll anchoring）时才同步基准。
+        if (guard.currentTarget.isConnected) {
+          const visualError =
+            guard.currentTarget.getBoundingClientRect().top -
+            sc.getBoundingClientRect().top -
+            CHATGPT_TARGET_TOP_MARGIN_PX
+          if (Math.abs(visualError) <= CHATGPT_BG_GUARD_TOLERANCE_PX * 2) {
+            this.syncGuardScrollBaseline(guard)
+          }
+        }
+        return
+      }
+
+      if (guard.currentTarget.isConnected) {
+        const visualError =
+          guard.currentTarget.getBoundingClientRect().top -
+          sc.getBoundingClientRect().top -
+          CHATGPT_TARGET_TOP_MARGIN_PX
+        const currentContentTop = this.getRelativeTopInScrollContainer(sc, guard.currentTarget)
+
+        // 若目标仍贴在对齐线附近（例如站点自身完成了 scroll anchoring），同步基准继续守护
+        if (Math.abs(visualError) <= CHATGPT_BG_GUARD_TOLERANCE_PX * 2) {
+          guard.expectedScrollTop = sc.scrollTop
+          guard.lastTargetContentTop = currentContentTop
+          guard.lastScrollHeight = sc.scrollHeight
+          return
+        }
+
+        // 目标文档绝对纵坐标几乎没动，但 scrollTop 独自跳走 -> 外部主动滚动，0ms 撤防
+        if (
+          guard.lastTargetContentTop !== null &&
+          Math.abs(currentContentTop - guard.lastTargetContentTop) <= 4
+        ) {
+          this.stopBackgroundAnchorGuard()
+          return
+        }
+      } else if (this.isDisconnectCausedByExternalScroll(guard)) {
+        this.stopBackgroundAnchorGuard()
+        return
+      }
+    }
+
+    const cleanupInterrupts = this.attachNavUserInterruptListeners(
+      () => {
+        if (this.backgroundAnchorGuard === guard) {
+          this.stopBackgroundAnchorGuard()
+        }
+      },
+      { listenRouteChanges: true },
+    )
+    if (typeof window !== "undefined") {
+      window.addEventListener("scroll", onContainerScrollCapture, { capture: true, passive: true })
+    }
+    guard.cleanupListeners = () => {
+      cleanupInterrupts()
+      if (typeof window !== "undefined") {
+        window.removeEventListener("scroll", onContainerScrollCapture, { capture: true })
+      }
+    }
+
+    this.backgroundAnchorGuard = guard
+
+    if (typeof MutationObserver !== "undefined") {
+      guard.mutationObserver = new MutationObserver((mutations) => {
+        if (!this.isBackgroundGuardValid(guard)) {
+          this.stopBackgroundAnchorGuard()
+          return
+        }
+        if (guard.isAdjusting || guard.reacquiring) return
+
+        if (!guard.currentTarget.isConnected) {
+          this.handleBackgroundGuardDisconnect(guard)
+          return
+        }
+
+        const { relevant, structuralChange, turnListChanged } = this.isMutationRelevantToGuard(
+          guard,
+          mutations,
+        )
+        if (!relevant) return
+
+        if (turnListChanged) {
+          this.syncBackgroundGuardResizeTargets(guard)
+        }
+
+        const adjusted = this.compensateInBackgroundGuard(guard)
+        if (!this.isBackgroundGuardValid(guard)) return
+
+        guard.lastScrollHeight = guard.scrollContainer.scrollHeight
+
+        // 仅真实发生补偿（已在 compensate 内续命）或目标上方发生结构节点增删时延长安静窗，
+        // 避免底部流式输出拉高容器总高度或无关 inline style 动画导致守护空挂满硬上限。
+        if (!adjusted && structuralChange) {
+          guard.lastActivityAt = Date.now()
+          this.scheduleBackgroundGuardQuietCheck(guard)
+        }
+      })
+
+      guard.mutationObserver.observe(observeRoot, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["style", "hidden", "open"],
+      })
+    }
+
+    if (typeof ResizeObserver !== "undefined") {
+      guard.resizeObserver = new ResizeObserver((entries) => {
+        if (!this.isBackgroundGuardValid(guard)) {
+          this.stopBackgroundAnchorGuard()
+          return
+        }
+        if (guard.isAdjusting || guard.reacquiring) return
+
+        if (!guard.currentTarget.isConnected) {
+          this.handleBackgroundGuardDisconnect(guard)
+          return
+        }
+
+        let aboveTurnSizeChanged = false
+        for (const entry of entries) {
+          const boxHeight = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height
+          const prevHeight = guard.observedSizes.get(entry.target)
+          guard.observedSizes.set(entry.target, boxHeight)
+          if (
+            guard.precedingResizeTargets.has(entry.target) &&
+            prevHeight !== undefined &&
+            Math.abs(boxHeight - prevHeight) > 1
+          ) {
+            aboveTurnSizeChanged = true
+          }
+        }
+
+        const adjusted = this.compensateInBackgroundGuard(guard)
+        if (!this.isBackgroundGuardValid(guard)) return
+
+        guard.lastScrollHeight = guard.scrollContainer.scrollHeight
+
+        // 仅当目标上方 turn 自身发生高度变化（或真实触发补偿）时刷新安静窗，
+        // 底部/本轮下方流式撑高引起的容器高度变化绝不续命。
+        if (!adjusted && aboveTurnSizeChanged) {
+          guard.lastActivityAt = Date.now()
+          this.scheduleBackgroundGuardQuietCheck(guard)
+        }
+      })
+
+      this.syncBackgroundGuardResizeTargets(guard)
+    }
+
+    const remainingHardMs = Math.max(50, CHATGPT_BG_GUARD_MAX_MS - (Date.now() - startedAt))
+    guard.maxTimer = setTimeout(() => {
+      if (this.backgroundAnchorGuard === guard) {
+        this.stopBackgroundAnchorGuard()
+      }
+    }, remainingHardMs)
+
+    if (!guard.currentTarget.isConnected) {
+      this.handleBackgroundGuardDisconnect(guard)
+    } else {
+      this.scheduleBackgroundGuardQuietCheck(guard)
+    }
+  }
+
+  /**
+   * Stage 3 目标锚定稳定器（极短前台确认 + 后台事件驱动持久守护）：
+   * 1. 首次 0ms 同步对齐至顶部安全余量（24px），在前台短窗口内捕获首波瞬时撑高、
+   *    CodeMirror 宏任务批挂与即刻挤卸载重抓后尽快返回，不长时间阻塞 UI；
+   * 2. 返回前无缝交接给零 rAF 空转的事件驱动后台锚定守护（MutationObserver + ResizeObserver），
+   *    对抗 .thread-scroll-container overflow-anchor: none 下 0.8s~2.5s 上方 AI 回复延迟水合撑高；
+   * 3. 任意用户真实输入（isTrusted）、新跳转、外部程序化滚动或切会话 0ms 立即撤防让权。
    */
   override async scrollToOutlineTarget(element: HTMLElement): Promise<boolean> {
+    this.stopBackgroundAnchorGuard()
+
     const scrollContainer = this.getScrollContainer()
     if (!scrollContainer) {
       super.scrollToOutlineTarget(element)
@@ -5132,16 +6181,16 @@ export class ChatGPTAdapter extends SiteAdapter {
     this.pendingStage3Target = null
 
     const navState = this.startOutlineNavSession()
+    const startTime = Date.now()
     let currentTarget: HTMLElement = element
     let resizeObserver: ResizeObserver | null = null
     let rafId: number | null = null
+    let reacquireCount = 0
+    let shouldHandOffToBackgroundGuard = false
 
     try {
-      const startTime = Date.now()
       let lastAdjustAt = startTime
-      let lastScrollHeight = scrollContainer.scrollHeight
       let stableFrames = 0
-      let reacquireCount = 0
 
       // 首次同步瞬时对齐，给用户零延迟视觉响应
       this.alignElementToTopMargin(scrollContainer, currentTarget, CHATGPT_TARGET_TOP_MARGIN_PX)
@@ -5166,10 +6215,13 @@ export class ChatGPTAdapter extends SiteAdapter {
           return false
         }
         if (Math.abs(visualError) > CHATGPT_STAGE3_TOLERANCE_PX) {
-          this.scrollContainerInstant(scrollContainer, scrollContainer.scrollTop + visualError)
+          const prevTop = scrollContainer.scrollTop
+          const desiredTop = Math.min(maxScroll, Math.max(0, prevTop + visualError))
+          if (Math.abs(desiredTop - prevTop) < 1) return false
+          this.scrollContainerInstant(scrollContainer, desiredTop)
+          if (Math.abs(scrollContainer.scrollTop - prevTop) < 0.5) return false
           stableFrames = 0
           lastAdjustAt = Date.now()
-          lastScrollHeight = scrollContainer.scrollHeight
           return true
         }
         return false
@@ -5178,28 +6230,33 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (typeof ResizeObserver !== "undefined") {
         resizeObserver = new ResizeObserver(() => {
           if (this.isNavStateCancelled(navState)) return
-          if (pullBackIfDrifted()) return
-          const currHeight = scrollContainer.scrollHeight
-          if (Math.abs(currHeight - lastScrollHeight) > 2) {
-            lastScrollHeight = currHeight
-            stableFrames = 0
-          }
+          pullBackIfDrifted()
         })
-        resizeObserver.observe(scrollContainer)
-        if (scrollContainer.firstElementChild instanceof HTMLElement) {
-          resizeObserver.observe(scrollContainer.firstElementChild)
+        const targetTurn = this.findTurnWrapperElement(currentTarget)
+        if (targetTurn) {
+          resizeObserver.observe(targetTurn)
+          if (
+            targetTurn.parentElement instanceof HTMLElement &&
+            targetTurn.parentElement !== scrollContainer
+          ) {
+            resizeObserver.observe(targetTurn.parentElement)
+          }
+          for (const prevTurn of this.collectPrecedingTurnWrappers(
+            targetTurn,
+            scrollContainer,
+            4,
+          )) {
+            resizeObserver.observe(prevTurn)
+          }
+        } else {
+          resizeObserver.observe(scrollContainer)
         }
-        const conversationBox = scrollContainer.querySelector(
-          '[data-thread-find-target="conversation"]',
-        )
-        if (conversationBox instanceof HTMLElement) {
-          resizeObserver.observe(conversationBox)
-        }
-        const virtualBox = scrollContainer.querySelector("[data-virtualized-turns-below]")
-        if (virtualBox instanceof HTMLElement) {
-          resizeObserver.observe(virtualBox)
-          if (virtualBox.firstElementChild instanceof HTMLElement) {
-            resizeObserver.observe(virtualBox.firstElementChild)
+        if (spec?.kind === "heading" || /^h[1-6]$/i.test(currentTarget.tagName)) {
+          const bodyContainer = currentTarget.closest(
+            "[data-dil-response], [data-response-body], [data-markdown-text-style]",
+          )
+          if (bodyContainer instanceof HTMLElement) {
+            resizeObserver.observe(bodyContainer)
           }
         }
       }
@@ -5251,40 +6308,32 @@ export class ChatGPTAdapter extends SiteAdapter {
             // 曾经观测到目标：停留在当前位置，绝不弹回旧轮
             return !this.isNavStateCancelled(navState)
           }
-          if (currentTarget.classList.contains("outline-highlight")) {
-            reacquired.classList.add("outline-highlight")
-            setTimeout(() => {
-              reacquired?.classList.remove("outline-highlight")
-            }, 2000)
-          }
+          this.transferOutlineHighlight(currentTarget, reacquired, 2000)
           currentTarget = reacquired
           stableFrames = 0
           lastAdjustAt = Date.now()
           this.alignElementToTopMargin(scrollContainer, currentTarget, CHATGPT_TARGET_TOP_MARGIN_PX)
-          lastScrollHeight = scrollContainer.scrollHeight
           continue
         }
 
         const adjusted = pullBackIfDrifted()
-        const currHeight = scrollContainer.scrollHeight
-        if (!adjusted && Math.abs(currHeight - lastScrollHeight) > 2) {
-          lastScrollHeight = currHeight
-          stableFrames = 0
-        } else if (!adjusted && !this.hasPendingCodeMirrorBatchMount()) {
+        if (!adjusted && !this.hasPendingCodeMirrorBatchMount()) {
           stableFrames += 1
         }
 
         const now = Date.now()
         const elapsed = now - startTime
         if (
-          elapsed >= CHATGPT_STAGE3_MIN_MS &&
-          stableFrames >= CHATGPT_STAGE3_STABLE_FRAMES &&
-          now - lastAdjustAt >= CHATGPT_STAGE3_QUIET_AFTER_ADJUST_MS
+          elapsed >= CHATGPT_STAGE3_FOREGROUND_MIN_MS &&
+          stableFrames >= CHATGPT_STAGE3_FOREGROUND_STABLE_FRAMES &&
+          now - lastAdjustAt >= CHATGPT_STAGE3_FOREGROUND_QUIET_MS
         ) {
+          shouldHandOffToBackgroundGuard = true
           return true
         }
-        if (elapsed >= CHATGPT_STAGE3_MAX_MS) {
+        if (elapsed >= CHATGPT_STAGE3_FOREGROUND_MAX_MS) {
           pullBackIfDrifted()
+          shouldHandOffToBackgroundGuard = true
           return true
         }
       }
@@ -5294,6 +6343,23 @@ export class ChatGPTAdapter extends SiteAdapter {
       resizeObserver?.disconnect()
       if (rafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(rafId)
+      }
+      // 在释放前台用户交互监听之前启动后台守护，消除交接瞬间的监听空档期
+      if (
+        shouldHandOffToBackgroundGuard &&
+        !this.isNavStateCancelled(navState) &&
+        (currentTarget.isConnected ||
+          (spec !== null && apiData !== null && reacquireCount < CHATGPT_STAGE3_MAX_REACQUIRE))
+      ) {
+        this.startBackgroundAnchorGuard({
+          scrollContainer,
+          target: currentTarget,
+          spec,
+          apiData,
+          sessionId,
+          startedAt: startTime,
+          reacquireCount,
+        })
       }
       this.finishOutlineNavSession(navState)
     }
@@ -5477,6 +6543,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   override async restoreVirtualAnchor(anchor: AnchorData, signal?: AbortSignal): Promise<boolean> {
+    this.stopBackgroundAnchorGuard()
     if (anchor.type !== "virtual-row" || typeof anchor.rowKey !== "string" || !anchor.rowKey) {
       return false
     }
@@ -5595,6 +6662,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     edge: "start" | "end",
     signal?: AbortSignal,
   ): Promise<boolean> {
+    this.stopBackgroundAnchorGuard()
     if (!this.isVirtualScrollConversation()) return true
 
     const sessionId = this.getSessionId()

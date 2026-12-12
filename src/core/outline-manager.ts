@@ -500,7 +500,15 @@ export class OutlineManager {
       // 程序化跳转完成后错峰刷新：仅当树里存在未挂载且无缓存位置的条目
       // （虚拟滚动 + 外部数据回填）才有意义，普通站点不受影响。
       // 必须用 immediate 绕过全局防抖，否则多次探测会被合并成一次过早的扫描
-      if (this.isActive && this.isPageVisible && this.hasPositionlessOutlineNodes()) {
+      if (
+        this.isActive &&
+        this.isPageVisible &&
+        (this.hasPositionlessOutlineNodes() ||
+          (event.data?.immediateRefresh && this.usesVirtualOutlineFill()))
+      ) {
+        if (event.data?.immediateRefresh) {
+          this.refresh(undefined, true)
+        }
         for (const timer of this.jumpRefreshTimers) {
           clearTimeout(timer)
         }
