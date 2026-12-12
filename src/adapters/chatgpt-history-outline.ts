@@ -40,8 +40,9 @@ export interface ChatGPTHistoryOutlineData extends ApiOutlineSourceData {
   /** messageId -> 所属轮次 id */
   turnIdByMessageId: Map<string, string>
   /** DOM turn 标识别名 -> 规范 turnId（exchange id）。新外壳的 data-turn-key 随版本
-   *  可能是 exchange id 或该轮首条 user 消息 id，两种形态都归一到 exchange id；
-   *  老结构 data-turn-id 是展示元数据（可能被虚拟渲染省略），不作身份依据 */
+   *  可能是 exchange id 或该轮首条 user 消息 id，无 user 的续答轮又可能是其他消息
+   *  id，因此该轮全部消息 id 都登记归一；老结构 data-turn-id 是展示元数据（可能被
+   *  虚拟渲染省略），不作身份依据 */
   turnIdAliases: Map<string, string>
   /** assistant messageId -> 标题列表（text 已清洗，wordCount 为估算值） */
   headingsByMessageId: Map<string, ChatGPTHistoryOutlineHeading[]>
@@ -97,12 +98,17 @@ export function parseChatGPTHistoryOutline(
     branchMessageIds.push(message.id)
     const turnId = message.turnExchangeId || message.id
     turnIdByMessageId.set(message.id, turnId)
+    // 该轮全部消息 id 都登记为别名：data-turn-key 的具体形态随版本与轮次类型
+    // （有无 user 消息）变化，消息 id 全局唯一，宽收不会误归一
     turnIdAliases.set(turnId, turnId)
+    turnIdAliases.set(message.id, turnId)
+
+    // 隐藏消息（界面不可见的上下文注入、工具调用载荷）只占分支位置，不产出大纲
+    // 内容：隐藏 user 不计提问数，避免挤掉真实提问的序号与展示位
+    if (message.hidden) continue
 
     if (message.role === "user") {
       queryCount += 1
-      // 该轮首条 user 消息 id 是 data-turn-key 的另一种形态，登记为别名
-      turnIdAliases.set(message.id, turnId)
       // 纯附件提问没有文本：回退首个附件名，与页面展示口径一致
       const text =
         stripMarkdownInline(message.text.trim()) || firstAttachmentName(message.attachments)

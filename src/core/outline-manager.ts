@@ -1395,10 +1395,18 @@ export class OutlineManager {
 
       if (ghosts.length > 0) {
         // Calculate offsets for real items to sort
+        // 无位置条目（接口回填等 element: null）按文档序继承前一条目的位置：
+        // 直接按 0 处理会把它们全部挤到顶部，打乱整棵树的顺序
+        const topByItem = new Map<OutlineItem, number>()
+        let lastTop = 0
+        for (const item of outlineData) {
+          const element = (item as ExtendedOutlineItem).element
+          if (element instanceof HTMLElement) lastTop = Math.max(lastTop, element.offsetTop)
+          topByItem.set(item, lastTop)
+        }
         const getTop = (item: ExtendedOutlineItem) => {
           if (item.isGhost) return item.scrollTop
-          if (item.element instanceof HTMLElement) return item.element.offsetTop
-          return 0
+          return topByItem.get(item) ?? 0
         }
 
         // Merge and sort

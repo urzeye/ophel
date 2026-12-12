@@ -42,6 +42,8 @@ interface ChatGPTHistoryNormalizedMessage {
   /** content.parts 中字符串元素拼接（非字符串元素不提取） */
   text: string
   turnExchangeId: string
+  /** 不属于对话正文：界面隐藏消息（如用户上下文注入）或发给工具的调用载荷 */
+  hidden: boolean
   attachments: ChatGPTHistoryAttachment[]
   imageAssetPointers: ChatGPTHistoryImagePointer[]
   /** 生成图标题（tool 消息的 metadata.image_gen_title） */
@@ -159,6 +161,13 @@ export function parseChatGPTHistoryPage(payload: unknown): ChatGPTHistoryPage | 
     const metadata = asRecord(record.metadata)
     const turnExchangeId =
       typeof metadata?.turn_exchange_id === "string" ? metadata.turn_exchange_id : ""
+    // recipient 非 "all" 的 assistant 消息是工具调用载荷（-> dalle/browser 的 JSON
+    // 参数），content_type 仍是 text，不按正文过滤会混进导出与大纲；tool 消息始终
+    // 保留（生成图只挂在 tool 消息上，其文本本就不导出），其余角色按界面可见性过滤
+    const recipient = typeof record.recipient === "string" ? record.recipient : ""
+    const hidden =
+      (role === "assistant" && recipient !== "" && recipient !== "all") ||
+      (role !== "tool" && metadata?.is_visually_hidden_from_conversation === true)
     if (!id) return null
     messages.push({
       id,
@@ -166,6 +175,7 @@ export function parseChatGPTHistoryPage(payload: unknown): ChatGPTHistoryPage | 
       contentType,
       text: joinTextParts(content),
       turnExchangeId,
+      hidden,
       attachments: collectAttachments(metadata),
       imageAssetPointers: collectImageAssetPointers(content),
       imageGenTitle: typeof metadata?.image_gen_title === "string" ? metadata.image_gen_title : "",
@@ -275,15 +285,22 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     }
   }
 
+  // system（系统提示）与隐藏消息（界面不可见 / 工具调用载荷）不参与导出：
+  // 隐藏 user（如上下文注入）若混入分组会抢占 turn.userMessage 挤掉真实提问。
+  // turn_exchange_id 是否存在只在参与导出的消息上判定，避免 system/隐藏消息
+  // 缺字段把整批退化到老版分组。
+  const visibleMessages = allMessages.filter(
+    (message) => message.role !== "system" && !message.hidden,
+  )
   // turn 分组：新版响应每条消息带 metadata.turn_exchange_id，按 id 首次出现
-  // 顺序分组；老版响应没有该字段，改按消息序边界分组——system 消息跳过
-  // （系统提示，不参与导出），user 消息开启新 turn，assistant/tool 归入当前
-  // turn。user 之前出现的 assistant/tool 归入一个无提问的前导 turn。
-  const useExchangeIds = allMessages.every((message) => message.turnExchangeId)
+  // 顺序分组；老版响应没有该字段，改按消息序边界分组——user 消息开启新 turn，
+  // assistant/tool 归入当前 turn。user 之前出现的 assistant/tool 归入一个无提问
+  // 的前导 turn。
+  const useExchangeIds = visibleMessages.every((message) => message.turnExchangeId)
   let turns: TurnGroup[] = []
   if (useExchangeIds) {
     const byExchangeId = new Map<string, TurnGroup>()
-    for (const message of allMessages) {
+    for (const message of visibleMessages) {
       let turn = byExchangeId.get(message.turnExchangeId)
       if (!turn) {
         turn = createTurn(null)
@@ -297,8 +314,7 @@ export function parseChatGPTHistoryExport(pages: unknown[]): ChatGPTHistoryExpor
     }
   } else {
     let current: TurnGroup | null = null
-    for (const message of allMessages) {
-      if (message.role === "system") continue
+    for (const message of visibleMessages) {
       if (message.role === "user") {
         current = createTurn(message)
         turns.push(current)
