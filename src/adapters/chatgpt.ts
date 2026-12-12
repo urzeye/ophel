@@ -3197,6 +3197,8 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   /**
    * 页内收藏只需要当前已挂载的 DOM 元素，纯 DOM 扫描即可覆盖。
+   * 只跳过接口拉取（不触发网络请求），已加载的接口数据仍参与合并，
+   * 保证与大纲面板对同一挂载条目产出一致的 id（书签签名跨表面一致）。
    */
   getInlineBookmarkItems(): OutlineItem[] {
     return this.extractOutline(6, true, false, true).filter((item) => item.element?.isConnected)
@@ -3206,13 +3208,13 @@ export class ChatGPTAdapter extends SiteAdapter {
     maxLevel = 6,
     includeUserQueries = false,
     showWordCount = false,
-    skipApiOutline = false,
+    skipApiOutlineFetch = false,
   ): OutlineItem[] {
     let outline: OutlineItem[] = []
     const container = this.getOutlineExtractionContainer()
     if (!container) return outline
 
-    if (!skipApiOutline) this.maybeRefreshApiOutline(container)
+    if (!skipApiOutlineFetch) this.maybeRefreshApiOutline(container)
 
     // 辅助函数：生成标题的稳定 ID
     // 格式: msgId::h2-标题文本-0
@@ -3516,7 +3518,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     })
 
     const apiData = this.apiOutlineData
-    if (!skipApiOutline && apiData && apiData.sessionId === this.getSessionId()) {
+    if (apiData && apiData.sessionId === this.getSessionId()) {
       try {
         return this.mergeApiOutline(outline, apiData, {
           maxLevel,
@@ -4015,15 +4017,19 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const containerRect = container.getBoundingClientRect()
     const anchors: { index: number; top: number }[] = []
+    // user/assistant 分立 turn 的别名归一后，同一 turnId 会命中多个节点，
+    // 按首个可见节点去重，避免同序号锚点重复参与插值
+    const seenAnchorTurns = new Set<string>()
     container
       .querySelectorAll("[data-turn-key], [data-content-search-turn-key]")
       .forEach((turn) => {
         const turnId = this.normalizeApiOutlineTurnId(this.getOutlineDomTurnKey(turn), data)
-        if (!turnId) return
+        if (!turnId || seenAnchorTurns.has(turnId)) return
         const index = turnIndex.get(turnId)
         if (index === undefined) return
         const rect = turn.getBoundingClientRect()
         if (rect.height <= 0) return
+        seenAnchorTurns.add(turnId)
         anchors.push({ index, top: rect.top - containerRect.top + container.scrollTop })
       })
     if (anchors.length === 0) return fallback
@@ -4035,16 +4041,26 @@ export class ChatGPTAdapter extends SiteAdapter {
       const ratio = (targetIndex - before.index) / (after.index - before.index)
       return Math.min(maxScrollTop, Math.max(0, before.top + (after.top - before.top) * ratio))
     }
-    if (before) {
-      const perIndex = container.scrollHeight / total
-      return Math.min(
-        maxScrollTop,
-        Math.max(0, before.top + (targetIndex - before.index) * perIndex),
-      )
-    }
+    const exact =
+      (before && before.index === targetIndex ? before : null) ??
+      (after && after.index === targetIndex ? after : null)
+    if (exact) return Math.min(maxScrollTop, Math.max(0, exact.top))
     if (after) {
-      const perIndex = container.scrollHeight / total
-      return Math.min(maxScrollTop, Math.max(0, after.top - (after.index - targetIndex) * perIndex))
+      // 仅有更晚的锚点：按 (0, 0) → (after.index, after.top) 区间插值，
+      // 保证首条必到 0——均匀外推在锚点上方留白较大时连第 1 条都算出
+      // 非零位置，滚不到顶部就无法触发旧页加载
+      const estimate = after.index > 0 ? after.top * (targetIndex / after.index) : 0
+      return Math.min(maxScrollTop, Math.max(0, estimate))
+    }
+    if (before) {
+      // 仅有更早的锚点：按 (before.index, before.top) → (total-1, maxScrollTop)
+      // 区间插值，保证末条必到 maxScrollTop
+      const span = total - 1 - before.index
+      const estimate =
+        span > 0
+          ? before.top + ((maxScrollTop - before.top) * (targetIndex - before.index)) / span
+          : before.top
+      return Math.min(maxScrollTop, Math.max(0, estimate))
     }
     return fallback
   }
@@ -4087,16 +4103,54 @@ export class ChatGPTAdapter extends SiteAdapter {
     data: ChatGPTHistoryOutlineData,
     allowTextFallback = false,
   ): Element | null {
-    // 与大纲合并同口径：两侧都做归一化比较，避免空白差异失配；
-    // 过滤 sr-only 等辅助元素，防止命中屏幕阅读器副本
+    // 与大纲抽取同口径：两侧都做归一化比较，避免空白差异失配；
+    // 过滤 sr-only 等辅助元素与用户提问渲染容器里的标题（后者不是回复内容）
     const target = this.normalizeOutlineMatchText(text)
     if (!target) return null
     const matchesTarget = (heading: Element) =>
       Number(heading.tagName.slice(1)) === ref.level &&
       !this.shouldSkipElement(heading) &&
+      !this.isInRenderedMarkdownContainer(heading) &&
       this.normalizeOutlineMatchText(heading.textContent || "") === target
 
-    // turn 选择器覆盖 data-turn-key 的各形态（exchange id / 该轮消息 id）
+    const isVisible = (element: Element) =>
+      element.getClientRects().length > 0 &&
+      !element.closest('[hidden], [aria-hidden="true"], [inert]')
+
+    const container = this.findCurrentResponseContainer()
+
+    // 首选：按消息 id 精确锁定所属消息容器——user/assistant 是带不同
+    // data-turn-key 的独立兄弟节点（别名都归一到同一 turnId），按 turn 选择器
+    // 取第一个命中会拿到排在前面的 user turn，回复标题根本不在里面
+    const escapedMessageId = CSS.escape(ref.messageId)
+    const messageElement = document.querySelector(
+      `[data-message-id="${escapedMessageId}"], [data-content-search-unit-key="${escapedMessageId}"]`,
+    )
+    if (messageElement && isVisible(messageElement)) {
+      const headings = Array.from(messageElement.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
+        matchesTarget,
+      )
+      if (headings.length > 0) {
+        // 容器已精确到单条消息：同消息同名标题按接口列表中目标之前的出现次数
+        // 选第几个
+        const apiHeadings = data.headingsByMessageId.get(ref.messageId) ?? []
+        let sameBefore = 0
+        for (let i = 0; i < ref.orderInMessage && i < apiHeadings.length; i += 1) {
+          const heading = apiHeadings[i]
+          if (
+            heading.level === ref.level &&
+            this.normalizeOutlineMatchText(heading.text) === target
+          ) {
+            sameBefore += 1
+          }
+        }
+        return headings[Math.min(sameBefore, headings.length - 1)]
+      }
+    }
+
+    // 其次：按 turn 标识匹配。别名归一会让 user turn 与 assistant turn 同时命中，
+    // 遍历全部可见匹配（当前容器内优先）收集候选并去重；同轮多条 assistant
+    // 续答都可能含同名标题，同名序号跨同轮位于目标之前的消息累计
     const turnKeys: string[] = []
     data.turnIdAliases.forEach((canonical, alias) => {
       if (canonical === turnId) turnKeys.push(alias)
@@ -4107,37 +4161,46 @@ export class ChatGPTAdapter extends SiteAdapter {
         return [`[data-turn-key="${escaped}"]`, `[data-content-search-turn-key="${escaped}"]`]
       })
       .join(", ")
-    // 旧会话 surface 会隐藏保留在 DOM 里：只接受可见的 turn 元素，优先当前会话
-    // 容器内的；只命中隐藏 surface 视为未挂载，交给探测滚动继续
-    const container = this.findCurrentResponseContainer()
+    // 旧会话 surface 会隐藏保留在 DOM 里：只接受可见的 turn 元素；只命中隐藏
+    // surface 视为未挂载，交给探测滚动继续
     const visibleTurns = turnSelector
-      ? Array.from(document.querySelectorAll(turnSelector)).filter(
-          (element) =>
-            element.getClientRects().length > 0 &&
-            !element.closest('[hidden], [aria-hidden="true"], [inert]'),
-        )
+      ? Array.from(document.querySelectorAll(turnSelector)).filter(isVisible)
       : []
-    const turnElement =
-      (container && visibleTurns.find((element) => container.contains(element))) ||
-      visibleTurns[0] ||
-      null
-
-    if (turnElement) {
-      const headings = Array.from(turnElement.querySelectorAll("h1, h2, h3, h4, h5, h6")).filter(
-        matchesTarget,
-      )
-      if (headings.length === 0) return null
-      // 同轮同名标题：按接口标题列表中目标之前同级同文本的出现次数选第几个
-      let sameBefore = 0
-      const apiHeadings = data.headingsByMessageId.get(ref.messageId) ?? []
-      for (let i = 0; i < ref.orderInMessage && i < apiHeadings.length; i += 1) {
-        const heading = apiHeadings[i]
-        if (
-          heading.level === ref.level &&
-          this.normalizeOutlineMatchText(heading.text) === target
-        ) {
-          sameBefore += 1
+    if (visibleTurns.length > 0) {
+      const orderedTurns = container
+        ? [
+            ...visibleTurns.filter((element) => container.contains(element)),
+            ...visibleTurns.filter((element) => !container.contains(element)),
+          ]
+        : visibleTurns
+      const headings: Element[] = []
+      const seenHeadings = new Set<Element>()
+      for (const turn of orderedTurns) {
+        for (const heading of Array.from(turn.querySelectorAll("h1, h2, h3, h4, h5, h6"))) {
+          if (seenHeadings.has(heading) || !matchesTarget(heading)) continue
+          seenHeadings.add(heading)
+          headings.push(heading)
         }
+      }
+      if (headings.length === 0) return null
+      // 同名序号 = 同轮位于目标消息之前的各消息同名数 + 目标消息内
+      // orderInMessage 之前的同名数（候选列表跨同轮多条 assistant 消息）
+      let sameBefore = 0
+      for (const messageId of data.branchMessageIds) {
+        if (data.turnIdByMessageId.get(messageId) !== turnId) continue
+        const apiHeadings = data.headingsByMessageId.get(messageId)
+        if (!apiHeadings) continue
+        const upto = messageId === ref.messageId ? ref.orderInMessage : apiHeadings.length
+        for (let i = 0; i < upto && i < apiHeadings.length; i += 1) {
+          const heading = apiHeadings[i]
+          if (
+            heading.level === ref.level &&
+            this.normalizeOutlineMatchText(heading.text) === target
+          ) {
+            sameBefore += 1
+          }
+        }
+        if (messageId === ref.messageId) break
       }
       return headings[Math.min(sameBefore, headings.length - 1)]
     }
