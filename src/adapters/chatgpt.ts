@@ -3984,6 +3984,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     try {
       let stable = 0
       let previous: Element | null = null
+      let previousHeight = 0
       let probes = 0
       // A reply above the target can grow or replace the whole row after the first jump.
       const limit = CHATGPT_API_OUTLINE_PROBE_MAX_ATTEMPTS + 2 * CHATGPT_API_OUTLINE_STABLE_SAMPLES
@@ -4022,12 +4023,14 @@ export class ChatGPTAdapter extends SiteAdapter {
             stable = 0
           } else if (
             found === previous &&
+            previousHeight === container.scrollHeight &&
             rect.bottom > top &&
             rect.top < top + container.clientHeight
           ) {
             if (++stable >= CHATGPT_API_OUTLINE_STABLE_SAMPLES) return found
           } else stable = 0
           previous = found
+          previousHeight = container.scrollHeight
         }
         await this.sleep(CHATGPT_API_OUTLINE_PROBE_SETTLE_MS)
       }
@@ -4057,7 +4060,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     })
 
     const containerRect = container.getBoundingClientRect()
-    const anchors: { index: number; top: number }[] = []
+    const anchors: { index: number; top: number; bottom: number }[] = []
     // user/assistant 分立 turn 的别名归一后，同一 turnId 会命中多个节点，
     // 按首个可见节点去重，避免同序号锚点重复参与插值
     const seenAnchorTurns = new Set<string>()
@@ -4071,7 +4074,8 @@ export class ChatGPTAdapter extends SiteAdapter {
         const rect = turn.getBoundingClientRect()
         if (rect.height <= 0) return
         seenAnchorTurns.add(turnId)
-        anchors.push({ index, top: rect.top - containerRect.top + container.scrollTop })
+        const top = rect.top - containerRect.top + container.scrollTop
+        anchors.push({ index, top, bottom: top + rect.height })
       })
     if (anchors.length === 0) return fallback
 
@@ -4091,7 +4095,10 @@ export class ChatGPTAdapter extends SiteAdapter {
       // 保证首条必到 0——均匀外推在锚点上方留白较大时连第 1 条都算出
       // 非零位置，滚不到顶部就无法触发旧页加载
       const estimate = after.index > 0 ? after.top * (targetIndex / after.index) : 0
-      return Math.min(maxScrollTop, Math.max(0, estimate))
+      return Math.min(
+        maxScrollTop,
+        Math.max(0, Math.min(estimate, after.top - container.clientHeight)),
+      )
     }
     if (before) {
       // 仅有更早的锚点：按 (before.index, before.top) → (total-1, maxScrollTop)
@@ -4101,7 +4108,14 @@ export class ChatGPTAdapter extends SiteAdapter {
         span > 0
           ? before.top + ((maxScrollTop - before.top) * (targetIndex - before.index)) / span
           : before.top
-      return Math.min(maxScrollTop, Math.max(0, estimate))
+      // A single tall reply can span many viewports. Interpolation inside it
+      // never mounts the next turn. Stay within the turn for its own headings.
+      const floor =
+        turnIndex.get(data.turnIdByMessageId.get(data.branchMessageIds[targetIndex]) ?? "") ===
+        before.index
+          ? before.top
+          : before.bottom
+      return Math.min(maxScrollTop, Math.max(0, floor, estimate))
     }
     return fallback
   }
