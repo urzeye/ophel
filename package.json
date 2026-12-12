@@ -45,7 +45,7 @@
     "build:userscript:local": "node scripts/build-userscript-local.mjs",
     "serve:userscript:assets": "node scripts/serve-userscript-assets.mjs",
     "sync:supporters": "node scripts/generate-supporters-readmes.mjs",
-    "sync:contributors": "node scripts/sync-contributors.mjs && npx all-contributors-cli generate",
+    "sync:contributors": "node scripts/sync-contributors.mjs && npx @all-contributors/cli generate",
     "sync:all": "pnpm sync:supporters && pnpm sync:contributors",
     "download:published": "node scripts/download-published.mjs",
     "download:release": "node scripts/download-release.mjs",
