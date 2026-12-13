@@ -24,26 +24,31 @@ export async function activateGoogleAiMode(tabId: number, href: string): Promise
   const url = new URL(href)
   if (url.pathname !== "/search" || !url.searchParams.getAll("udm").includes("50")) return
   const registered = await chrome.scripting.getRegisteredContentScripts()
+  const matchesRoute = (script: chrome.scripting.RegisteredContentScript, target: URL) =>
+    script.matches?.some(
+      (pattern) =>
+        !isSiteMatchPatternOriginPattern(pattern) && siteMatchPatternMatchesUrl(target, pattern),
+    )
   const scripts = registered.filter(
     (script) =>
-      script.id.startsWith(SITE_PACK_DYNAMIC_SCRIPT_ID_PREFIX) &&
-      script.matches?.some(
-        (pattern) =>
-          !isSiteMatchPatternOriginPattern(pattern) && siteMatchPatternMatchesUrl(url, pattern),
-      ),
+      script.id.startsWith(SITE_PACK_DYNAMIC_SCRIPT_ID_PREFIX) && matchesRoute(script, url),
   )
   if (!scripts.length) return
 
   const [page] = await chrome.scripting.executeScript({
     target: { tabId },
     func: (expectedUrl: string) => {
-      if (location.href !== expectedUrl || window.__ophelUiEntryLoaded) return false
-      // 整页导航交给动态注册，避免和 document_idle 的入口抢跑。
-      return performance.getEntriesByType("navigation")[0]?.name !== expectedUrl
+      if (location.href !== expectedUrl || window.__ophelUiEntryLoaded) return null
+      return { initialUrl: performance.getEntriesByType("navigation")[0]?.name }
     },
     args: [href],
   })
   if (!page?.result) return
+  // 加载期间 Google 可能改写查询参数。初始地址已命中注册规则时，仍由 document_idle 接管。
+  if (page.result.initialUrl) {
+    const initialUrl = new URL(page.result.initialUrl)
+    if (scripts.some((script) => matchesRoute(script, initialUrl))) return
+  }
   const documentId =
     "documentId" in page && typeof page.documentId === "string" ? page.documentId : null
   const key = documentId ?? tabId

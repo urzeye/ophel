@@ -4270,13 +4270,13 @@ export class ChatGPTAdapter extends SiteAdapter {
         if (options.targetHeight !== undefined && nextHeight >= options.targetHeight) break
         const loading = this.hasUnloadedConversationHistory()
         if (options.allowShortCircuit && round === 0 && !loading) {
-          // 换窗可能缩短页面，也可能因重新测量而增高。首条消息已挂载时直接交给边沿确认。
+          // 虚拟换窗可能缩短页面。已知消息顺序时，只有首条挂载才能提前结束翻页。
           const data = this.apiOutlineData
-          if (
-            nextHeight <= initialHeight ||
-            (data?.sessionId === nav.sessionId &&
-              this.readMountedWindowSlots(container, data)[0]?.slot === 0)
-          ) {
+          const canShortCircuit =
+            data?.sessionId === nav.sessionId && data.visibleMessageIds.length > 0
+              ? this.readMountedWindowSlots(container, data)[0]?.slot === 0
+              : nextHeight <= initialHeight
+          if (canShortCircuit) {
             silent = true
             break
           }
