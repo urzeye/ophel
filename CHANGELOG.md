@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.10][1.3.10] - 2026-12-13
+
 ### 🚀 New Features
 
 - **Google AI Mode SitePack** — Added a SitePack for Google Search AI Mode with outlines, top and bottom scrolling, clean conversation export, prompt insertion, and path-scoped custom domain bindings. (#1117)
@@ -1832,6 +1836,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
 [1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
 [1.3.7]: https://github.com/urzeye/ophel/releases/tag/v1.3.7

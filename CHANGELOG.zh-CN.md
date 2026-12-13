@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.10][1.3.10] - 2026-12-13
+
 ### 🚀 新增功能
 
 - **Google AI 模式适配包** — 新增 Google 搜索 AI 模式适配包，支持大纲导航、去顶部底部、纯净导出与提示词插入，自定义站点域名时也会沿用路径过滤。 (#1117)
@@ -1833,6 +1837,7 @@
 
 ---
 
+[1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
 [1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
 [1.3.7]: https://github.com/urzeye/ophel/releases/tag/v1.3.7
