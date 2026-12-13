@@ -215,6 +215,7 @@ export interface OutlineVisibilityHighlightSyncParams {
   getScrollContainer: () => HTMLElement | null
   findMountedActiveNode: (container: HTMLElement) => OutlineNode | null
   holdsVirtualHighlight: () => boolean
+  isOutlineNavigationActive?: () => boolean
   findRetainedOutlineNode: (previous: OutlineNode | null) => OutlineNode | null
   getVisibleHeadingHighlightIndex: (node: OutlineNode | null) => number | null
   getVisibleHighlightIndex: (idx: number | null) => number | null
@@ -263,6 +264,7 @@ export function syncOutlineVisibilityHighlight(params: OutlineVisibilityHighligh
   // 普通站点 hasPositionlessOutlineNodes 恒为 false，行为不变
   if (
     followMode === "current" &&
+    !params.isOutlineNavigationActive?.() &&
     (activeIndex !== null || hasPositionless) &&
     (!nodeIsCurrent || hasPositionless)
   ) {
@@ -1515,6 +1517,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       getScrollContainer: () => manager.getScrollContainer(),
       findMountedActiveNode: (container) => manager.findMountedActiveNode(container),
       holdsVirtualHighlight: () => manager.holdsVirtualHighlight(),
+      isOutlineNavigationActive: () => manager.isOutlineNavigationActive(),
       findRetainedOutlineNode: (previous) => manager.findRetainedOutlineNode(previous),
       getVisibleHeadingHighlightIndex,
       getVisibleHighlightIndex,
@@ -1621,6 +1624,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
     const runScrollSync = () => {
       if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
+      if (manager.isOutlineNavigationActive()) return
 
       // 与 MutationObserver（含前台节流的 characterData 监听）配合：
       // 若纯文本扩展/思考块撑高/编辑重生成导致容器总高度变化，补充标记位置缓存失效，避免坐标漂移。
@@ -1850,6 +1854,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       updateVisibleHighlightIndex(getVisibleHighlightIndex(activeIndexRef.current))
       let targetElement = node.element
       let anchorCaptured = false
+      const asyncNavigation = manager.supportsAsyncOutlineNavigation()
 
       // 元素失效时重新查找
       if (!targetElement || !targetElement.isConnected) {
@@ -1858,6 +1863,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
           anchorCaptured = true
         }
 
+        if (asyncNavigation && jumpRequestId !== jumpRequestIdRef.current) return
         const found = await manager.resolveOutlineTarget(node, node.queryIndex)
         if (found) {
           targetElement = found as HTMLElement
@@ -1879,7 +1885,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
             const offset =
               (targetElement as HTMLElement).getBoundingClientRect().top -
               container.getBoundingClientRect().top
-            skipAnchor = Math.abs(offset) < 4
+            skipAnchor = Math.abs(offset - manager.getOutlineTargetTopMargin()) < 4
           }
         }
 
@@ -1894,13 +1900,31 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
         // 通过 adapter 滚动——避免 scrollIntoView 在 Shadow DOM 场景下
         // 意外滚动外层容器（如 Gemini Enterprise 的 mat-sidenav-content）
-        manager.scrollToOutlineTarget(targetElement as HTMLElement)
-        updateActiveIndex(node.index, node)
-        updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
+        const pending = manager.scrollToOutlineTarget(targetElement as HTMLElement)
+        let activeNode: OutlineNode | null = node
+        if (pending) {
+          // 只在落定后提交高亮与完成回调。失败时仍保留原高亮，手动模式也无需回滚。
+          const settled = await pending
+          if (jumpRequestId !== jumpRequestIdRef.current) return
+          if (!settled) {
+            triggerScrollSyncRef.current?.()
+            return
+          }
+          activeNode = manager.findRetainedOutlineNode(node)
+          targetElement = activeNode?.element ?? targetElement
+        }
+        if (activeNode) {
+          updateActiveIndex(activeNode.index, activeNode)
+          updateVisibleHighlightIndex(getVisibleHighlightIndex(activeNode.index))
+        } else if (asyncNavigation) {
+          triggerScrollSyncRef.current?.()
+        }
 
-        // 高亮效果
-        targetElement.classList.add("outline-highlight")
-        setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
+        // 即便刷新后大纲不再包含该标题，已成功的页面跳转仍应反馈并收起抽屉。
+        if (targetElement.isConnected) {
+          targetElement.classList.add("outline-highlight")
+          setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
+        }
         onJumped?.()
       } else if (
         node.isGhost &&
@@ -1912,6 +1936,8 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
         updateVisibleHighlightIndex(getVisibleHighlightIndex(node.index))
         showToast(t("bookmarkContentMissing"), 3000)
         onJumped?.()
+      } else if (asyncNavigation) {
+        triggerScrollSyncRef.current?.()
       }
     },
     [

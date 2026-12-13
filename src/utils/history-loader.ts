@@ -81,6 +81,10 @@ const CONFIG = {
  * @returns 加载结果
  */
 export async function loadHistoryUntil(options: LoadHistoryOptions): Promise<LoadHistoryResult> {
+  if (options.adapter?.supportsAsyncOutlineNavigation?.() && options.adapter.loadVirtualHistory) {
+    return options.adapter.loadVirtualHistory(options)
+  }
+
   const {
     adapter,
     targetHeight,

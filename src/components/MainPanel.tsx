@@ -986,10 +986,10 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       }
       const abortCheckInterval = setInterval(checkAbort, 100)
 
-      // 延迟显示遮罩的定时器。DeepSeek / Claude 没有服务端历史加载，
-      // 去顶部只是在等虚拟列表换窗口，不能弹出「正在加载历史记录」。
+      // 纯前端虚拟列表无需展示加载遮罩，异步翻页站点需要。
+      const asyncNavigation = adapter?.supportsAsyncOutlineNavigation?.()
       let overlayTimer: ReturnType<typeof setTimeout> | null = null
-      if (!adapter?.usesVirtualOutlineFill?.()) {
+      if (!adapter?.usesVirtualOutlineFill?.() || asyncNavigation) {
         overlayTimer = setTimeout(() => {
           if (!abortLoadingRef.current) {
             setIsLoadingHistory(true)
@@ -1009,7 +1009,9 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           },
         })
         // 已在顶部时不覆盖锚点，避免重复点击丢失原位置
-        if (!scrollInfo.atTop) anchorStore.set(scrollInfo.scrollTop)
+        if (!scrollInfo.atTop && (!asyncNavigation || (result.success && !signal.aborted))) {
+          anchorStore.set(scrollInfo.scrollTop)
+        }
 
         // 清理遮罩
         if (overlayTimer) {
@@ -1043,9 +1045,14 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       await navigateSource("bottom")
       return
     }
-    await withAnchorOp(async () => {
+    await withAnchorOp(async (signal) => {
       const scrollInfo = await getScrollInfo(adapter || null)
-      await smartScrollToBottom(adapter || null)
+      const asyncNavigation = adapter?.supportsAsyncOutlineNavigation?.()
+      const result = await smartScrollToBottom(
+        adapter || null,
+        asyncNavigation ? { signal } : undefined,
+      )
+      if (asyncNavigation && (signal.aborted || !result.virtualEdgeSettled)) return
       // 已在底部时不覆盖锚点，避免重复点击丢失原位置
       if (!scrollInfo.atBottom) {
         anchorStore.set(scrollInfo.scrollTop)

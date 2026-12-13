@@ -2123,7 +2123,14 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
           outlineManager.getTree(),
           item.outlineTarget.index,
         )
-        let targetElement = targetNode?.element || null
+        const targetId = item.outlineTarget.id
+        const asyncNavigation = outlineManager.supportsAsyncOutlineNavigation()
+        // 接口回填后，搜索结果里的旧索引可能已指向另一条消息。
+        let targetElement =
+          asyncNavigation &&
+          (item.outlineTarget.isGhost || (targetId && targetNode?.id !== targetId))
+            ? null
+            : targetNode?.element || null
 
         if (!targetElement || !targetElement.isConnected) {
           const found = await outlineManager.resolveOutlineTarget(
@@ -2140,7 +2147,18 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         }
 
         if (targetElement && targetElement.isConnected) {
-          outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
+          const pending = outlineManager.scrollToOutlineTarget(targetElement as HTMLElement)
+          if (pending) {
+            const settled = await pending
+            if (!settled || navigationRequestId !== outlineSearchNavigationRequestIdRef.current)
+              return
+            if (!targetElement.isConnected && targetId) {
+              targetElement =
+                outlineManager.getFlatItems().find((entry) => entry.id === targetId)?.element ??
+                null
+              if (!targetElement?.isConnected) return
+            }
+          }
           targetElement.classList.add("outline-highlight")
           setTimeout(() => targetElement?.classList.remove("outline-highlight"), 2000)
           return

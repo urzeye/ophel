@@ -97,7 +97,7 @@ export interface ChatGPTSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CHATGPT_CONFIG_VERSION = 12
+export const CHATGPT_CONFIG_VERSION = 13
 
 export const CHATGPT_NEW_UX_SCOPE =
   'main[data-app-shell-main-surface]:has([data-app-action-timeline-scroll], [data-thread-user-message-navigation-content="true"], [data-role="messages-scroll"])'
@@ -228,7 +228,9 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
     // MutationObserver 链路不保证触发；开启周期性保底刷新让大纲收敛到当前对话。
     // apiFirstExport：会话页可走 conversations 接口导出全量历史，
     // 不依赖 DOM 历史预加载（运行时收窄见 canSkipExportHistoryPreload）。
-    traits: { periodicOutlineRefresh: true, apiFirstExport: true },
+    // virtualOutlineFill：新版长对话采用虚拟窗口 + 服务端分页，大纲由 API 回填离屏条目，
+    // 需在跳转落定后即时刷新并启用虚拟列表高亮与锚点恢复路径（同时保留默认 historyLazyLoad=true）。
+    traits: { periodicOutlineRefresh: true, apiFirstExport: true, virtualOutlineFill: true },
     selectors: {
       textarea: [
         // [LEGACY-CHATGPT-V1]: 旧版输入框
@@ -270,14 +272,15 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       assistantResponse: assistantMessage,
       stopButton: [...stopButton],
       scrollContainer: [
-        // [LEGACY-CHATGPT-V1]: 旧版滚动容器
-        '[class*="scrollbar-gutter"]',
-        '[class*="@container/main"] > div',
+        // [CHATGPT-TURN-KEY]: 新结构会话滚动容器优先，避免被外层带 scrollbar-gutter 的非滚动节点抢先匹配
+        ".thread-scroll-container[data-app-action-timeline-scroll]",
+        "div[data-app-action-timeline-scroll]",
         // [CHATGPT-APP-SHELL]: 新版主视口与滚动容器
         'div[role="main"][class*="overflow-y-auto"]',
         'div[data-app-shell-main-content-layout] [role="main"]',
-        // [CHATGPT-TURN-KEY]: 新结构会话滚动容器
-        "div[data-app-action-timeline-scroll]",
+        // [LEGACY-CHATGPT-V1]: 旧版滚动容器
+        '[class*="scrollbar-gutter"]',
+        '[class*="@container/main"] > div',
         // [CHATGPT-DOTS]: Dots 对话滚动容器
         dotsMessageContainer,
       ],
