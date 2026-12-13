@@ -16,6 +16,8 @@ declare global {
   }
 
   interface Window {
+    /** 扩展 UI 入口已在当前文档加载，SPA 导航无需重复注入 */
+    __ophelUiEntryLoaded?: boolean
     /** userscript 初始化标记 */
     ophelUserscriptInitialized?: boolean
     /** 全局 ThemeManager 实例 */

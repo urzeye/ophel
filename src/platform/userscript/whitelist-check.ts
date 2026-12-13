@@ -14,6 +14,7 @@ import {
   siteMatchPatternOriginPattern,
 } from "~adapters/declarative/match-pattern"
 import { SUPPORTED_AI_PLATFORMS } from "~constants/defaults"
+import { GOOGLE_AI_MODE_PACK_ID, googleAiModeMatches } from "~core/google-ai-mode"
 
 import { INSTALLED_SITE_PACKS_STORAGE_KEY } from "../../core/pack-manager"
 import { SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY } from "../../core/site-pack-origin-bindings"
@@ -100,6 +101,8 @@ export async function shouldInitializeOnCurrentSite(): Promise<boolean> {
   }
 
   // 2. 检查已安装的 SitePack matches
+  let googlePatterns: string[] | undefined
+  let googleOrigin = false
   try {
     const installedPacks: InstalledSitePacksStorage | null = GM_getValue(
       INSTALLED_SITE_PACKS_STORAGE_KEY,
@@ -108,6 +111,13 @@ export async function shouldInitializeOnCurrentSite(): Promise<boolean> {
     if (installedPacks?.packs) {
       for (const pack of Object.values(installedPacks.packs)) {
         if (!pack.enabled || !pack.manifest?.matches) continue
+        if (pack.manifest.id === GOOGLE_AI_MODE_PACK_ID) {
+          googlePatterns = pack.manifest.matches
+          googleOrigin = googlePatterns.some((pattern) =>
+            siteMatchPatternMatchesUrl(parsedUrl, siteMatchPatternOriginPattern(pattern)),
+          )
+          continue
+        }
         for (const pattern of pack.manifest.matches) {
           if (
             siteMatchPatternMatchesUrl(parsedUrl, pattern) ||
@@ -128,12 +138,30 @@ export async function shouldInitializeOnCurrentSite(): Promise<boolean> {
       SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY,
       null,
     )
-    if (originBindings?.bindings && originBindings.bindings[parsedUrl.origin]) {
-      return true
+    const binding = originBindings?.bindings?.[parsedUrl.origin]
+    if (binding) {
+      if (binding.packId !== GOOGLE_AI_MODE_PACK_ID) return true
+      googleOrigin = true
     }
   } catch (error) {
     console.warn("[Ophel] Failed to check origin bindings during whitelist check:", error)
   }
 
-  return false
+  if (!googleOrigin || !googlePatterns?.length) return false
+  const matches = googleAiModeMatches(parsedUrl.origin, googlePatterns)
+  const isAiMode = (url: URL) => matches.some((pattern) => siteMatchPatternMatchesUrl(url, pattern))
+  if (isAiMode(parsedUrl)) return true
+  if (parsedUrl.pathname !== "/" && parsedUrl.pathname !== "/search") return false
+
+  // 搜索页可以不刷新切入 AI 模式。只观察地址，不提前改写页面 API 或挂载 UI。
+  return new Promise((resolve) => {
+    let previous = parsedUrl.href
+    const timer = window.setInterval(() => {
+      if (window.location.href === previous) return
+      previous = window.location.href
+      if (!isAiMode(new URL(previous))) return
+      window.clearInterval(timer)
+      resolve(true)
+    }, 1000)
+  })
 }

@@ -214,6 +214,8 @@ const CHATGPT_API_EXPORT_MAX_PAGES = 50
 // API 大纲拉取与虚拟滚动导航常量
 const CHATGPT_API_OUTLINE_FETCH_BACKOFF_MS = 5000
 const CHATGPT_API_OUTLINE_FAILURE_BACKOFF_MS = 8000
+const CHATGPT_API_OUTLINE_RECHECK_MS = 30_000
+const CHATGPT_API_OUTLINE_MAX_RECHECK_MS = 300_000
 const CHATGPT_API_OUTLINE_BOTTOM_TOLERANCE_PX = 160
 
 // 目标对齐顶部安全余量：避开顶部渐变遮罩，同时严格 < 48px <= OutlineManager 最小 anchorY
@@ -382,6 +384,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   private apiOutlineLastFetchAt = 0
   private apiOutlineLastFetchFailed = false
   private apiOutlineParseFailures = 0
+  private apiOutlineRecheck: { key: string; delayMs: number; retryAt: number } | null = null
 
   // 四阶段精准导航状态、Stage 3 接力上下文与后台持久锚定守护
   private activeNavState: ChatGPTActiveNavState | null = null
@@ -3606,6 +3609,7 @@ export class ChatGPTAdapter extends SiteAdapter {
       this.apiOutlineParseFailures = 0
       this.apiOutlineLastFetchAt = 0
       this.apiOutlineLastFetchFailed = false
+      this.apiOutlineRecheck = null
       // 首次拉取也可能由当前会话的阅读恢复触发，只回收旧会话的任务。
       if (this.backgroundAnchorGuard?.sessionId !== sessionId) this.stopBackgroundAnchorGuard()
       if (this.activeNavState?.sessionId !== sessionId) this.abortActiveOutlineNavigation()
@@ -3648,6 +3652,11 @@ export class ChatGPTAdapter extends SiteAdapter {
       return
     }
 
+    // 仅对接口已确认无变化的挂载窗口退避。新消息、切分支或尾部状态变化仍走常规冷却。
+    const key = JSON.stringify([currentData?.signature, atBottom, [...mountedIds].sort()])
+    const recheck = this.apiOutlineRecheck?.key === key ? this.apiOutlineRecheck : null
+    if (recheck && Date.now() < recheck.retryAt) return
+
     this.apiOutlineLastFetchAt = Date.now()
     this.apiOutlineFetchPromise = this.fetchApiOutline(sessionId)
       .then((result) => {
@@ -3665,7 +3674,13 @@ export class ChatGPTAdapter extends SiteAdapter {
         this.apiOutlineParseFailures = 0
         this.apiOutlineLastFetchFailed = false
         if (result === "changed") {
+          this.apiOutlineRecheck = null
           window.postMessage({ type: EVENT_OUTLINE_DATA_UPDATED }, "*")
+        } else {
+          const delayMs = recheck
+            ? Math.min(recheck.delayMs * 2, CHATGPT_API_OUTLINE_MAX_RECHECK_MS)
+            : CHATGPT_API_OUTLINE_RECHECK_MS
+          this.apiOutlineRecheck = { key, delayMs, retryAt: Date.now() + delayMs }
         }
       })
       .catch((error) => {
@@ -4253,17 +4268,25 @@ export class ChatGPTAdapter extends SiteAdapter {
 
         const nextHeight = container.scrollHeight
         if (options.targetHeight !== undefined && nextHeight >= options.targetHeight) break
+        const loading = this.hasUnloadedConversationHistory()
+        if (options.allowShortCircuit && round === 0 && !loading) {
+          // 虚拟换窗可能缩短页面。已知消息顺序时，只有首条挂载才能提前结束翻页。
+          const data = this.apiOutlineData
+          const canShortCircuit =
+            data?.sessionId === nav.sessionId && data.visibleMessageIds.length > 0
+              ? this.readMountedWindowSlots(container, data)[0]?.slot === 0
+              : nextHeight <= initialHeight
+          if (canShortCircuit) {
+            silent = true
+            break
+          }
+        }
         const grew = nextHeight > height
         height = nextHeight
         if (grew) {
           unchanged = 0
           options.onProgress?.(`${Math.round(height / 1000)}k`)
           continue
-        }
-        const loading = this.hasUnloadedConversationHistory()
-        if (!loading && round === 0 && height === initialHeight && options.allowShortCircuit) {
-          silent = true
-          break
         }
         if (++unchanged >= (loading ? 10 : 2)) break
       }

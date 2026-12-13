@@ -1,9 +1,14 @@
+import {
+  isSiteMatchPatternOriginPattern,
+  siteMatchPatternMatchesUrl,
+} from "~adapters/declarative/match-pattern"
 import type { PackManager } from "~core/pack-manager"
 import { MSG_PERMISSION_REQUEST_RESULT } from "~utils/messaging"
 
 import { extensionCapabilities } from "./browser-policy"
 import {
   createSitePackRegistrationManager,
+  SITE_PACK_DYNAMIC_SCRIPT_ID_PREFIX,
   type ManifestContentScriptDescriptor,
   type SitePackOriginPermissionRequestContext,
 } from "./site-pack-registration"
@@ -12,6 +17,57 @@ import { extensionStorage } from "./storage"
 const SITE_PACK_PERMISSION_WINDOW_TIMEOUT_MS = 120_000
 const SITE_PACK_PERMISSION_WINDOW_WIDTH = 480
 const SITE_PACK_PERMISSION_WINDOW_HEIGHT = 480
+const pendingGoogleActivations = new Set<string | number>()
+
+// 动态注册只在文档加载时执行。普通搜索页通过 SPA 进入 AI 模式时，补注入已授权的同一组脚本。
+export async function activateGoogleAiMode(tabId: number, href: string): Promise<void> {
+  const url = new URL(href)
+  if (url.pathname !== "/search" || !url.searchParams.getAll("udm").includes("50")) return
+  const registered = await chrome.scripting.getRegisteredContentScripts()
+  const matchesRoute = (script: chrome.scripting.RegisteredContentScript, target: URL) =>
+    script.matches?.some(
+      (pattern) =>
+        !isSiteMatchPatternOriginPattern(pattern) && siteMatchPatternMatchesUrl(target, pattern),
+    )
+  const scripts = registered.filter(
+    (script) =>
+      script.id.startsWith(SITE_PACK_DYNAMIC_SCRIPT_ID_PREFIX) && matchesRoute(script, url),
+  )
+  if (!scripts.length) return
+
+  const [page] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (expectedUrl: string) => {
+      if (location.href !== expectedUrl || window.__ophelUiEntryLoaded) return null
+      return { initialUrl: performance.getEntriesByType("navigation")[0]?.name }
+    },
+    args: [href],
+  })
+  if (!page?.result) return
+  // 加载期间 Google 可能改写查询参数。初始地址已命中注册规则时，仍由 document_idle 接管。
+  if (page.result.initialUrl) {
+    const initialUrl = new URL(page.result.initialUrl)
+    if (scripts.some((script) => matchesRoute(script, initialUrl))) return
+  }
+  const documentId =
+    "documentId" in page && typeof page.documentId === "string" ? page.documentId : null
+  const key = documentId ?? tabId
+  if (pendingGoogleActivations.has(key)) return
+  pendingGoogleActivations.add(key)
+  try {
+    const target = documentId ? { tabId, documentIds: [documentId] } : { tabId }
+    // 先安装主世界钩子，再启动依赖它们的 UI 和核心模块。
+    scripts.sort((a, b) => Number(b.world === "MAIN") - Number(a.world === "MAIN"))
+    for (const script of scripts) {
+      if (script.css?.length) await chrome.scripting.insertCSS({ target, files: script.css })
+      if (script.js?.length) {
+        await chrome.scripting.executeScript({ target, world: script.world, files: script.js })
+      }
+    }
+  } finally {
+    pendingGoogleActivations.delete(key)
+  }
+}
 
 type PermissionAddedListener = Parameters<typeof chrome.permissions.onAdded.addListener>[0]
 type RuntimeMessageListener = Parameters<typeof chrome.runtime.onMessage.addListener>[0]

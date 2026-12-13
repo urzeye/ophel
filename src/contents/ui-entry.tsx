@@ -45,6 +45,8 @@ export const config: PlasmoCSConfig = {
   run_at: "document_idle",
 }
 
+window.__ophelUiEntryLoaded = true
+
 registerPanelLazyStyles({
   settings: settingsCssUrl,
   "release-notes": releaseNotesCssUrl,
