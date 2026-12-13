@@ -19,7 +19,10 @@ import {
 } from "~core/remote-config-types"
 import { SITE_PACK_ORIGIN_BINDINGS_STORAGE_KEY } from "~core/site-pack-storage-constants"
 import { extensionRegistryTransport } from "~platform/extension/registry-transport"
-import { createRuntimeSitePackRegistrationManager } from "~platform/extension/site-pack-registration-runtime"
+import {
+  activateGoogleAiMode,
+  createRuntimeSitePackRegistrationManager,
+} from "~platform/extension/site-pack-registration-runtime"
 import { extensionStorage } from "~platform/extension/storage"
 import { extensionCapabilities, isMiBrowserBuild } from "~platform/extension/browser-policy"
 import { APP_DISPLAY_NAME } from "~utils/config"
@@ -137,6 +140,13 @@ const remoteConfigManager = createRuntimeRemoteConfigManager(
 )
 const packManager = createRuntimePackManager(extensionStorage)
 const sitePackRegistrationManager = createRuntimeSitePackRegistrationManager(packManager)
+
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (!change.url?.includes("/search?") || !change.url.includes("udm=50")) return
+  void activateGoogleAiMode(tabId, change.url).catch((error) => {
+    console.warn("[Ophel] Failed to activate Google AI Mode:", error)
+  })
+})
 
 let sitePackReconciliationScheduled = false
 

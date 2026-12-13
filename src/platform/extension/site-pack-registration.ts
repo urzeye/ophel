@@ -1,4 +1,9 @@
-import { isSiteMatchPatternOriginPattern } from "~adapters/declarative/match-pattern"
+import {
+  isSiteMatchPatternOriginPattern,
+  siteMatchPatternOrigin,
+  siteMatchPatternOriginPatternCovers,
+} from "~adapters/declarative/match-pattern"
+import { GOOGLE_AI_MODE_PACK_ID, googleAiModeMatches } from "~core/google-ai-mode"
 import type { PackManager, PackManagerIssue } from "~core/pack-manager"
 import {
   collapseCoveredSitePackOriginPatterns,
@@ -282,13 +287,14 @@ const getRegistrationId = async (
 export const buildSitePackRegistrations = async (
   originPatterns: readonly string[],
   templates: readonly SitePackScriptTemplate[],
+  scopedMatches: ReadonlyMap<string, string[]> = new Map(),
 ): Promise<chrome.scripting.RegisteredContentScript[]> => {
   const registrations = await Promise.all(
     uniqueSorted(originPatterns).flatMap((originPattern) =>
       templates.map(
         async (template): Promise<chrome.scripting.RegisteredContentScript> => ({
           id: await getRegistrationId(originPattern, template),
-          matches: [originPattern],
+          matches: scopedMatches.get(originPattern) ?? [originPattern],
           persistAcrossSessions: true,
           world: template.world,
           runAt: template.runAt,
@@ -496,7 +502,31 @@ export const createSitePackRegistrationManager = (options: SitePackRegistrationM
       activeOrigins.length > 0
         ? discoverSitePackScriptTemplates(options.getManifestContentScripts(), registeredScripts)
         : []
-    const desiredRegistrations = await buildSitePackRegistrations(activeOrigins, templates)
+    // 权限仍按 origin 管理。只有 Google AI Mode 独占的域名才收窄脚本，不能截断共用域名的其他包。
+    const scopedMatches = new Map<string, string[]>()
+    const googlePack = snapshot.packs.find((pack) => pack.manifest.id === GOOGLE_AI_MODE_PACK_ID)
+    if (googlePack?.manifest.matches.length) {
+      for (const origin of activeOrigins) {
+        const references = referenceGraph.originReferences.filter((entry) =>
+          siteMatchPatternOriginPatternCovers(origin, entry.originPattern),
+        )
+        if (
+          references.every((entry) =>
+            entry.references.every((ref) => ref.packId === GOOGLE_AI_MODE_PACK_ID),
+          )
+        ) {
+          scopedMatches.set(
+            origin,
+            googleAiModeMatches(siteMatchPatternOrigin(origin), googlePack.manifest.matches),
+          )
+        }
+      }
+    }
+    const desiredRegistrations = await buildSitePackRegistrations(
+      activeOrigins,
+      templates,
+      scopedMatches,
+    )
     const desiredById = new Map(desiredRegistrations.map((script) => [script.id, script] as const))
     const currentById = new Map(currentDynamic.map((script) => [script.id, script] as const))
 
