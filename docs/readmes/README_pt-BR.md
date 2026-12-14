@@ -41,7 +41,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/Mais%20sites-Adaptadores%20de%20plugin%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="Adaptadores de site plugin: mais sites, plug & play"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20Plataformas-Adaptadores%20de%20plugin%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="30+ plataformas de IA: adaptadores de site plugin, plug & play"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -80,6 +80,10 @@
 
 > Ideal para aprendizado, pesquisa, análise de requisitos, discussões de código, criação de conteúdo — qualquer conversa com IA que precise de estrutura, ordem e reutilização.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 Tour completo dos recursos em 80 segundos</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -106,7 +110,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">Adaptadores de site</a></td>
-      <td>Adaptadores integrados para 15 principais sites de IA; instale pacotes de adaptadores online em "Pacotes de site" para <strong>expandir o suporte a mais sites com hot-swap</strong>, com atualizações na nuvem que corrigem automaticamente os sites integrados</td>
+      <td>Suporta <strong>30+ plataformas de IA</strong> (16 principais sites integrados; instale pacotes de adaptadores online em "Pacotes de site" para <strong>expandir o suporte a mais sites com hot-swap</strong>), com atualizações na nuvem que corrigem automaticamente os sites integrados</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">Busca Global</a></td>
