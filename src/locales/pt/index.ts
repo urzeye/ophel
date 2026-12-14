@@ -4,7 +4,7 @@ export const pt = {
   panelTitle: "Ophel",
 
   // Disclaimer Modal
-  welcomeSlogan: "A IA ao seu alcance",
+  welcomeSlogan: "Transforme chats em conhecimento",
   disclaimerTitle: "Aviso Legal",
   disclaimerText:
     "Esta extensão é uma ferramenta de uso geral e pode não suportar todas as funcionalidades exclusivas de sites específicos. Depende de estruturas de páginas de terceiros; se atualizações interromperem a funcionalidade, por favor informe via GitHub Issues para uma correção rápida.",
@@ -185,7 +185,7 @@ export const pt = {
 
   pageContentPageDesc: "Ajustar layout da página e exibição de conteúdo",
   backupPageDesc: "Gerenciar backup, sincronização em nuvem e permissões",
-  aboutPageDesc: "Cada pergunta traça um caminho",
+  aboutPageDesc: "Conhecimento, não apenas histórico",
   tsPlasmoDesc: "Framework de extensões de navegador",
   tsReactDesc: "Biblioteca de interface de usuário",
   tsTypescriptDesc: "JavaScript com tipagem",

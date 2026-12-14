@@ -4,7 +4,7 @@ export const de = {
   panelTitle: "Ophel",
 
   // Disclaimer Modal
-  welcomeSlogan: "KI-Vorteile, greifbar nah",
+  welcomeSlogan: "Aus Chats wird Wissen",
   disclaimerTitle: "Rechtlicher Hinweis",
   disclaimerText:
     "Diese Erweiterung ist ein Allzweck-Werkzeug und unterstützt möglicherweise nicht jede exklusive Funktion bestimmter Websites. Sie basiert auf Drittanbieter-Seitenstrukturen; falls Updates die Funktionalität beeinträchtigen, melden Sie dies bitte über GitHub Issues für eine schnelle Lösung.",
@@ -185,7 +185,7 @@ export const de = {
 
   pageContentPageDesc: "Seitenlayout und Inhaltsanzeige anpassen",
   backupPageDesc: "Datensicherung, Cloud-Synchronisierung und Berechtigungen verwalten",
-  aboutPageDesc: "Jeder Prompt hinterlässt eine Spur",
+  aboutPageDesc: "Wissen, nicht nur Verlauf",
   tsPlasmoDesc: "Framework für Browser-Erweiterungen",
   tsReactDesc: "UI-Bibliothek",
   tsTypescriptDesc: "Typsicheres JavaScript",

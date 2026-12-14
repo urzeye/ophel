@@ -4,7 +4,7 @@ export const ja = {
   panelTitle: "Ophel",
 
   // Disclaimer Modal
-  welcomeSlogan: "AIの恩恵を、もっと身近に",
+  welcomeSlogan: "すべての問いに、確かな軌跡を",
   disclaimerTitle: "免責事項",
   disclaimerText:
     "本拡張機能は汎用ツールであり、特定のサイトのすべての独自機能をサポートしているわけではありません。サードパーティのページ構造に依存しているため、アップデートにより機能が制限された場合は、GitHub Issuesから報告してください。速やかに修正対応いたします。",
