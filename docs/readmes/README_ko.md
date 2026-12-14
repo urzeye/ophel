@@ -90,8 +90,6 @@
 
 https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
 
-<p align="center"><sub>🎬 80초 전체 기능 소개 영상</sub></p>
-
 <table>
   <thead>
     <tr>

@@ -92,8 +92,6 @@
 
 https://github.com/user-attachments/assets/63206f7d-eee7-4986-8675-914a92976290
 
-<p align="center"><sub>🎬 80 秒完整功能宣传片</sub></p>
-
 <table>
   <thead>
     <tr>
