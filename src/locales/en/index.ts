@@ -4,7 +4,7 @@ export const en = {
   panelTitle: "Ophel",
 
   // Disclaimer Modal
-  welcomeSlogan: "AI's Benefit, Within Reach",
+  welcomeSlogan: "Turn Chats into Knowledge",
   disclaimerTitle: "Notice",
   disclaimerText:
     "This extension is a general-purpose tool and may not support every unique feature of specific sites. It relies on third-party page structures; if updates break functionality, please report via GitHub Issues for a prompt fix.",
@@ -182,7 +182,7 @@ export const en = {
 
   pageContentPageDesc: "Adjust page layout and content display",
   backupPageDesc: "Manage data backup, cloud sync, and extension permissions",
-  aboutPageDesc: "Every prompt leaves a trail",
+  aboutPageDesc: "Knowledge, Not Just History",
   tsPlasmoDesc: "Browser Extension Framework",
   tsReactDesc: "User Interface Library",
   tsTypescriptDesc: "Typed JavaScript",

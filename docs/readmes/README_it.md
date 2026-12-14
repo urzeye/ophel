@@ -82,8 +82,6 @@
 
 https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
 
-<p align="center"><sub>🎬 Panoramica completa delle funzionalità in 80 secondi</sub></p>
-
 <table>
   <thead>
     <tr>

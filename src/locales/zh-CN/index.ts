@@ -3,7 +3,7 @@ import { outlineSourceMessages } from "../outline-sources"
 export const zhCN = {
   panelTitle: "Ophel",
   // 免责声明弹窗
-  welcomeSlogan: "AI 之益，触手可及",
+  welcomeSlogan: "凡所问，皆有迹",
   disclaimerTitle: "声明",
   disclaimerText:
     "本插件为通用辅助工具，无法涵盖特定站点的所有独有功能。插件依赖于第三方站点的页面结构和布局，如果原网站更新导致功能失效，请前往 GitHub 提交 Issue 反馈，我们将尽快修复。",

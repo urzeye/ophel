@@ -4,7 +4,7 @@ export const zhTW = {
   panelTitle: "Ophel",
 
   // 免責聲明彈窗
-  welcomeSlogan: "AI 之益，觸手可及",
+  welcomeSlogan: "凡所問，皆有跡",
   disclaimerTitle: "聲明",
   disclaimerText:
     "本插件為一般輔助工具，無法涵蓋特定站點的所有獨有功能。插件依賴第三方站點的頁面結構和排版，若原網站更新導致功能失效，請前往 GitHub 提交 Issue 回報，我們將儘快修復。",

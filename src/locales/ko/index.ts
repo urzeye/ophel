@@ -4,7 +4,7 @@ export const ko = {
   panelTitle: "Ophel",
 
   // Disclaimer Modal
-  welcomeSlogan: "AI의 혜택을 더 가까이",
+  welcomeSlogan: "모든 질문에 발자취를",
   disclaimerTitle: "면책 공지",
   disclaimerText:
     "본 확장 프로그램은 범용 도구이며 특정 사이트의 모든 고유 기능을 지원하지 않을 수 있습니다. 타사 페이지 구조에 의존하므로 업데이트로 인해 기능이 중단될 경우 GitHub Issues를 통해 보고해 주시면 신속히 수정하겠습니다.",

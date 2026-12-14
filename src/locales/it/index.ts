@@ -4,7 +4,7 @@ export const it = {
   panelTitle: "Ophel",
 
   // Disclaimer Modal
-  welcomeSlogan: "I vantaggi dell'intelligenza artificiale, a portata di mano",
+  welcomeSlogan: "Trasforma le chat in conoscenza",
   disclaimerTitle: "Avviso",
   disclaimerText:
     "Questa estensione è uno strumento generico e potrebbe non supportare tutte le funzionalità uniche di siti specifici. Si basa su strutture di pagine di terze parti; se gli aggiornamenti interrompono la funzionalità, segnala i problemi tramite GitHub per una rapida risoluzione.",
@@ -185,7 +185,7 @@ export const it = {
 
   pageContentPageDesc: "Modifica il layout della pagina e la visualizzazione dei contenuti",
   backupPageDesc: "Gestisci backup dei dati, sincronizzazione cloud e autorizzazioni",
-  aboutPageDesc: "Ogni domanda traccia un percorso",
+  aboutPageDesc: "Conoscenza, non solo cronologia",
   tsPlasmoDesc: "Framework di estensione del browser",
   tsReactDesc: "Libreria dell'interfaccia utente",
   tsTypescriptDesc: "JavaScript digitato",
