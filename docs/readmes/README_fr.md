@@ -41,7 +41,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/Plus%20de%20sites-Adaptateurs%20plugin%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="Adaptateurs de site de type plugin : plus de sites, plug & play"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20Plateformes-Adaptateurs%20plugin%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="30+ plateformes IA : adaptateurs de site de type plugin, plug & play"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -80,6 +80,10 @@
 
 > Idéal pour l’apprentissage, la recherche, l’analyse de besoins, les discussions de code, la création de contenu — toute conversation IA nécessitant structure, ordre et réutilisation.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 Présentation complète des fonctionnalités en 80 secondes</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -106,7 +110,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">Adaptateurs de site</a></td>
-      <td>Adaptateurs intégrés pour 15 grands sites d'IA ; installez en ligne des packs d'adaptateurs depuis « Packs de site » pour <strong>étendre la prise en charge à davantage de sites à chaud</strong>, avec des mises à jour cloud qui réparent automatiquement les sites intégrés</td>
+      <td>Prend en charge <strong>30+ plateformes IA</strong> (16 grands sites intégrés ; installez en ligne des packs d'adaptateurs depuis « Packs de site » pour <strong>étendre la prise en charge à davantage de sites à chaud</strong>), avec des mises à jour cloud qui réparent automatiquement les sites intégrés</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">Recherche Globale</a></td>

@@ -41,7 +41,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/Mehr%20Websites-Plugin%20Adapter%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="Plugin-Adapter für weitere Websites: mehr Websites, Plug & Play"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20Plattformen-Plugin%20Adapter%20·%20Plug%20%26%20Play-B8860B?style=flat" alt="30+ KI-Plattformen: Plugin-Adapter, Plug & Play"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -80,6 +80,10 @@
 
 > Ideal für Lernen, Forschung, Anforderungsanalyse, Code-Diskussionen, Content-Erstellung — jede KI-Konversation, die Struktur, Ordnung und Wiederverwendung braucht.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 80-Sekunden-Funktionsüberblick</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -106,7 +110,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">Website-Adapter</a></td>
-      <td>Integrierte Adapter für 15 gängige KI-Websites; im Bereich „Website-Pakete“ lassen sich Adapter-Pakete online installieren, um <strong>per Hot-Swap weitere Websites zu unterstützen</strong>; Änderungen an integrierten Websites werden per Cloud-Update automatisch repariert</td>
+      <td>Unterstützt <strong>30+ KI-Plattformen</strong> (16 gängige Websites integriert; im Bereich „Website-Pakete“ lassen sich Adapter-Pakete online installieren, um <strong>per Hot-Swap weitere Websites zu unterstützen</strong>); Änderungen an integrierten Websites werden per Cloud-Update automatisch repariert</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">Globale Suche</a></td>

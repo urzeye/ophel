@@ -49,7 +49,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/さらに多くのサイト-プラグイン式・プラグ＆プレイ-B8860B?style=flat" alt="プラグイン式サイトアダプター：さらに多くのサイト、プラグ＆プレイ"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20プラットフォーム-プラグイン式・プラグ＆プレイ-B8860B?style=flat" alt="30+ AI プラットフォーム：プラグイン式サイトアダプター、プラグ＆プレイ"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -88,6 +88,10 @@
 
 > 学習・研究、要件分析、コード議論、コンテンツ制作など、「構造・秩序・再利用」が求められるあらゆる AI 対話シーンに最適です。
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 80 秒でわかる全機能紹介動画</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -114,7 +118,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">サイトアダプター</a></td>
-      <td>主要 15 の AI サイト向けアダプターを内蔵。「サイトパック」でアダプターパックをオンラインインストールし、<strong>さらに多くのサイトをホットスワップで拡張</strong>。内蔵サイトの改変はクラウド更新で自動修復</td>
+      <td><strong>30+ の AI プラットフォーム</strong>に対応（主要 16 サイトを内蔵。「サイトパック」でアダプターパックをオンラインインストールし、<strong>さらに多くのサイトをホットスワップで拡張</strong>）。内蔵サイトの改変はクラウド更新で自動修復</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">グローバル検索</a></td>

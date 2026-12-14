@@ -49,7 +49,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/더%20많은%20사이트-플러그인%20방식%20·%20플러그%20앤%20플레이-B8860B?style=flat" alt="플러그인 방식 사이트 어댑터: 더 많은 사이트, 플러그 앤 플레이"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20플랫폼-플러그인%20방식%20·%20플러그%20앤%20플레이-B8860B?style=flat" alt="30+ AI 플랫폼: 플러그인 방식 사이트 어댑터, 플러그 앤 플레이"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -88,6 +88,10 @@
 
 > 학습·연구, 요구사항 분석, 코드 토론, 콘텐츠 제작 등 ‘구조, 질서, 재사용’이 필요한 모든 AI 대화 시나리오에 적합합니다.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 80초 전체 기능 소개 영상</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -114,7 +118,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">사이트 어댑터</a></td>
-      <td>15개 주요 AI 사이트용 내장 어댑터; “사이트 팩”에서 어댑터 팩을 온라인으로 설치해 <strong>더 많은 사이트를 핫스왑으로 지원</strong>하며, 내장 사이트 변경 시 클라우드 업데이트로 자동 수정</td>
+      <td><strong>30+ AI 플랫폼</strong> 지원(16개 주요 사이트 내장, “사이트 팩”에서 어댑터 팩을 온라인으로 설치해 <strong>더 많은 사이트를 핫스왑으로 확장</strong>), 내장 사이트 변경 시 클라우드 업데이트로 자동 수정</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">글로벌 검색</a></td>

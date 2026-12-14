@@ -43,7 +43,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/More%20Sites-Plugin%20Adapters%20%C2%B7%20Plug%20%26%20Play-B8860B?style=flat" alt="Plugin-style site adapters: more sites, plug & play"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20Platforms-Plugin%20Adapters%20%C2%B7%20Plug%20%26%20Play-B8860B?style=flat" alt="30+ AI platforms: plugin-style site adapters, plug & play"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -82,6 +82,10 @@
 
 > Ideal for learning, research, requirements analysis, code discussions, content creation — any AI conversation that needs structure, order, and reuse.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 80-Second Full Feature Walkthrough</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -108,7 +112,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">Site Adapters</a></td>
-      <td>Built-in adapters for 15 major AI sites; install adapter packs from the "Site Packs" section to <strong>hot-swap support for even more sites</strong>, with cloud updates that auto-fix built-in adapters</td>
+      <td>Supports <strong>30+ AI platforms</strong> (16 built-in major sites + installable "Site Packs" for <strong>hot-swappable expansion</strong>), with cloud updates that auto-fix built-in adapters</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">Global Search</a></td>

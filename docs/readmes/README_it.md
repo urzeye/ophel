@@ -41,7 +41,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/Pi%C3%B9%20siti-Adattatori%20plugin%20%C2%B7%20Plug%20%26%20Play-B8860B?style=flat" alt="Adattatori sito a plugin: più siti, plug & play"/></a>
+    <a href="https://ophel.app/docs/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20Piattaforme-Adattatori%20plugin%20%C2%B7%20Plug%20%26%20Play-B8860B?style=flat" alt="30+ piattaforme IA: adattatori sito a plugin, plug & play"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -80,6 +80,10 @@
 
 > Ideale per studio, ricerca, analisi dei requisiti, discussioni sul codice, creazione di contenuti: qualsiasi conversazione IA che richieda struttura, ordine e riutilizzo.
 
+https://github.com/user-attachments/assets/02601133-f5da-4ae1-b957-f78c6c22cc04
+
+<p align="center"><sub>🎬 Panoramica completa delle funzionalità in 80 secondi</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -106,7 +110,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/enhancements/site-extensions">Adattatori di sito</a></td>
-      <td>Adattatori integrati per 15 principali siti IA; installa pacchetti adattatore dalla sezione "Pacchetti sito" per <strong>aggiungere il supporto ad altri siti a caldo</strong>, con aggiornamenti cloud che correggono automaticamente gli adattatori integrati</td>
+      <td>Supporta <strong>30+ piattaforme IA</strong> (16 principali siti integrati; installa pacchetti adattatore dalla sezione "Pacchetti sito" per <strong>aggiungere il supporto ad altri siti a caldo</strong>), con aggiornamenti cloud che correggono automaticamente gli adattatori integrati</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/features/global-search">Ricerca globale</a></td>

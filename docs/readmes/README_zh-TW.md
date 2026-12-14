@@ -49,7 +49,7 @@
     <a href="https://yuanbao.tencent.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/yuanbao.svg" alt="Yuanbao"/></a>
     <a href="https://ima.qq.com"><img src="https://cdn.jsdelivr.net/gh/urzeye/ophel@main/docs/media/badges/sites/ima.svg" alt="ima"/></a>
     <br />
-    <a href="https://ophel.app/docs/zh/enhancements/site-extensions"><img src="https://img.shields.io/badge/更多站點-插件式適配·即插即用-B8860B?style=flat" alt="插件式站點適配：更多站點，即插即用"/></a>
+    <a href="https://ophel.app/docs/zh/enhancements/site-extensions"><img src="https://img.shields.io/badge/30%2B%20平台-插件式適配·即插即用-B8860B?style=flat" alt="30+ AI 平台：插件式站點適配，即插即用"/></a>
     <br/>
     <img src="https://img.shields.io/github/package-json/v/urzeye/ophel?color=blue" alt="Version">
     <a href="../../LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License"></a>
@@ -88,6 +88,10 @@
 
 > 適用於學習研究、需求分析、程式碼討論、內容創作等一切需要「結構、秩序與復用」的 AI 對話場景。
 
+https://github.com/user-attachments/assets/63206f7d-eee7-4986-8675-914a92976290
+
+<p align="center"><sub>🎬 80 秒完整功能宣傳片</sub></p>
+
 <table>
   <thead>
     <tr>
@@ -114,7 +118,7 @@
     </tr>
     <tr>
       <td>🧩 <a href="https://ophel.app/docs/zh/enhancements/site-extensions">站點適配</a></td>
-      <td>內建 15 個主流 AI 站點適配；「適配中心」可線上安裝適配包、<strong>熱插拔擴展更多站點</strong>，支援雲端更新自動修復</td>
+      <td>支援 <strong>30+ AI 平台</strong>（內建 16 個主流站點，「適配中心」可線上安裝適配包、<strong>熱插拔擴展更多站點</strong>），支援雲端更新自動修復</td>
     </tr>
     <tr>
       <td>🔍 <a href="https://ophel.app/docs/zh/features/global-search">全域搜尋</a></td>
