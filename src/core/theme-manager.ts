@@ -620,13 +620,10 @@ export class ThemeManager {
       style.id = "gh-global-styles"
       document.head.appendChild(style)
     }
-    // 仅作用于 html[data-gh-vt-root] 与 root 伪元素，避免触发全树样式失效；
-    // 宿主 transition 冻结移入 startViewTransition 回调内与主题切换同帧合并，宿主命名槽位按实测节点精确归零。
+    // 仅作用于 root 伪元素，不写 html[data-gh-vt-root] { view-transition-name: root !important }：
+    // Blink UA 默认已是 root，且在 html 属性规则上重复声明会在 startViewTransition 旧快照前触发全树重算；
+    // 若个别站点覆写了 html 的 view-transition-name，由 suppressHostViewTransitionNames() 按需补回。
     style.textContent = `
-      html[${THEME_ROOT_TRANSITION_ATTR}] {
-        view-transition-name: root !important;
-      }
-
       html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-group(root) {
         animation: none;
       }
@@ -1654,6 +1651,21 @@ ${cssVars}
       }
     }
 
+    // 仅当宿主页显式覆盖了 html 默认的 view-transition-name: root 时才按需补回，
+    // 避免常规站点在 startViewTransition 旧快照前触发整页重算
+    const rootVtName = window
+      .getComputedStyle(document.documentElement)
+      .getPropertyValue("view-transition-name")
+      .trim()
+    if (rootVtName !== "root") {
+      this.suppressedViewTransitionElements.push({
+        element: document.documentElement,
+        value: document.documentElement.style.getPropertyValue("view-transition-name"),
+        priority: document.documentElement.style.getPropertyPriority("view-transition-name"),
+      })
+      document.documentElement.style.setProperty("view-transition-name", "root", "important")
+    }
+
     for (const el of candidates) {
       const vtName = window.getComputedStyle(el).getPropertyValue("view-transition-name").trim()
       if (!vtName || vtName === "none") continue
@@ -1715,9 +1727,9 @@ ${cssVars}
   }
 
   /**
-   * 准备 View Transition 的目标伪元素与根/Shadow Host 冻结标记。
-   * - 精准将宿主页壳层命名槽位 view-transition-name 归零并锁定 html 为唯一 root 视口槽位
-   * - 同步标记 Shadow Host[data-gh-vt="1"]，冻结面板与设置弹窗内的 CSS transition、循环动画与 backdrop-filter
+   * 准备 View Transition 的目标伪元素与根节点标记。
+   * - 精准将宿主页壳层命名槽位 view-transition-name 归零，仅在 html 被覆写时补回 root 视口槽位
+   * - Shadow Host[data-gh-vt="1"] 冻结延后至 startViewTransition 回调内与换肤同帧合并，消除旧快照前重算
    * - expand（浅 -> 深）裁剪 ::view-transition-new(root)；shrink（深 -> 浅）裁剪 ::view-transition-old(root)
    */
   private prepareTransitionSnapshotTarget(direction: ThemeTransitionDirection): {
@@ -1726,7 +1738,6 @@ ${cssVars}
     const phase = direction === "shrink" ? "old" : "new"
     this.suppressHostViewTransitionNames()
     document.documentElement.setAttribute(THEME_ROOT_TRANSITION_ATTR, direction)
-    this.setShadowHostsTransitionActive(true)
 
     return {
       pseudoElement: `::view-transition-${phase}(root)`,
@@ -1920,14 +1931,16 @@ ${cssVars}
             transitionMode === "event"
               ? async () => {
                   if (currentTransitionId !== this.transitionId) return
-                  // 在回调内与宿主页主题切换同帧冻结 transition，消除旧快照前的整树 Recalc #1
+                  // 在回调内与宿主页主题切换同帧冻结宿主与 Shadow Host，彻底消除旧快照前的 Recalc #1
                   this.enableHostTransitionFreeze()
+                  this.setShadowHostsTransitionActive(true)
                   void action()
                   await this.waitForHostThemeMode(targetMode, EVENT_THEME_SYNC_TIMEOUT_MS)
                 }
               : () => {
                   if (currentTransitionId !== this.transitionId) return
                   this.enableHostTransitionFreeze()
+                  this.setShadowHostsTransitionActive(true)
                   void action()
                 },
           )
