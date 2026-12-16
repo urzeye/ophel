@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.11][1.3.11] - 2026-12-16
+
 ### ✨ Improvements
 
 - **Long-conversation and streaming performance** — Reduced redundant layout and update work during panel dragging, theme switching, streaming replies, and long-list scrolling, easing frame drops and lag in long ChatGPT and Gemini chats. (#1138)
@@ -1857,6 +1861,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
 [1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8

@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.11][1.3.11] - 2026-12-16
+
 ### ✨ 功能优化
 
 - **长对话与流式回复性能** — 减少面板拖拽、主题切换、流式回复输出与长列表滚动时的重复计算，缓解 ChatGPT 和 Gemini 长对话下的掉帧与卡顿。 (#1138)
@@ -1858,6 +1862,7 @@
 
 ---
 
+[1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
 [1.3.8]: https://github.com/urzeye/ophel/releases/tag/v1.3.8
