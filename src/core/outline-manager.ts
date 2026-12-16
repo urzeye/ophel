@@ -94,10 +94,6 @@ export class OutlineManager {
   private tree: OutlineNode[] = []
   private flatItems: OutlineItem[] = []
   private flatNodes: OutlineNode[] = []
-  private scrollNodes: OutlineNode[] = []
-  private scrollPositions: number[] = []
-  private scrollHeights: number[] = []
-  private scrollPositionsStale: boolean = true
   private lastActiveFlatIndex: number | null = null
   private sources: OutlineSource[] = []
   private activeSourceId: string = "conversation"
@@ -858,10 +854,6 @@ export class OutlineManager {
     this.tree = []
     this.flatItems = []
     this.flatNodes = []
-    this.scrollNodes = []
-    this.scrollPositions = []
-    this.scrollHeights = []
-    this.scrollPositionsStale = true
     this.lastActiveFlatIndex = null
     this.treeKey = ""
     this.preSearchState = null
@@ -896,10 +888,6 @@ export class OutlineManager {
 
   getScrollContainer(): HTMLElement | null {
     return this.siteAdapter.getOutlineScrollContainer(this.activeSourceId)
-  }
-
-  markScrollPositionsStale() {
-    this.scrollPositionsStale = true
   }
 
   isSiteGenerating(): boolean {
@@ -1275,10 +1263,6 @@ export class OutlineManager {
     this.tree = []
     this.flatItems = []
     this.flatNodes = []
-    this.scrollNodes = []
-    this.scrollPositions = []
-    this.scrollHeights = []
-    this.scrollPositionsStale = true
     this.lastActiveFlatIndex = null
     this.treeKey = ""
     this.levelCounts = {}
@@ -1472,10 +1456,7 @@ export class OutlineManager {
         this.tree = []
         this.flatItems = []
         this.flatNodes = []
-        this.scrollNodes = []
-        this.scrollPositions = []
-        this.scrollHeights = []
-        this.scrollPositionsStale = true
+        this.lastActiveFlatIndex = null
         this.treeKey = ""
         this.levelCounts = {}
         this.isAllExpanded = false
@@ -1526,10 +1507,6 @@ export class OutlineManager {
       this.flatNodes = this.flattenTree(this.tree)
       // 不在 refresh() 同步全量调用 getClientRects()，避免击穿 ChatGPT content-visibility: auto；
       // 滚动同步通过 findMountedActiveNode 的局部探测 + O(log N) 二分按需仅测量可视区间节点。
-      this.scrollNodes = []
-      this.scrollPositions = []
-      this.scrollHeights = []
-      this.scrollPositionsStale = true
       if (this.lastActiveFlatIndex !== null && this.flatNodes.length > 0) {
         this.lastActiveFlatIndex = Math.min(this.lastActiveFlatIndex, this.flatNodes.length - 1)
       } else if (this.flatNodes.length === 0) {
@@ -1537,7 +1514,6 @@ export class OutlineManager {
       }
     } else {
       const runtimeDataChanged = this.syncFlatNodeRuntimeData(outlineData)
-      this.scrollPositionsStale = true
       if (runtimeDataChanged) {
         this.notify()
       } else if (sourcesChanged) {
@@ -1692,126 +1668,6 @@ export class OutlineManager {
     }
     traverse(nodes)
     return res
-  }
-
-  // Update cached scroll positions for fast highlight lookup
-  updateScrollPositions() {
-    this.scrollNodes = []
-    this.scrollPositions = []
-    this.scrollHeights = []
-
-    const container = this.getScrollContainer()
-    if (!container || this.flatNodes.length === 0) return
-
-    const isDocumentContainer = this.isDocumentScrollContainer(container)
-    const containerRect = isDocumentContainer ? null : container.getBoundingClientRect()
-    const containerTop = containerRect?.top ?? 0
-    const doc = container.ownerDocument
-    const containerScrollTop = isDocumentContainer
-      ? container.scrollTop ||
-        doc.documentElement.scrollTop ||
-        doc.body.scrollTop ||
-        doc.defaultView?.scrollY ||
-        0
-      : container.scrollTop
-    const entries: Array<{ node: OutlineNode; top: number; height: number; order: number }> = []
-    const measuredElements = new WeakMap<Element, MeasuredOutlineElement | null>()
-    let order = 0
-
-    const pushCachedEntry = (node: OutlineNode): boolean => {
-      const cachedTop = node.scrollTop
-      if (typeof cachedTop !== "number" || Number.isNaN(cachedTop)) {
-        return false
-      }
-
-      const cachedHeight =
-        typeof node.scrollHeight === "number" && !Number.isNaN(node.scrollHeight)
-          ? node.scrollHeight
-          : 0
-
-      entries.push({ node, top: cachedTop, height: cachedHeight, order })
-      order += 1
-      return true
-    }
-
-    const measureElement = (element: Element): MeasuredOutlineElement | null => {
-      const cached = measuredElements.get(element)
-      if (cached !== undefined) return cached
-
-      const clientRects = element.getClientRects()
-      if (clientRects.length === 0) {
-        measuredElements.set(element, null)
-        return null
-      }
-
-      let top = clientRects[0].top
-      let bottom = clientRects[0].bottom
-      for (let i = 1; i < clientRects.length; i += 1) {
-        const rect = clientRects[i]
-        top = Math.min(top, rect.top)
-        bottom = Math.max(bottom, rect.bottom)
-      }
-
-      const measured = {
-        top: top - containerTop + containerScrollTop,
-        height: Math.max(0, bottom - top),
-      }
-      measuredElements.set(element, measured)
-      return measured
-    }
-
-    this.flatNodes.forEach((node) => {
-      if (node.isGhost) return
-
-      // 虚拟列表卸载的节点保留坐标；新 DOM 引用由大纲刷新统一更新。
-      // 在滚动热路径逐项重新查询整页，会把长历史放大成 O(n²) 的扫描。
-      const element = node.element
-
-      if (!element || !element.isConnected) {
-        pushCachedEntry(node)
-        return
-      }
-
-      const measured = measureElement(element)
-      if (!measured) {
-        pushCachedEntry(node)
-        return
-      }
-
-      node.scrollTop = measured.top
-      node.scrollHeight = measured.height
-
-      entries.push({ node, top: measured.top, height: measured.height, order })
-      order += 1
-    })
-
-    if (entries.length === 0) {
-      this.scrollPositionsStale = false
-      return
-    }
-
-    let isSorted = true
-    for (let i = 1; i < entries.length; i += 1) {
-      if (entries[i].top < entries[i - 1].top) {
-        isSorted = false
-        break
-      }
-    }
-
-    if (!isSorted) {
-      entries.sort((a, b) => {
-        if (a.top === b.top) return a.order - b.order
-        return a.top - b.top
-      })
-    }
-
-    entries.forEach((entry) => {
-      this.scrollNodes.push(entry.node)
-      this.scrollPositions.push(entry.top)
-      this.scrollHeights.push(entry.height)
-    })
-
-    this.scrollPositionsStale = false
   }
 
   // State Management
@@ -2169,63 +2025,6 @@ export class OutlineManager {
 
   // Sync Scroll Helper
   // Returns index of the item that should be highlighted
-
-  findVisibleItemIndex(scrollTop: number, viewportHeight: number): number | null {
-    return this.findVisibleItemNode(scrollTop, viewportHeight)?.index ?? null
-  }
-
-  private findVisibleItemNode(scrollTop: number, viewportHeight: number): OutlineNode | null {
-    // Only active when followMode === "current"
-    if (this.settings.followMode !== "current") return null
-
-    if (this.scrollPositionsStale) {
-      this.updateScrollPositions()
-    }
-
-    const count = this.scrollNodes.length
-    if (count === 0) return null
-
-    const top = scrollTop
-    const bottom = scrollTop + viewportHeight
-
-    // Binary search: last item with top <= viewportTop
-    let lo = 0
-    let hi = count - 1
-    let idx = -1
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      if (this.scrollPositions[mid] <= top) {
-        idx = mid
-        lo = mid + 1
-      } else {
-        hi = mid - 1
-      }
-    }
-
-    if (idx >= 0) {
-      const itemTop = this.scrollPositions[idx]
-      const itemHeight = this.scrollHeights[idx] || 0
-      if (itemTop < bottom && (itemHeight === 0 || itemTop + itemHeight > top)) {
-        return this.scrollNodes[idx]
-      }
-      if (idx + 1 < count && this.scrollPositions[idx + 1] < bottom) {
-        return this.scrollNodes[idx + 1]
-      }
-      if (this.shouldKeepPreviousVisibleItem()) {
-        // DeepSeek / Z.ai often have long content gaps between headings.
-        // In that gap, keep the nearest previous heading highlighted instead of dropping to null.
-        return this.scrollNodes[idx]
-      }
-      return null
-    }
-
-    if (this.scrollPositions[0] < bottom) {
-      return this.scrollNodes[0]
-    }
-
-    return null
-  }
-
   findMountedActiveItemIndex(scrollContainer: HTMLElement): number | null {
     return this.findMountedActiveNode(scrollContainer)?.index ?? null
   }

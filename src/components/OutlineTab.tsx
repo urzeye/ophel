@@ -139,7 +139,6 @@ export interface OutlineScrollSyncTimerSlot {
 export interface OutlineScrollSyncObserverOptions {
   isPanelVisible: () => boolean
   isSiteGenerating: () => boolean
-  markScrollPositionsStale: () => void
   onSync: () => void
   ignoredSelector?: string
   sharedTimer?: OutlineScrollSyncTimerSlot
@@ -148,7 +147,7 @@ export interface OutlineScrollSyncObserverOptions {
 /**
  * 构建大纲滚动同步 MutationObserver：
  * 监听 childList / subtree / characterData 以感知纯文本流式撑高带来的坐标漂移，
- * 在后台或面板折叠时仅标脏并早退，前台恢复为 300ms（生成中）/ 120ms（空闲）节流同步。
+ * 在后台或面板折叠时早退，前台恢复为 300ms（生成中）/ 120ms（空闲）节流同步。
  */
 export function createOutlineScrollSyncObserver(
   root: Node,
@@ -157,7 +156,6 @@ export function createOutlineScrollSyncObserver(
   const {
     isPanelVisible,
     isSiteGenerating,
-    markScrollPositionsStale,
     onSync,
     ignoredSelector = ".gh-inline-bookmark",
     sharedTimer,
@@ -166,9 +164,8 @@ export function createOutlineScrollSyncObserver(
   const timerSlot: OutlineScrollSyncTimerSlot = sharedTimer ?? { timer: null }
 
   const observer = new MutationObserver((mutations) => {
-    // 面板折叠在边缘或页面不可见时直接标脏并早退，跳过每批 mutation 的 isIgnoredMutation 遍历
+    // 面板折叠在边缘或页面不可见时直接早退，跳过每批 mutation 的 isIgnoredMutation 遍历
     if (!isPanelVisible() || document.hidden) {
-      markScrollPositionsStale()
       return
     }
     if (timerSlot.timer !== null) return
@@ -181,7 +178,6 @@ export function createOutlineScrollSyncObserver(
       : OUTLINE_SCROLL_SYNC_IDLE_DELAY_MS
     timerSlot.timer = setTimeout(() => {
       timerSlot.timer = null
-      markScrollPositionsStale()
       if (!isPanelVisible() || document.hidden) return
       onSync()
     }, syncDelay)
@@ -1572,7 +1568,6 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
     const mutationObservers = new Map<Node, { disconnect: () => void }>()
 
     const handleResize = () => {
-      manager.markScrollPositionsStale()
       if (!isPanelVisibleRef.current || document.hidden) return
       handleScroll()
     }
@@ -1583,7 +1578,6 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
       const observerHandle = createOutlineScrollSyncObserver(root, {
         isPanelVisible: () => isPanelVisibleRef.current,
         isSiteGenerating: () => manager.isSiteGenerating(),
-        markScrollPositionsStale: () => manager.markScrollPositionsStale(),
         onSync: () => handleScroll(),
         sharedTimer: contentSyncTimerSlot,
       })
@@ -1630,19 +1624,9 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
       })
     }
 
-    let lastScrollHeight = -1
-
     const runScrollSync = () => {
       if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
       if (manager.isOutlineNavigationActive()) return
-
-      // 与 MutationObserver（含前台节流的 characterData 监听）配合：
-      // 若纯文本扩展/思考块撑高/编辑重生成导致容器总高度变化，补充标记位置缓存失效，避免坐标漂移。
-      const nextScrollHeight = scrollContainer.scrollHeight
-      if (lastScrollHeight !== -1 && nextScrollHeight !== lastScrollHeight) {
-        manager.markScrollPositionsStale()
-      }
-      lastScrollHeight = nextScrollHeight
 
       const activeNode = manager.findMountedActiveNode(scrollContainer)
       const idx = activeNode?.index ?? null
@@ -1723,7 +1707,6 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
         attachMutationObservers(container)
         if (typeof ResizeObserver !== "undefined") {
           resizeObserver = new ResizeObserver(() => {
-            manager.markScrollPositionsStale()
             if (!isPanelVisibleRef.current || document.hidden) return
             handleScroll()
           })
