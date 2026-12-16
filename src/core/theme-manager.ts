@@ -17,6 +17,7 @@ import {
 } from "~utils/themes"
 import { OPHEL_PORTAL_SELECTOR } from "~utils/portal"
 import {
+  THEME_ROOT_TRANSITION_ATTR,
   THEME_TRANSITION_ATTR,
   THEME_TRANSITION_END_EVENT,
   clearDeferredThemeTransitionTasks,
@@ -604,7 +605,8 @@ export class ThemeManager {
   /**
    * 注入全局样式到主文档 head
    * 主要是 View Transitions 相关的样式，因为它们必须在 document context 下才生效。
-   * 通过 html[data-gh-vt] 限定在 Ophel 主题过渡期间生效，避免干扰宿主页自身的 View Transitions：
+   * 通过 html[data-gh-vt-root] 限定在 Ophel 主题过渡期间生效，避免干扰宿主页自身的 View Transitions，
+   * 且与 Shadow Host 的 data-gh-vt 隔离，防止 ShadowRoot 内 `:host([data-gh-vt]) *` 触发主文档全树失效：
    * - 冻结宿主页 CSS transition 与暂停背景动画（使用 paused 而非 none，防止重置加载态与保留动效）
    * - 将宿主页子元素 view-transition-name 归零并锁定 html 为唯一 root 视口槽位，
    *   根治 ChatGPT 等站点局部命名槽位导致的动画穿帮，避免超长 body 快照重绘
@@ -618,37 +620,37 @@ export class ThemeManager {
       style.id = "gh-global-styles"
       document.head.appendChild(style)
     }
-    // 仅作用于 html[data-gh-vt] 与 root 伪元素，彻底移除 html[data-gh-vt] * 避免进入/退出各触发一次全树样式失效；
+    // 仅作用于 html[data-gh-vt-root] 与 root 伪元素，避免触发全树样式失效；
     // 宿主 transition 冻结移入 startViewTransition 回调内与主题切换同帧合并，宿主命名槽位按实测节点精确归零。
     style.textContent = `
-      html[data-gh-vt] {
+      html[${THEME_ROOT_TRANSITION_ATTR}] {
         view-transition-name: root !important;
       }
 
-      html[data-gh-vt]::view-transition-group(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-group(root) {
         animation: none;
       }
 
-      html[data-gh-vt]::view-transition-old(root),
-      html[data-gh-vt]::view-transition-new(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-old(root),
+      html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-new(root) {
         animation: none;
         mix-blend-mode: normal;
       }
 
-      html[data-gh-vt="expand"]::view-transition-old(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="expand"]::view-transition-old(root) {
         z-index: 1;
       }
 
-      html[data-gh-vt="expand"]::view-transition-new(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="expand"]::view-transition-new(root) {
         z-index: 2;
         clip-path: circle(0px at 0px 0px);
       }
 
-      html[data-gh-vt="shrink"]::view-transition-new(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="shrink"]::view-transition-new(root) {
         z-index: 1;
       }
 
-      html[data-gh-vt="shrink"]::view-transition-old(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="shrink"]::view-transition-old(root) {
         z-index: 2;
       }
     `
@@ -1608,8 +1610,8 @@ ${cssVars}
     if (!document.head || document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)) return
     const style = document.createElement("style")
     style.id = VT_TRANSITION_FREEZE_STYLE_ID
-    // 动态插入于回调内（避免旧快照前全树 Recalc），同时限定在 html[data-gh-vt] 下确保卸载标记后绝不残留锁死动画
-    style.textContent = `html[${THEME_TRANSITION_ATTR}] *, html[${THEME_TRANSITION_ATTR}] *::before, html[${THEME_TRANSITION_ATTR}] *::after { transition: none !important; animation-play-state: paused !important; }`
+    // 动态插入于回调内（避免旧快照前全树 Recalc），同时限定在 html[data-gh-vt-root] 下确保卸载标记后绝不残留锁死动画
+    style.textContent = `html[${THEME_ROOT_TRANSITION_ATTR}] *, html[${THEME_ROOT_TRANSITION_ATTR}] *::before, html[${THEME_ROOT_TRANSITION_ATTR}] *::after { transition: none !important; animation-play-state: paused !important; }`
     document.head.appendChild(style)
   }
 
@@ -1688,11 +1690,11 @@ ${cssVars}
       this.skipActiveViewTransition()
     }
     this.cancelTransitionAnimations()
-    const hadTransitionAttr = document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
-    document.documentElement.removeAttribute(THEME_TRANSITION_ATTR)
-    // 与移除 data-gh-vt 同帧同步卸载 transition 冻结样式，让 Blink 合并为单次样式回算；
-    // 主题颜色已在 500ms 前的 ViewTransition 回调内提交完毕，此时卸载不会补播过渡动画。
+    // 先卸载冻结样式再移除 data-gh-vt-root，确保移除属性时文档内已不存在关联通配规则；
+    // 主题颜色已在 ViewTransition 回调内提交完毕，此时卸载不会补播过渡动画。
     this.removeHostTransitionFreezeNow()
+    const hadTransitionAttr = document.documentElement.hasAttribute(THEME_ROOT_TRANSITION_ATTR)
+    document.documentElement.removeAttribute(THEME_ROOT_TRANSITION_ATTR)
     this.restoreHostViewTransitionNames()
     this.setShadowHostsTransitionActive(false)
     if (options?.discardDeferredTasks) {
@@ -1723,7 +1725,7 @@ ${cssVars}
   } {
     const phase = direction === "shrink" ? "old" : "new"
     this.suppressHostViewTransitionNames()
-    document.documentElement.setAttribute(THEME_TRANSITION_ATTR, direction)
+    document.documentElement.setAttribute(THEME_ROOT_TRANSITION_ATTR, direction)
     this.setShadowHostsTransitionActive(true)
 
     return {
@@ -1892,7 +1894,7 @@ ${cssVars}
         // 若此前中断了带快照的过渡，进入无快照分支前跳过旧原生过渡并丢弃过期延迟通知
         if (
           this.activeViewTransition ||
-          document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
+          document.documentElement.hasAttribute(THEME_ROOT_TRANSITION_ATTR)
         ) {
           this.cleanupTransitionSnapshotTarget({
             discardDeferredTasks: true,
