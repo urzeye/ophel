@@ -180,9 +180,6 @@ export class ThemeManager {
   private lastCachedThemeCss = "" // 上一次写入 localStorage 预注入缓存的 CSS，避免重复写盘
   private pendingThemeCacheCss: string | null = null // 过渡窗口内延后落盘的缓存 CSS
   private themeCacheFlushHandle: { type: "idle" | "timeout"; id: number } | null = null
-  private deferredHostTasksHandle: { type: "idle" | "timeout"; id: number } | null = null
-  private isFlushingDeferredHostTasks = false
-  private ignoreCookieStoreUntil = 0
   private suppressedViewTransitionElements: Array<{
     element: HTMLElement
     value: string
@@ -1371,7 +1368,6 @@ ${cssVars}
     }
 
     const reconcileObservedTheme = () => {
-      if (this.isFlushingDeferredHostTasks) return
       // 如果是 toggle() 主动触发后的首次恢复，跳过检测以避免覆盖用户意图
       if (this.skipNextDetection) {
         this.skipNextDetection = false
@@ -1462,12 +1458,7 @@ ${cssVars}
     if (!this.cookieStoreListener && themeCookieName && cookieStore) {
       this.observedThemeCookieName = themeCookieName
       this.cookieStoreListener = (event: CookieStoreChangeEventLike) => {
-        if (
-          this.inFlightTargetMode !== null ||
-          this.isTransitioning() ||
-          this.isFlushingDeferredHostTasks ||
-          performance.now() < this.ignoreCookieStoreUntil
-        ) {
+        if (this.inFlightTargetMode !== null || this.isTransitioning()) {
           return
         }
         const matched =
@@ -1613,69 +1604,12 @@ ${cssVars}
     }
   }
 
-  private cancelScheduledDeferredHostTasks() {
-    if (!this.deferredHostTasksHandle) return
-    const handle = this.deferredHostTasksHandle
-    this.deferredHostTasksHandle = null
-    if (handle.type === "idle" && typeof window.cancelIdleCallback === "function") {
-      window.cancelIdleCallback(handle.id)
-    } else if (handle.type === "timeout") {
-      window.clearTimeout(handle.id)
-    }
-  }
-
-  private runDeferredHostTasksSafely() {
-    this.cancelScheduledDeferredHostTasks()
-    const wasObserving = this.hostThemeObserver !== null
-    this.isFlushingDeferredHostTasks = true
-    this.ignoreCookieStoreUntil = performance.now() + 450
-    if (wasObserving) {
-      this.hostThemeObserver?.disconnect()
-    }
-    try {
-      flushDeferredThemeTransitionTasks()
-    } finally {
-      this.isFlushingDeferredHostTasks = false
-      if (wasObserving && this.hostThemeObserver) {
-        if (document.body) {
-          this.hostThemeObserver.observe(document.body, {
-            attributes: true,
-            attributeFilter: ["class", "data-theme", "style"],
-          })
-        }
-        this.hostThemeObserver.observe(document.documentElement, {
-          attributes: true,
-          attributeFilter: HTML_THEME_OBSERVER_ATTRIBUTES,
-        })
-      }
-    }
-  }
-
-  private scheduleDeferredHostTasksFlush() {
-    this.cancelScheduledDeferredHostTasks()
-    if (typeof window.requestIdleCallback === "function") {
-      const id = window.requestIdleCallback(
-        () => {
-          this.deferredHostTasksHandle = null
-          this.runDeferredHostTasksSafely()
-        },
-        { timeout: 150 },
-      )
-      this.deferredHostTasksHandle = { type: "idle", id }
-      return
-    }
-    const id = window.setTimeout(() => {
-      this.deferredHostTasksHandle = null
-      this.runDeferredHostTasksSafely()
-    }, 16)
-    this.deferredHostTasksHandle = { type: "timeout", id }
-  }
-
   private enableHostTransitionFreeze() {
     if (!document.head || document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)) return
     const style = document.createElement("style")
     style.id = VT_TRANSITION_FREEZE_STYLE_ID
-    style.textContent = `*, *::before, *::after { transition: none !important; animation-play-state: paused !important; }`
+    // 动态插入于回调内（避免旧快照前全树 Recalc），同时限定在 html[data-gh-vt] 下确保卸载标记后绝不残留锁死动画
+    style.textContent = `html[${THEME_TRANSITION_ATTR}] *, html[${THEME_TRANSITION_ATTR}] *::before, html[${THEME_TRANSITION_ATTR}] *::after { transition: none !important; animation-play-state: paused !important; }`
     document.head.appendChild(style)
   }
 
@@ -1762,14 +1696,13 @@ ${cssVars}
     this.restoreHostViewTransitionNames()
     this.setShadowHostsTransitionActive(false)
     if (options?.discardDeferredTasks) {
-      // 被中止的过渡不得将其过期中间态通知（StorageEvent 等）或缓存冲刷到宿主页
-      this.cancelScheduledDeferredHostTasks()
+      // 被中止的过渡不得将其过期中间态通知（Cookie / StorageEvent 等）或缓存冲刷到宿主页
       clearDeferredThemeTransitionTasks()
       this.cancelScheduledThemeCacheFlush()
       this.pendingThemeCacheCss = null
     } else {
-      // 宿主后置通知（Cookie / StorageEvent）推迟到空闲窗口，避免阻塞尾帧提交；写入窗口内会屏蔽自触发回写。
-      this.scheduleDeferredHostTasksFlush()
+      // 动画已结束且位于 startThemeMonitoring() 之前：同步落盘 Cookie / StorageEvent，消除恢复监听前后的闪回窗口
+      flushDeferredThemeTransitionTasks()
     }
     if (hadTransitionAttr && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(THEME_TRANSITION_END_EVENT))
@@ -1944,7 +1877,6 @@ ${cssVars}
     this.activeHostModeWaitCancel?.()
     this.activeHostModeWaitCancel = null
     this.cancelTransitionAnimations()
-    this.cancelScheduledDeferredHostTasks()
     const { x, y } = this.getTransitionOrigin(event)
 
     // 暂停 MutationObserver，防止在 View Transition / 异步切换期间触发误判回写
@@ -1985,12 +1917,14 @@ ${cssVars}
           transition = document.startViewTransition(
             transitionMode === "event"
               ? async () => {
+                  if (currentTransitionId !== this.transitionId) return
                   // 在回调内与宿主页主题切换同帧冻结 transition，消除旧快照前的整树 Recalc #1
                   this.enableHostTransitionFreeze()
                   void action()
                   await this.waitForHostThemeMode(targetMode, EVENT_THEME_SYNC_TIMEOUT_MS)
                 }
               : () => {
+                  if (currentTransitionId !== this.transitionId) return
                   this.enableHostTransitionFreeze()
                   void action()
                 },
@@ -2301,7 +2235,6 @@ ${cssVars}
     this.flushPendingModeChange()
     if (!hadInFlightTransition) {
       this.flushPendingThemeCache()
-      this.runDeferredHostTasksSafely()
     }
     this.removeHostTransitionFreezeNow()
     this.cleanupTransitionSnapshotTarget({
