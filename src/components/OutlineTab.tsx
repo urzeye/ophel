@@ -606,6 +606,12 @@ const OutlineNodeView: React.FC<{
 
   // ===== 状态控制：鼠标悬停在操作按钮时不显示主 Tooltip =====
   const [isHoveringAction, setIsHoveringAction] = useState(false)
+  const handleItemRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setItemRef(node.index, el)
+    },
+    [setItemRef, node.index],
+  )
 
   // ===== CSS 类名 =====
   const itemClassName = [
@@ -680,7 +686,7 @@ const OutlineNodeView: React.FC<{
         aria-setsize={setSize}
         data-index={node.index}
         data-level={node.relativeLevel}
-        ref={(el) => setItemRef(node.index, el)}
+        ref={handleItemRef}
         onClick={() => onClick(node)}
         onFocus={() => onFocusNode(node.index)}
         onKeyDown={(e) => {
@@ -1542,11 +1548,12 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
   // Scroll sync highlight (data-driven)
   // Falls back to nearest visible ancestor when the target is hidden
+  const hasOutlineItems = tree.length > 0
   useEffect(() => {
     const followMode = settings?.features?.outline?.followMode || "current"
     // 大纲为空（新对话页、非对话页）时没有可高亮的条目，不轮询查找滚动容器；
-    // 有条目后 tree.length 变化会重新进入这里绑定监听
-    if (followMode !== "current" || tree.length === 0) {
+    // 仅在空/非空状态切换（hasOutlineItems）时重建监听，避免流式期每新增标题就拆装全部 Observer/scroll 监听
+    if (followMode !== "current" || !hasOutlineItems) {
       updateActiveIndex(null)
       updateVisibleHighlightIndex(null)
       return
@@ -1763,7 +1770,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     }
   }, [
     manager,
-    tree.length,
+    hasOutlineItems,
     navigationScopeKey,
     settings?.features?.outline?.followMode,
     isCurrentVisibilityNode,

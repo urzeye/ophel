@@ -98,6 +98,7 @@ export class OutlineManager {
   private scrollPositions: number[] = []
   private scrollHeights: number[] = []
   private scrollPositionsStale: boolean = true
+  private lastActiveFlatIndex: number | null = null
   private sources: OutlineSource[] = []
   private activeSourceId: string = "conversation"
   private previousSessionId: string
@@ -855,6 +856,7 @@ export class OutlineManager {
     this.scrollPositions = []
     this.scrollHeights = []
     this.scrollPositionsStale = true
+    this.lastActiveFlatIndex = null
     this.treeKey = ""
     this.preSearchState = null
     this.preSearchExpandLevel = null
@@ -1271,6 +1273,7 @@ export class OutlineManager {
     this.scrollPositions = []
     this.scrollHeights = []
     this.scrollPositionsStale = true
+    this.lastActiveFlatIndex = null
     this.treeKey = ""
     this.levelCounts = {}
     this.isAllExpanded = false
@@ -1515,7 +1518,17 @@ export class OutlineManager {
       // 保存扁平化数据供 InlineBookmarkManager 使用
       this.flatItems = outlineData
       this.flatNodes = this.flattenTree(this.tree)
-      this.updateScrollPositions()
+      // 不在 refresh() 同步全量调用 getClientRects()，避免击穿 ChatGPT content-visibility: auto；
+      // 滚动同步通过 findMountedActiveNode 的局部探测 + O(log N) 二分按需仅测量可视区间节点。
+      this.scrollNodes = []
+      this.scrollPositions = []
+      this.scrollHeights = []
+      this.scrollPositionsStale = true
+      if (this.lastActiveFlatIndex !== null && this.flatNodes.length > 0) {
+        this.lastActiveFlatIndex = Math.min(this.lastActiveFlatIndex, this.flatNodes.length - 1)
+      } else if (this.flatNodes.length === 0) {
+        this.lastActiveFlatIndex = null
+      }
     } else {
       const runtimeDataChanged = this.syncFlatNodeRuntimeData(outlineData)
       this.scrollPositionsStale = true
@@ -2406,7 +2419,8 @@ export class OutlineManager {
 
   findMountedActiveNode(scrollContainer: HTMLElement): OutlineNode | null {
     if (this.settings.followMode !== "current") return null
-    if (this.flatNodes.length === 0) return null
+    const totalNodes = this.flatNodes.length
+    if (totalNodes === 0) return null
     if (this.usesVirtualOutlineFill()) {
       return this.findLiveVirtualActiveNode(scrollContainer)
     }
@@ -2422,37 +2436,21 @@ export class OutlineManager {
     const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
     if (viewportScrollTop === null) return null
 
-    if (this.scrollPositionsStale) {
-      this.updateScrollPositions()
-    }
-
     const anchorY = viewportRect.top + Math.min(Math.max(viewportRect.height * 0.25, 48), 160)
     const anchorScrollTop = viewportScrollTop + (anchorY - viewportRect.top)
-    const latestCachedUserQuery = this.findLatestCachedUserQueryBefore(anchorScrollTop)
-    const candidateNodes = this.collectActiveCandidateNodes(
-      anchorScrollTop,
-      viewportScrollTop,
-      viewportRect.height,
-      latestCachedUserQuery,
-    )
-    // 有原生导航激活项时，把它所在的整个问题区间加入候选：区间标题可能全部
-    // 离屏且 scrollPositions 过期，仅靠锚点附近的窗口会漏掉它们
-    if (nativeActiveNode) {
-      const candidateSet = new Set(candidateNodes)
-      for (let i = nativeActiveNode.index; i < nativeSectionEnd; i += 1) {
-        const node = this.flatNodes[i]
-        if (node && !node.isGhost && !candidateSet.has(node)) {
-          candidateSet.add(node)
-          candidateNodes.push(node)
-        }
-      }
-    }
-    const mountedHeadings: MeasuredOutlineNode[] = []
-    const mountedUserQueries: MeasuredOutlineNode[] = []
+
+    const measuredElements = new WeakMap<Element, MeasuredOutlineElement | null>()
+    const measuredByIndex = new Map<number, MeasuredOutlineNode | null>()
 
     const measureElement = (element: Element): MeasuredOutlineElement | null => {
+      const cached = measuredElements.get(element)
+      if (cached !== undefined) return cached
+
       const clientRects = element.getClientRects()
-      if (clientRects.length === 0) return null
+      if (clientRects.length === 0) {
+        measuredElements.set(element, null)
+        return null
+      }
 
       let top = clientRects[0].top
       let bottom = clientRects[0].bottom
@@ -2462,11 +2460,21 @@ export class OutlineManager {
         bottom = Math.max(bottom, rect.bottom)
       }
 
-      return { top, height: Math.max(0, bottom - top) }
+      const measured = { top, height: Math.max(0, bottom - top) }
+      measuredElements.set(element, measured)
+      return measured
     }
 
-    const measureNode = (node: OutlineNode): MeasuredOutlineNode | null => {
-      if (node.isGhost) return null
+    const measureFlatIndex = (index: number): MeasuredOutlineNode | null => {
+      if (index < 0 || index >= totalNodes) return null
+      const cached = measuredByIndex.get(index)
+      if (cached !== undefined) return cached
+
+      const node = this.flatNodes[index]
+      if (!node || node.isGhost) {
+        measuredByIndex.set(index, null)
+        return null
+      }
 
       const element = node.element
       if (element?.isConnected) {
@@ -2474,37 +2482,274 @@ export class OutlineManager {
         if (measured) {
           node.scrollTop = viewportScrollTop + (measured.top - viewportRect.top)
           node.scrollHeight = measured.height
-          return { node, ...measured }
+          const result = { node, ...measured }
+          measuredByIndex.set(index, result)
+          return result
         }
       }
 
       const cachedTop = node.scrollTop
-      if (typeof cachedTop !== "number" || Number.isNaN(cachedTop)) return null
+      if (typeof cachedTop === "number" && !Number.isNaN(cachedTop)) {
+        const cachedHeight =
+          typeof node.scrollHeight === "number" && !Number.isNaN(node.scrollHeight)
+            ? node.scrollHeight
+            : 0
+        const result = {
+          node,
+          top: cachedTop - viewportScrollTop + viewportRect.top,
+          height: cachedHeight,
+        }
+        measuredByIndex.set(index, result)
+        return result
+      }
 
-      const cachedHeight =
-        typeof node.scrollHeight === "number" && !Number.isNaN(node.scrollHeight)
-          ? node.scrollHeight
-          : 0
+      measuredByIndex.set(index, null)
+      return null
+    }
 
-      return {
-        node,
-        top: cachedTop - viewportScrollTop + viewportRect.top,
-        height: cachedHeight,
+    // 原生导航（如 ChatGPT 右侧 TOC）已给出当前问题：仅测量该问题区间内的标题，
+    // 完全不触碰其余离屏轮次（保护 ChatGPT content-visibility: auto）
+    if (nativeActiveNode) {
+      const sectionHeadings: MeasuredOutlineNode[] = []
+      for (let i = nativeActiveNode.index + 1; i < nativeSectionEnd; i += 1) {
+        const measured = measureFlatIndex(i)
+        if (measured && !measured.node.isUserQuery) {
+          sectionHeadings.push(measured)
+        }
+      }
+      const sectionHeading = this.findActiveHeadingInUserQuerySection(
+        nativeActiveNode,
+        nativeSectionEnd,
+        sectionHeadings,
+        anchorY,
+      )
+      const resolved = sectionHeading ?? nativeActiveNode
+      this.lastActiveFlatIndex = resolved.index
+      return resolved
+    }
+
+    // 在有序 flatNodes 上通过“上一次激活位置局部探针 + O(log N) 懒二分”定位 anchorY 边界，
+    // 替代全量 updateScrollPositions()，避免强制布局屏外 content-visibility: auto 子树。
+    const binarySearchAnchor = (loStart: number, hiStart: number, initialBest: number): number => {
+      let lo = loStart
+      let hi = hiStart
+      let best = initialBest
+
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1
+        let probe = -1
+        let probeMeasured = measureFlatIndex(mid)
+        if (probeMeasured) {
+          probe = mid
+        } else {
+          let left = mid - 1
+          let right = mid + 1
+          while (left >= lo || right <= hi) {
+            if (left >= lo) {
+              const leftMeasured = measureFlatIndex(left)
+              if (leftMeasured) {
+                probe = left
+                probeMeasured = leftMeasured
+                break
+              }
+              left -= 1
+            }
+            if (right <= hi) {
+              const rightMeasured = measureFlatIndex(right)
+              if (rightMeasured) {
+                probe = right
+                probeMeasured = rightMeasured
+                break
+              }
+              right += 1
+            }
+          }
+        }
+
+        if (!probeMeasured || probe < 0) break
+
+        if (probeMeasured.top <= anchorY) {
+          best = Math.max(best, probe)
+          lo = Math.max(probe, mid) + 1
+        } else {
+          hi = Math.min(probe, mid) - 1
+        }
+      }
+
+      return best
+    }
+
+    const resolveAnchorIndex = (): number => {
+      const scrollHeight = scrollContainer.scrollHeight
+      let hint =
+        this.lastActiveFlatIndex !== null
+          ? Math.min(Math.max(0, this.lastActiveFlatIndex), totalNodes - 1)
+          : -1
+      if (hint < 0) {
+        if (scrollHeight > 0 && viewportScrollTop + viewportRect.height >= scrollHeight - 200) {
+          hint = totalNodes - 1
+        } else if (viewportScrollTop <= 200) {
+          hint = 0
+        } else if (scrollHeight > 0) {
+          hint = Math.min(
+            totalNodes - 1,
+            Math.max(0, Math.round((anchorScrollTop / scrollHeight) * (totalNodes - 1))),
+          )
+        } else {
+          hint = 0
+        }
+      }
+
+      // 在 hint 附近 ±2 找一个可测探针：正常滚动 / 流式尾部 2~4 次测量即命中 O(1)
+      let pivot = -1
+      let pivotMeasured = measureFlatIndex(hint)
+      if (pivotMeasured) {
+        pivot = hint
+      } else {
+        for (let offset = 1; offset <= 2; offset += 1) {
+          const prevIdx = hint - offset
+          if (prevIdx >= 0) {
+            const m = measureFlatIndex(prevIdx)
+            if (m) {
+              pivot = prevIdx
+              pivotMeasured = m
+              break
+            }
+          }
+          const nextIdx = hint + offset
+          if (nextIdx < totalNodes) {
+            const m = measureFlatIndex(nextIdx)
+            if (m) {
+              pivot = nextIdx
+              pivotMeasured = m
+              break
+            }
+          }
+        }
+      }
+
+      if (!pivotMeasured || pivot < 0) {
+        return binarySearchAnchor(0, totalNodes - 1, -1)
+      }
+
+      const LOCAL_PROBE_STEPS = 4
+      if (pivotMeasured.top <= anchorY) {
+        let best = pivot
+        let steps = 0
+        for (let i = pivot + 1; i < totalNodes && steps < LOCAL_PROBE_STEPS; i += 1) {
+          const nextMeasured = measureFlatIndex(i)
+          if (!nextMeasured) continue
+          steps += 1
+          if (nextMeasured.top > anchorY) {
+            return best
+          }
+          best = i
+        }
+        return binarySearchAnchor(best + 1, totalNodes - 1, best)
+      }
+
+      let upperBound = pivot
+      let steps = 0
+      for (let i = pivot - 1; i >= 0 && steps < LOCAL_PROBE_STEPS; i -= 1) {
+        const prevMeasured = measureFlatIndex(i)
+        if (!prevMeasured) continue
+        steps += 1
+        if (prevMeasured.top <= anchorY) {
+          return i
+        }
+        upperBound = i
+      }
+      return binarySearchAnchor(0, upperBound - 1, -1)
+    }
+
+    const anchorFlatIndex = resolveAnchorIndex()
+    const collected = new Map<number, MeasuredOutlineNode>()
+    const addMeasured = (index: number): MeasuredOutlineNode | null => {
+      const existing = collected.get(index)
+      if (existing) return existing
+      const measured = measureFlatIndex(index)
+      if (measured) {
+        collected.set(index, measured)
+      }
+      return measured
+    }
+
+    const MAX_LOCAL_EXPANSION = 24
+    // 向视口上方局部扩展（仅覆盖可视区间及紧邻上下文）
+    let aboveViewportCount = 0
+    let backwardMeasured = 0
+    for (let i = anchorFlatIndex; i >= 0 && backwardMeasured < MAX_LOCAL_EXPANSION; i -= 1) {
+      const measured = addMeasured(i)
+      if (!measured) continue
+      backwardMeasured += 1
+      if (measured.top + measured.height < viewportRect.top) {
+        aboveViewportCount += 1
+        if (aboveViewportCount >= 2) break
       }
     }
 
-    for (const node of candidateNodes) {
-      const measured = measureNode(node)
+    // 向视口下方局部扩展
+    let belowViewportCount = 0
+    let forwardMeasured = 0
+    for (
+      let i = Math.max(0, anchorFlatIndex + 1);
+      i < totalNodes && forwardMeasured < MAX_LOCAL_EXPANSION;
+      i += 1
+    ) {
+      const measured = addMeasured(i)
       if (!measured) continue
+      forwardMeasured += 1
+      if (measured.top >= viewportRect.bottom) {
+        belowViewportCount += 1
+        if (belowViewportCount >= 2) break
+      }
+    }
 
-      if (node.isUserQuery) {
+    // 纯内存回溯锚点前最近一条用户提问（不触发任何 DOM 测量），仅测量该提问及其首个子标题
+    let latestUserQueryNode: OutlineNode | null = null
+    for (let i = anchorFlatIndex; i >= 0; i -= 1) {
+      const candidate = this.flatNodes[i]
+      if (candidate && !candidate.isGhost && candidate.isUserQuery) {
+        latestUserQueryNode = candidate
+        break
+      }
+    }
+    if (latestUserQueryNode) {
+      addMeasured(latestUserQueryNode.index)
+      const firstHeading = this.findFirstHeadingInUserQuerySection(latestUserQueryNode)
+      if (firstHeading) {
+        addMeasured(firstHeading.index)
+      }
+    }
+
+    const mountedHeadings: MeasuredOutlineNode[] = []
+    const mountedUserQueries: MeasuredOutlineNode[] = []
+    for (const measured of collected.values()) {
+      if (measured.node.isUserQuery) {
         mountedUserQueries.push(measured)
       } else {
         mountedHeadings.push(measured)
       }
     }
 
-    const cachedVisibleNode = this.findCachedActiveNode(scrollContainer, viewportRect)
+    // DeepSeek / Z.ai 长段落间隙保底：仅当局部窗口内尚无锚点上方标题时，纯内存回溯 1 条最近标题
+    let fallbackPreviousHeading: OutlineNode | null = null
+    if (this.shouldKeepPreviousVisibleItem()) {
+      const hasHeadingAboveAnchor = mountedHeadings.some((h) => h.top <= anchorY)
+      if (!hasHeadingAboveAnchor && anchorFlatIndex >= 0) {
+        for (let i = anchorFlatIndex; i >= 0; i -= 1) {
+          const candidate = this.flatNodes[i]
+          if (candidate && !candidate.isGhost && !candidate.isUserQuery) {
+            const measured = addMeasured(i)
+            if (measured && measured.top <= anchorY) {
+              mountedHeadings.push(measured)
+              fallbackPreviousHeading = candidate
+            }
+            break
+          }
+        }
+      }
+    }
 
     let latestUserQueryBeforeAnchor: MeasuredOutlineNode | null = null
     let activeUserQuery: MeasuredOutlineNode | null = null
@@ -2524,20 +2769,15 @@ export class OutlineManager {
       }
     }
 
-    // 原生导航（如 ChatGPT 右侧 TOC）已给出当前问题：只用来锁定问题区间，
-    // 区间内仍按滚动位置高亮锚线上方最深的标题，而不是直接高亮用户问题本身
-    if (nativeActiveNode) {
-      const sectionHeading = this.findActiveHeadingInUserQuerySection(
-        nativeActiveNode,
-        nativeSectionEnd,
-        mountedHeadings,
-        anchorY,
-      )
-      return sectionHeading ?? nativeActiveNode
+    const finalize = (node: OutlineNode | null): OutlineNode | null => {
+      if (node) {
+        this.lastActiveFlatIndex = node.index
+      }
+      return node
     }
 
     if (activeUserQuery) {
-      return activeUserQuery.node
+      return finalize(activeUserQuery.node)
     }
 
     let activeHeading: MeasuredOutlineNode | null = null
@@ -2559,18 +2799,18 @@ export class OutlineManager {
       latestUserQueryBeforeAnchor &&
       (!activeHeading || activeHeading.top < latestUserQueryBeforeAnchor.top)
     if (crossedUserQueryBoundary) {
-      return (
+      return finalize(
         this.findFirstHeadingInUserQuerySection(latestUserQueryBeforeAnchor.node) ??
-        nextVisibleHeading?.node ??
-        latestUserQueryBeforeAnchor.node
+          nextVisibleHeading?.node ??
+          latestUserQueryBeforeAnchor.node,
       )
     }
 
     if (activeHeading) {
-      return activeHeading.node
+      return finalize(activeHeading.node)
     }
 
-    return nextVisibleHeading?.node ?? cachedVisibleNode
+    return finalize(nextVisibleHeading?.node ?? fallbackPreviousHeading)
   }
 
   /** 站点原生导航（如 ChatGPT 右侧 TOC）报出的当前激活大纲节点 */
@@ -2610,69 +2850,6 @@ export class OutlineManager {
     return active?.node ?? null
   }
 
-  private collectActiveCandidateNodes(
-    anchorScrollTop: number,
-    viewportScrollTop: number,
-    viewportHeight: number,
-    latestUserQuery: OutlineNode | null,
-  ): OutlineNode[] {
-    const candidates = new Set<OutlineNode>()
-    const addNode = (node: OutlineNode | null | undefined) => {
-      if (node && !node.isGhost) {
-        candidates.add(node)
-      }
-    }
-    const addRange = (center: number, radius: number) => {
-      if (center < 0) return
-
-      const start = Math.max(0, center - radius)
-      const end = Math.min(this.scrollNodes.length - 1, center + radius)
-      for (let i = start; i <= end; i += 1) {
-        addNode(this.scrollNodes[i])
-      }
-    }
-
-    const anchorIndex = this.findScrollNodeIndexAtOrBefore(anchorScrollTop)
-    addRange(anchorIndex, 12)
-    addRange(this.findScrollNodeIndexAtOrBefore(viewportScrollTop), 6)
-    addRange(this.findScrollNodeIndexAtOrBefore(viewportScrollTop + viewportHeight), 6)
-
-    if (latestUserQuery) {
-      addNode(latestUserQuery)
-      addNode(this.findFirstHeadingInUserQuerySection(latestUserQuery))
-    }
-
-    return Array.from(candidates)
-  }
-
-  private findScrollNodeIndexAtOrBefore(scrollTop: number): number {
-    let lo = 0
-    let hi = this.scrollPositions.length - 1
-    let idx = -1
-
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1
-      if (this.scrollPositions[mid] <= scrollTop) {
-        idx = mid
-        lo = mid + 1
-      } else {
-        hi = mid - 1
-      }
-    }
-
-    return idx
-  }
-
-  private findLatestCachedUserQueryBefore(scrollTop: number): OutlineNode | null {
-    const startIndex = this.findScrollNodeIndexAtOrBefore(scrollTop)
-    for (let i = startIndex; i >= 0; i -= 1) {
-      const node = this.scrollNodes[i]
-      if (node?.isUserQuery) return node
-    }
-
-    return null
-  }
-
   private findFirstHeadingInUserQuerySection(userQueryNode: OutlineNode): OutlineNode | null {
     const stack = [...userQueryNode.children]
     while (stack.length > 0) {
@@ -2683,22 +2860,6 @@ export class OutlineManager {
     }
 
     return null
-  }
-
-  private findCachedActiveNode(
-    scrollContainer: HTMLElement,
-    viewportRect: ScrollViewportRect,
-  ): OutlineNode | null {
-    if (!this.shouldKeepPreviousVisibleItem()) return null
-    if (this.scrollPositionsStale) return null
-
-    const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
-    if (viewportScrollTop === null) return null
-
-    const cachedNode = this.findVisibleItemNode(viewportScrollTop, viewportRect.height)
-    if (!cachedNode || cachedNode.isUserQuery) return null
-
-    return cachedNode
   }
 
   private getViewportScrollTop(
