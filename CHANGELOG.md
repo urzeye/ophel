@@ -11,7 +11,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ### ✨ Improvements
 
-- **Long-conversation and streaming performance** — Reduced redundant layout and update work during panel dragging, theme switching, streaming replies, and long-list scrolling, easing frame drops and lag in long ChatGPT and Gemini chats.
+- **Long-conversation and streaming performance** — Reduced redundant layout and update work during panel dragging, theme switching, streaming replies, and long-list scrolling, easing frame drops and lag in long ChatGPT and Gemini chats. (#1138)
 
 ### 🐛 Bug Fixes
 
