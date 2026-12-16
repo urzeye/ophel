@@ -142,6 +142,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({
   const overlay = (
     <div
       className={`gh-loading-mask ${isExportTone ? "gh-loading-mask--export" : ""}`}
+      data-ophel-portal="true"
       style={maskStyle}
       role="status"
       aria-live="polite"

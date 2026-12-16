@@ -460,6 +460,7 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
   return createPortal(
     <div
       className="prompt-modal gh-interactive"
+      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       style={{
         position: "fixed",
@@ -661,6 +662,7 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
                   ref={platformPickerPanelRef}
                   id="gh-prompt-platform-picker-panel"
                   className="gh-prompt-platform-picker-panel gh-interactive"
+                  data-ophel-portal="true"
                   {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
                   {...OPHEL_ESCAPE_LAYER_PROPS}
                   role="group"

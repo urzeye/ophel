@@ -236,6 +236,7 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({ children, onClose 
   const dialogContent = (
     <div
       className="conversations-dialog-overlay"
+      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       onClick={onClose}>
       <div className="conversations-dialog" onClick={(e) => e.stopPropagation()}>

@@ -2944,6 +2944,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         <style>{CATEGORY_MODAL_PORTAL_STYLES}</style>
         <div
           className="prompt-modal gh-interactive"
+          data-ophel-portal="true"
           {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
           style={{
             position: "fixed",
@@ -3798,6 +3799,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         createPortal(
           <div
             className="prompt-modal gh-interactive"
+            data-ophel-portal="true"
             {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
             style={{
               position: "fixed",

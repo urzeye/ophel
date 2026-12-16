@@ -2348,6 +2348,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
     const host = document.createElement("div")
     host.id = ZEN_MODE_EXIT_HOST_ID
+    host.dataset.ophelPortal = "true"
     // 使用 shadowRoot 内部样式控制，以便媒体查询可以完美覆盖
     host.style.cssText = ["position: fixed", "z-index: 2147483647", "pointer-events: auto"].join(
       ";",

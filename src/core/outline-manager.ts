@@ -12,6 +12,7 @@ import {
   EVENT_OUTLINE_JUMP_COMPLETED,
 } from "~utils/messaging"
 import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
+import { isThemeTransitionActive } from "~utils/theme-transition"
 import {
   estimateGroupedVirtualTops,
   type VirtualOutlineSlot,
@@ -591,7 +592,7 @@ export class OutlineManager {
     }
 
     this.periodicOutlineRefreshTimer = setInterval(() => {
-      if (!this.shouldEnablePeriodicOutlineRefreshFallback()) return
+      if (isThemeTransitionActive() || !this.shouldEnablePeriodicOutlineRefreshFallback()) return
       this.refresh()
     }, this.getOutlineUpdateIntervalMs())
   }
@@ -659,6 +660,10 @@ export class OutlineManager {
     if (this.updateDebounceTimer) {
       clearTimeout(this.updateDebounceTimer)
       this.updateDebounceTimer = null
+    }
+    if (isThemeTransitionActive()) {
+      this.triggerAutoUpdate()
+      return
     }
 
     // 检测生成状态变化

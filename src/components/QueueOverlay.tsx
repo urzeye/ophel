@@ -898,6 +898,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
         triggerStyle={capsuleStyle}>
         <div
           className="gh-queue-capsule gh-interactive"
+          data-ophel-portal="true"
           role="button"
           tabIndex={0}
           aria-label={capsuleLabel}
@@ -922,7 +923,11 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   return (
     <>
       {createPortal(
-        <div className="gh-queue-panel gh-interactive" style={panelStyle} ref={panelRef}>
+        <div
+          className="gh-queue-panel gh-interactive"
+          data-ophel-portal="true"
+          style={panelStyle}
+          ref={panelRef}>
           {/* 头部 */}
           <div className="gh-queue-header">
             <div className="gh-queue-header-title">

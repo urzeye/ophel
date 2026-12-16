@@ -33,6 +33,7 @@ import {
   type BranchMergeEntry,
 } from "~utils/outline-api-source"
 import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 import { hashTextForCache } from "~utils/text-hash"
 import type {
   VirtualOutlinePositionSnapshot,
@@ -7103,8 +7104,10 @@ export class ChatGPTAdapter extends SiteAdapter {
       const resolvedMode: "light" | "dark" =
         targetMode === "system" ? this.resolveSystemThemeMode() : targetMode
 
-      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（"system" / "dark" / "light"）
-      this.writeThemeCookie(targetMode)
+      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（过渡窗口内延后至动画结束后再同步写 Cookie IPC）
+      runAfterThemeTransition(() => {
+        this.writeThemeCookie(targetMode)
+      }, "cookie:codex_appearance_theme")
 
       // 2. 即时视觉变化
       applyChatGPTThemeMode(resolvedMode)

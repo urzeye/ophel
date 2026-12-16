@@ -1,3 +1,5 @@
+import { isThemeTransitionActive } from "~utils/theme-transition"
+
 export const getChatgptNativeThemeCss = (): string => `
 /* =============================================
  * ChatGPT 站点原生主题适配器 (ChatGPT Theme Adapter)
@@ -88,9 +90,10 @@ html[data-theme="light"] .messaging-root {
   color-scheme: light;
 }
 /* ChatGPT Dots (/dots/*) 由 React 将初始主题的 RGB 色值写死在 .messaging-root 与外层包裹节点的
- * 内联 style 中；即时切换主题时用 !important 重新绑定到 App-Shell 实时主题变量，避免白底黑字与半切换撕裂。 */
+ * 内联 style 中；即时切换主题时通过 .gh-chatgpt-dots-theme-scope 精准重绑到 App-Shell 实时变量，
+ * 避免 [style*="--color-background-primary"] 在常规 ChatGPT 长对话上触发全树属性子串扫描。 */
 html[data-theme="dark"] .messaging-root,
-html[data-theme="dark"] main[data-app-shell-main-surface] [style*="--color-background-primary"] {
+html[data-theme="dark"] .gh-chatgpt-dots-theme-scope {
   --color-background-primary: var(--color-surface, #181818) !important;
   --color-background-secondary: var(--app-color-background-elevated-primary, #212121) !important;
   --color-background-tertiary: var(--app-color-background-surface-under, #131313) !important;
@@ -125,7 +128,7 @@ html[data-theme="dark"] main[data-app-shell-main-surface] [style*="--color-backg
   --shadow-lg: rgba(0, 0, 0, 0.45) 0px 4px 8px -2px !important;
 }
 html[data-theme="light"] .messaging-root,
-html[data-theme="light"] main[data-app-shell-main-surface] [style*="--color-background-primary"] {
+html[data-theme="light"] .gh-chatgpt-dots-theme-scope {
   --color-background-primary: var(--color-surface, #fcfcfc) !important;
   --color-background-secondary: var(--app-color-background-elevated-primary, #ffffff) !important;
   --color-background-tertiary: var(--app-color-background-surface-under, #fcfcfc) !important;
@@ -165,9 +168,45 @@ export const chatgptThemeToggleCss = /*#__PURE__*/ getChatgptThemeToggleCss()
 
 const CHATGPT_NESTED_THEME_SELECTOR = '[data-theme="light"], [data-theme="dark"]'
 const OPHEL_OWNED_THEME_SELECTOR = ".gh-usage-monitor-root, .gh-export-document"
+const CHATGPT_DOTS_THEME_SCOPE_CLASS = "gh-chatgpt-dots-theme-scope"
 
 let nestedThemeObserver: MutationObserver | null = null
 let observedNestedThemeBody: Element | null = null
+let chatGPTThemeToggled = false
+let lastSyncedNestedThemeMode: "light" | "dark" | null = null
+
+const isChatGPTAppShellDocument = (): boolean => {
+  const root = document.documentElement
+  return (
+    root.hasAttribute("data-theme") ||
+    root.hasAttribute("data-appearance-mode") ||
+    root.hasAttribute("data-appearance-theme")
+  )
+}
+
+const syncChatGPTDotsThemeScope = (): void => {
+  const messagingRoot = document.querySelector(".messaging-root")
+  if (!messagingRoot) return
+  const surface = messagingRoot.closest("main[data-app-shell-main-surface]")
+  let cursor = messagingRoot.parentElement
+  while (cursor && cursor !== surface && cursor !== document.body) {
+    if (cursor.style.getPropertyValue("--color-background-primary")) {
+      cursor.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+    }
+    cursor = cursor.parentElement
+  }
+  if (
+    surface instanceof HTMLElement &&
+    surface.style.getPropertyValue("--color-background-primary")
+  ) {
+    surface.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+  }
+  for (const el of Array.from(
+    messagingRoot.querySelectorAll('[style*="--color-background-primary"]'),
+  )) {
+    el.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+  }
+}
 
 const isChatGPTNestedThemeElement = (el: Element): boolean => {
   // 跳过自定义元素（plasmo-csui 及其他扩展宿主）与 Ophel 自身 DOM
@@ -256,18 +295,9 @@ export const disconnectChatGPTNestedThemeObserver = (): void => {
   observedNestedThemeBody = null
 }
 
-/** 若本页曾由 Ophel 注入过主题开关补丁（如从隐藏路径恢复），重新对齐内层节点并恢复监听。 */
-export const resumeChatGPTNestedThemeObserver = (): void => {
-  if (typeof document === "undefined" || !document.body) return
-  if (!document.getElementById(CHATGPT_THEME_TOGGLE_STYLE_ID)) return
-  const rootMode = document.documentElement.getAttribute("data-theme")
-  if (rootMode !== "light" && rootMode !== "dark") return
-  syncNestedThemeSubtree(document.body, rootMode)
-  ensureChatGPTNestedThemeObserver()
-}
-
-/** 幂等注入主题开关补丁样式。 */
-const ensureChatGPTThemeToggleStyle = (): void => {
+/** 幂等预注入主题开关补丁样式，避免首次点击切主题时在 ViewTransition 回调内同步解析插表。 */
+export const ensureChatGPTThemeToggleStyle = (): void => {
+  if (typeof document === "undefined" || !document.head) return
   if (document.getElementById(CHATGPT_THEME_TOGGLE_STYLE_ID)) return
   const style = document.createElement("style")
   style.id = CHATGPT_THEME_TOGGLE_STYLE_ID
@@ -275,22 +305,41 @@ const ensureChatGPTThemeToggleStyle = (): void => {
   document.head.appendChild(style)
 }
 
+/** 若本页曾由 Ophel 切换过主题，恢复内层节点监听并仅在模式漂移时对齐子树，消除尾帧重复全树扫描。 */
+export const resumeChatGPTNestedThemeObserver = (): void => {
+  if (typeof document === "undefined" || !document.body) return
+  if (isChatGPTAppShellDocument()) {
+    ensureChatGPTThemeToggleStyle()
+  }
+  if (!chatGPTThemeToggled) return
+  const rootMode = document.documentElement.getAttribute("data-theme")
+  if (rootMode !== "light" && rootMode !== "dark") return
+  if (lastSyncedNestedThemeMode !== rootMode) {
+    syncNestedThemeSubtree(document.body, rootMode)
+    lastSyncedNestedThemeMode = rootMode
+  }
+  ensureChatGPTNestedThemeObserver()
+}
+
 /** 手动切换与跟随系统共用同一条宿主页主题更新路径。 */
 export const applyChatGPTThemeMode = (mode: "light" | "dark"): void => {
   const root = document.documentElement
   const appearanceAttributes = ["data-appearance-mode", "data-appearance-theme"]
-  if (
-    root.hasAttribute("data-theme") ||
-    appearanceAttributes.some((key) => root.hasAttribute(key))
-  ) {
+  if (isChatGPTAppShellDocument()) {
+    chatGPTThemeToggled = true
     ensureChatGPTThemeToggleStyle()
+    syncChatGPTDotsThemeScope()
     root.setAttribute("data-theme", mode)
     for (const attribute of appearanceAttributes) {
       if (root.hasAttribute(attribute)) root.setAttribute(attribute, mode)
     }
     if (document.body) {
       syncNestedThemeSubtree(document.body, mode)
-      ensureChatGPTNestedThemeObserver()
+      lastSyncedNestedThemeMode = mode
+      // 主题过渡窗口内延后重挂 nestedThemeObserver 至尾帧 startThemeMonitoring，避免动画期监听扰动
+      if (!isThemeTransitionActive()) {
+        ensureChatGPTNestedThemeObserver()
+      }
     }
   }
 

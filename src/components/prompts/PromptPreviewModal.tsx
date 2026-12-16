@@ -297,6 +297,7 @@ export const PromptPreviewModal = ({
       <style>{PROMPT_PREVIEW_MODAL_STYLES}</style>
       <div
         className="gh-prompt-preview-overlay gh-interactive"
+        data-ophel-portal="true"
         {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
         onClick={(e) => {
           if (e.target === e.currentTarget) {

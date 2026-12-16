@@ -25,6 +25,7 @@ export const ImportDialog = ({
   return createPortal(
     <div
       className="import-dialog gh-interactive"
+      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       onClick={(e) => {
         if (e.target === e.currentTarget) {

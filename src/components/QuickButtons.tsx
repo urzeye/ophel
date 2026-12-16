@@ -33,6 +33,7 @@ import {
   type QuickButtonsPosition,
 } from "~utils/storage"
 import { showToast } from "~utils/toast"
+import { isThemeTransitionActive } from "~utils/theme-transition"
 
 interface QuickButtonsProps {
   outlineManager?: OutlineManager | null
@@ -1461,7 +1462,7 @@ export const QuickButtons: React.FC<QuickButtonsProps> = ({
   }
 
   const handleContainerMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!groupRef.current || isLiquidCollapsed) return
+    if (!groupRef.current || isLiquidCollapsed || isGroupHidden || isThemeTransitionActive()) return
     const rect = groupRef.current.getBoundingClientRect()
     if (rect.height > 0) {
       const yRatio = (e.clientY - rect.top) / rect.height

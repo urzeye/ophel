@@ -172,6 +172,7 @@ export const ContextMenu: React.FC<MenuProps> = ({ anchorEl, anchorPoint, onClos
     <div
       ref={menuRef}
       className="conversations-folder-menu"
+      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       style={{
         position: "fixed",
