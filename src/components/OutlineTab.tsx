@@ -924,7 +924,7 @@ const VirtualizedOutlineTree: React.FC<{
   )
 }
 
-export const OutlineTab: React.FC<OutlineTabProps> = ({
+const OutlineTabComponent: React.FC<OutlineTabProps> = ({
   manager,
   conversationManager,
   onJumpBefore,
@@ -939,9 +939,17 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   const hasMountedVisibilityRef = useRef(false)
   const triggerScrollSyncRef = useRef<(() => void) | null>(null)
   const triggerLocateCurrentRef = useRef<(() => void) | null>(null)
-  // 获取设置 - 使用 Zustand Store
-  const { settings } = useSettingsStore()
-  const currentSettings = settings
+  // 细粒度订阅所需设置，避免无关设置变更（如面板宽度/主题/其他功能开关）触发整个大纲重渲染
+  const outlineFollowMode = useSettingsStore(
+    (s) => s.settings?.features?.outline?.followMode || "current",
+  )
+  const panelBookmarkMode = useSettingsStore(
+    (s) => s.settings?.features?.outline?.panelBookmarkMode || "always",
+  )
+  const language = useSettingsStore((s) => s.settings?.language)
+  const keybindingsSignature = useSettingsStore((s) =>
+    JSON.stringify(s.settings?.shortcuts?.keybindings ?? null),
+  )
   const isMac = React.useMemo(() => isMacOS(), [])
   const shortcutNotSetLabel = t("shortcutNotSet")
 
@@ -956,19 +964,14 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   }, [])
 
   const isTouchInput = useMediaQuery(TOUCH_INPUT_MEDIA_QUERY)
-  const structuredTips = React.useMemo(
-    () =>
-      buildStructuredTips(currentSettings.shortcuts?.keybindings, isMac, shortcutNotSetLabel, {
-        includeKeyboardTips: !isTouchInput,
-      }),
-    [
-      currentSettings.shortcuts?.keybindings,
-      currentSettings.language,
-      isMac,
-      isTouchInput,
-      shortcutNotSetLabel,
-    ],
-  )
+  const structuredTips = React.useMemo(() => {
+    void language
+    void keybindingsSignature
+    const keybindings = useSettingsStore.getState().settings?.shortcuts?.keybindings
+    return buildStructuredTips(keybindings, isMac, shortcutNotSetLabel, {
+      includeKeyboardTips: !isTouchInput,
+    })
+  }, [keybindingsSignature, language, isMac, isTouchInput, shortcutNotSetLabel])
 
   // Initialize state from manager to prevent flicker
   const initialState = manager.getState()
@@ -1102,7 +1105,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       // 根据 followMode 决定是否自动滚动
       // followMode === 'latest'：自动滚动到最新消息
       // followMode === 'current' 或 'manual'：不自动滚动
-      const followMode = settings?.features?.outline?.followMode || "current"
+      const followMode = outlineFollowMode
 
       if (followMode === "latest" && newTotalNodes > prevTotalNodes) {
         // 跟随最新消息模式：有新节点就滚动
@@ -1130,7 +1133,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     }
     update() // 初始加载
     return manager.subscribe(update)
-  }, [manager, settings?.features?.outline?.followMode]) // 添加 followMode 依赖
+  }, [manager, outlineFollowMode]) // 添加 followMode 依赖
 
   // 智能滚动：在 tree 渲染完成后执行滚动
   useEffect(() => {
@@ -1511,7 +1514,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
   useEffect(() => {
     syncOutlineVisibilityHighlight({
-      followMode: settings?.features?.outline?.followMode || "current",
+      followMode: outlineFollowMode,
       isPanelVisible,
       isDocumentHidden: document.hidden,
       activeNode: activeNodeRef.current,
@@ -1537,7 +1540,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     visibleMap,
     tree.length,
     manager,
-    settings?.features?.outline?.followMode,
+    outlineFollowMode,
     isCurrentVisibilityNode,
     getVisibleHeadingHighlightIndex,
     getVisibleHighlightIndex,
@@ -1550,7 +1553,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   // Falls back to nearest visible ancestor when the target is hidden
   const hasOutlineItems = tree.length > 0
   useEffect(() => {
-    const followMode = settings?.features?.outline?.followMode || "current"
+    const followMode = outlineFollowMode
     // 大纲为空（新对话页、非对话页）时没有可高亮的条目，不轮询查找滚动容器；
     // 仅在空/非空状态切换（hasOutlineItems）时重建监听，避免流式期每新增标题就拆装全部 Observer/scroll 监听
     if (followMode !== "current" || !hasOutlineItems) {
@@ -1772,7 +1775,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     manager,
     hasOutlineItems,
     navigationScopeKey,
-    settings?.features?.outline?.followMode,
+    outlineFollowMode,
     isCurrentVisibilityNode,
     getVisibleHeadingHighlightIndex,
     scrollOutlineNodeIntoView,
@@ -2656,7 +2659,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       {/* 大纲树 */}
       <div
         ref={listRef}
-        className={`gh-outline-tree-container gh-panel-bookmark-mode-${allowBookmarks ? settings?.features?.outline?.panelBookmarkMode || "always" : "hidden"}`}
+        className={`gh-outline-tree-container gh-panel-bookmark-mode-${allowBookmarks ? panelBookmarkMode : "hidden"}`}
         style={{
           flex: 1,
           overflowY: "auto",
@@ -2778,3 +2781,5 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     </div>
   )
 }
+
+export const OutlineTab = React.memo(OutlineTabComponent)
