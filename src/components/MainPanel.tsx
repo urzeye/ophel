@@ -157,6 +157,9 @@ interface PanelAnchorButtonProps {
 const PanelAnchorButton: React.FC<PanelAnchorButtonProps> = React.memo(
   ({ outlineManager, adapter, isSourceNavigation, canNavigate, navigateSource, onNavigate }) => {
     const hasAnchor = useHasOutlineAnchor(outlineManager)
+    // 订阅语言变更，避免 React.memo 阻断切换界面语言后的 Tooltip 文案更新
+    const language = useSettingsStore((s) => s.settings?.language)
+    void language
     // 使用递增 id 而非 boolean，确保快速连续点击时每次都能重播动画
     const [anchorTapId, setAnchorTapId] = useState(0)
 

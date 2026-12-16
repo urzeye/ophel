@@ -1081,6 +1081,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const [searchQuery, setSearchQuery] = useState("")
   const [platformFilterOpen, setPlatformFilterOpen] = useState(false)
   const platformFilterButtonRef = useRef<HTMLButtonElement>(null)
+  const platformFilterAnchorRef = useRef<HTMLDivElement>(null)
   const [activeLibraryView, setActiveLibraryView] = useState<PromptLibraryView>("prompts")
   useEffect(() => {
     if (!supportsPromptSubmit) setActiveLibraryView("prompts")
@@ -1153,6 +1154,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   // 导入导出菜单状态
   const [importExportMenuOpen, setImportExportMenuOpen] = useState(false)
   const importExportButtonRef = useRef<HTMLButtonElement>(null)
+  const importExportAnchorRef = useRef<HTMLDivElement>(null)
 
   // Markdown 预览开关
   const [showPreview, setShowPreview] = useState(false)
@@ -1165,6 +1167,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
 
   const clickTimerRef = useRef<number | null>(null)
   const locateHighlightTimerRef = useRef<number | null>(null)
+  const locatedScrolledIdRef = useRef<string | null>(null)
   const promptListRef = useRef<HTMLDivElement | null>(null)
   const [locatedPromptId, setLocatedPromptId] = useState<string | null>(null)
   const promptCardHeightsRef = useRef<Map<string, number>>(new Map())
@@ -1254,6 +1257,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       setSelectedPlatforms([])
       setSearchQuery("")
       onPromptSelect?.(null)
+      locatedScrolledIdRef.current = null
       setLocatedPromptId(targetPrompt.id)
       return true
     },
@@ -1327,21 +1331,51 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     loadData()
   }, [loadData])
 
+  // 兼容 .gh-main-panel 含 contain: layout style / transform 时的外部点击关闭：
+  // 捕获阶段通过 composedPath() 判断点击是否落在面板菜单锚点之外，同时支持 Escape 归还焦点
   useEffect(() => {
-    if (!platformFilterOpen) return
+    if (!platformFilterOpen && !importExportMenuOpen) return
 
-    const handlePlatformFilterEscape = (event: KeyboardEvent) => {
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const path = typeof event.composedPath === "function" ? event.composedPath() : []
+      if (
+        importExportMenuOpen &&
+        importExportAnchorRef.current &&
+        !path.includes(importExportAnchorRef.current)
+      ) {
+        setImportExportMenuOpen(false)
+      }
+      if (
+        platformFilterOpen &&
+        platformFilterAnchorRef.current &&
+        !path.includes(platformFilterAnchorRef.current)
+      ) {
+        setPlatformFilterOpen(false)
+      }
+    }
+
+    const handleMenuEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
 
       event.preventDefault()
       event.stopPropagation()
-      setPlatformFilterOpen(false)
-      platformFilterButtonRef.current?.focus()
+      if (platformFilterOpen) {
+        setPlatformFilterOpen(false)
+        platformFilterButtonRef.current?.focus()
+      }
+      if (importExportMenuOpen) {
+        setImportExportMenuOpen(false)
+        importExportButtonRef.current?.focus()
+      }
     }
 
-    document.addEventListener("keydown", handlePlatformFilterEscape, true)
-    return () => document.removeEventListener("keydown", handlePlatformFilterEscape, true)
-  }, [platformFilterOpen])
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true)
+    document.addEventListener("keydown", handleMenuEscape, true)
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, true)
+      document.removeEventListener("keydown", handleMenuEscape, true)
+    }
+  }, [importExportMenuOpen, platformFilterOpen])
 
   useEffect(() => {
     return () => {
@@ -1368,12 +1402,14 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
   }, [previewModal.show, previewModal.prompt])
 
-  const getFilteredPrompts = () => {
-    let filtered: Prompt[]
+  const filtered = useMemo(() => {
+    // 显式依赖 prompts，确保 loadData() 刷新词库后同步重算
+    void prompts
+    let result: Prompt[]
 
     // 最近使用筛选：显示有 lastUsedAt 的，按时间倒序
     if (selectedCategory === VIRTUAL_CATEGORY.RECENT) {
-      filtered = manager
+      result = manager
         .getPrompts()
         .filter((p) => p.lastUsedAt)
         .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0))
@@ -1381,34 +1417,34 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       // 搜索过滤
       if (searchQuery) {
         const lower = searchQuery.toLowerCase()
-        filtered = filtered.filter(
+        result = result.filter(
           (p) => p.title.toLowerCase().includes(lower) || p.content.toLowerCase().includes(lower),
         )
       }
     } else {
-      filtered = manager.filterPrompts(searchQuery, selectedCategory)
+      result = manager.filterPrompts(searchQuery, selectedCategory)
     }
 
     // 平台筛选：叠加在分类/搜索之上的正交维度
     if (selectedPlatforms.length > 0) {
-      filtered = filtered.filter((p) => matchesPromptPlatform(p, selectedPlatforms))
+      result = result.filter((p) => matchesPromptPlatform(p, selectedPlatforms))
     }
 
     if (selectedCategory === VIRTUAL_CATEGORY.RECENT) {
-      filtered = filtered.slice(0, 10)
+      result = result.slice(0, 10)
     }
 
     // 置顶的提示词优先显示（最近使用模式下不重排）
     if (selectedCategory !== VIRTUAL_CATEGORY.RECENT) {
-      filtered = filtered.sort((a, b) => {
+      result = result.sort((a, b) => {
         if (a.pinned && !b.pinned) return -1
         if (!a.pinned && b.pinned) return 1
         return 0
       })
     }
 
-    return filtered
-  }
+    return result
+  }, [manager, prompts, searchQuery, selectedCategory, selectedPlatforms])
 
   // 显示确认对话框
   const showConfirm = (title: string, message: string, onConfirm: () => void) => {
@@ -2157,7 +2193,6 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     )
   }
 
-  const filtered = getFilteredPrompts()
   const PROMPT_VIRTUAL_THRESHOLD = 30
   const PROMPT_ESTIMATED_CARD_HEIGHT = 96
   const PROMPT_VIRTUAL_OVERSCAN = 6
@@ -2258,12 +2293,45 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
   }, [filtered, promptListScrollTop, promptListViewportHeight, shouldVirtualizePrompts])
 
-  const visiblePrompts = shouldVirtualizePrompts
-    ? filtered.slice(promptVirtualWindow.startIndex, promptVirtualWindow.endIndex)
-    : filtered
+  // 虚拟化滚动期间若正在拖拽某张卡片且滚出了可见窗口，仍在同一 keyed 列表中以脱流方式保留其 DOM 节点，
+  // 防止原生 HTML5 拖拽源卸载导致 dragend 丢失或拖拽会话中断。
+  const { renderedPrompts, offWindowDraggedId } = useMemo(() => {
+    if (!shouldVirtualizePrompts) {
+      return { renderedPrompts: filtered, offWindowDraggedId: null as string | null }
+    }
+    const slice = filtered.slice(promptVirtualWindow.startIndex, promptVirtualWindow.endIndex)
+    if (!draggedId) {
+      return { renderedPrompts: slice, offWindowDraggedId: null as string | null }
+    }
+    const draggedIndex = filtered.findIndex((p) => p.id === draggedId)
+    if (draggedIndex < 0) {
+      return { renderedPrompts: slice, offWindowDraggedId: null as string | null }
+    }
+    if (draggedIndex < promptVirtualWindow.startIndex) {
+      return {
+        renderedPrompts: [filtered[draggedIndex], ...slice],
+        offWindowDraggedId: draggedId,
+      }
+    }
+    if (draggedIndex >= promptVirtualWindow.endIndex) {
+      return {
+        renderedPrompts: [...slice, filtered[draggedIndex]],
+        offWindowDraggedId: draggedId,
+      }
+    }
+    return { renderedPrompts: slice, offWindowDraggedId: null as string | null }
+  }, [
+    draggedId,
+    filtered,
+    promptVirtualWindow.endIndex,
+    promptVirtualWindow.startIndex,
+    shouldVirtualizePrompts,
+  ])
 
-  const measurePromptCard = useCallback((id: string, el: HTMLDivElement | null) => {
-    if (!el) return
+  const promptCardMeasureRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el || el.dataset.offWindowDragged === "1") return
+    const id = el.dataset.promptId
+    if (!id) return
     const measured = el.offsetHeight + 8
     if (measured > 0) {
       promptCardHeightsRef.current.set(id, measured)
@@ -2413,6 +2481,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
 
   useEffect(() => {
     if (!locatedPromptId) {
+      locatedScrolledIdRef.current = null
+      return
+    }
+    // 同一 locatedPromptId 已经定位并启动高亮倒计时后，不再随用户手动滚动或列表重渲染拉回视图
+    if (locatedScrolledIdRef.current === locatedPromptId) {
       return
     }
 
@@ -2445,6 +2518,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       return
     }
 
+    locatedScrolledIdRef.current = locatedPromptId
     target.scrollIntoView({ behavior: "smooth", block: "center" })
 
     if (locateHighlightTimerRef.current !== null) {
@@ -2452,6 +2526,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
 
     locateHighlightTimerRef.current = window.setTimeout(() => {
+      locatedScrolledIdRef.current = null
       setLocatedPromptId((current) => (current === locatedPromptId ? null : current))
       locateHighlightTimerRef.current = null
     }, 2200)
@@ -2461,9 +2536,6 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     locatedPromptId,
     promptListScrollTop,
     promptVirtualWindow.offsets,
-    prompts,
-    searchQuery,
-    selectedCategory,
     shouldVirtualizePrompts,
   ])
 
@@ -3281,7 +3353,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             )}
           </div>
           {activeLibraryView === "prompts" && (
-            <div className="gh-panel-menu-anchor">
+            <div ref={importExportAnchorRef} className="gh-panel-menu-anchor">
               <Tooltip
                 content={t("promptImport") + " / " + t("promptExport")}
                 disabled={importExportMenuOpen}>
@@ -3390,7 +3462,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
               borderLeft: "1px solid var(--gh-border, #e5e7eb)",
             }}>
             {/* 平台筛选（当前平台默认；自定义筛选显示角标计数） */}
-            <div style={{ position: "relative", display: "inline-flex" }}>
+            <div
+              ref={platformFilterAnchorRef}
+              style={{ position: "relative", display: "inline-flex" }}>
               <Tooltip content={platformFilterAccessibleLabel} disabled={platformFilterOpen}>
                 <button
                   type="button"
@@ -3619,20 +3693,22 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
           </div>
         ) : (
           <>
-            {promptVirtualWindow.topSpacerHeight > 0 && (
+            {shouldVirtualizePrompts && (
               <div style={{ height: `${promptVirtualWindow.topSpacerHeight}px` }} aria-hidden />
             )}
-            {visiblePrompts.map((p) => {
+            {renderedPrompts.map((p) => {
               const isSelected = selectedPromptId === p.id
               const isLocated = locatedPromptId === p.id
               const isHighlighted = isSelected || isLocated
+              const isOffWindowDragged = offWindowDraggedId === p.id
               const cardVariables = extractVariables(p.content)
 
               return (
                 <div
                   key={p.id}
-                  ref={shouldVirtualizePrompts ? (el) => measurePromptCard(p.id, el) : undefined}
+                  ref={shouldVirtualizePrompts ? promptCardMeasureRef : undefined}
                   data-prompt-id={p.id}
+                  data-off-window-dragged={isOffWindowDragged ? "1" : undefined}
                   className={`prompt-item ${isHighlighted ? "selected" : ""} ${isLocated ? "located" : ""} ${draggedId === p.id ? "dragging" : ""}`}
                   onClick={() => handlePromptClick(p)}
                   onDoubleClick={() => handlePromptDoubleClick(p)}
@@ -3641,21 +3717,37 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                   onDragOver={(e) => handleDragOver(e, p.id)}
                   onDragEnd={handleDragEnd}
                   onDrop={(e) => handleDrop(e, p.id)}
-                  style={{
-                    background: isHighlighted
-                      ? "color-mix(in srgb, var(--gh-primary, #4285f4) 10%, var(--gh-card-bg, var(--gh-bg, #ffffff)))"
-                      : "var(--gh-card-bg, var(--gh-bg, #ffffff))",
-                    border: isHighlighted
-                      ? "1px solid var(--gh-primary, #4285f4)"
-                      : "1px solid var(--gh-border, #e5e7eb)",
-                    borderRadius: "8px",
-                    padding: "12px",
-                    marginBottom: "8px",
-                    cursor: "pointer",
-                    transition: "background-color 0.15s ease, border-color 0.15s ease",
-                    position: "relative",
-                    userSelect: "none",
-                  }}>
+                  style={
+                    isOffWindowDragged
+                      ? {
+                          position: "fixed",
+                          left: "-99999px",
+                          top: 0,
+                          width: "1px",
+                          height: "1px",
+                          overflow: "hidden",
+                          opacity: 0,
+                          pointerEvents: "none",
+                          margin: 0,
+                          padding: 0,
+                          border: 0,
+                        }
+                      : {
+                          background: isHighlighted
+                            ? "color-mix(in srgb, var(--gh-primary, #4285f4) 10%, var(--gh-card-bg, var(--gh-bg, #ffffff)))"
+                            : "var(--gh-card-bg, var(--gh-bg, #ffffff))",
+                          border: isHighlighted
+                            ? "1px solid var(--gh-primary, #4285f4)"
+                            : "1px solid var(--gh-border, #e5e7eb)",
+                          borderRadius: "8px",
+                          padding: "12px",
+                          marginBottom: "8px",
+                          cursor: "pointer",
+                          transition: "background-color 0.15s ease, border-color 0.15s ease",
+                          position: "relative",
+                          userSelect: "none",
+                        }
+                  }>
                   {/* 头部 */}
                   <div
                     style={{
@@ -3809,7 +3901,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
                 </div>
               )
             })}
-            {promptVirtualWindow.bottomSpacerHeight > 0 && (
+            {shouldVirtualizePrompts && (
               <div style={{ height: `${promptVirtualWindow.bottomSpacerHeight}px` }} aria-hidden />
             )}
           </>

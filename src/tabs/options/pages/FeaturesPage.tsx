@@ -653,6 +653,7 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
           createPortal(
             <div
               ref={chartTooltipRef}
+              data-ophel-portal="true"
               style={{
                 position: "fixed",
                 left: `${chartTooltipPosition?.left ?? 0}px`,

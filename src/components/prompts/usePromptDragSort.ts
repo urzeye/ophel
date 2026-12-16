@@ -1,4 +1,4 @@
-import { useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { DragEvent as ReactDragEvent } from "react"
 
 import type { PromptChain } from "~core/prompt-action-types"
@@ -26,7 +26,7 @@ export const usePromptDragSort = ({
   const chainDragNodeRef = useRef<HTMLDivElement | null>(null)
   const chainDropIndicatorRootRef = useRef<ParentNode | null>(null)
 
-  const clearPromptDropIndicators = () => {
+  const clearPromptDropIndicators = useCallback(() => {
     const roots = [
       dropIndicatorRootRef.current,
       dragNodeRef.current?.getRootNode() as ParentNode | undefined,
@@ -43,7 +43,7 @@ export const usePromptDragSort = ({
     })
 
     dropIndicatorRootRef.current = null
-  }
+  }, [])
 
   const handleDragStart = (e: ReactDragEvent, id: string, node: HTMLDivElement) => {
     const target = e.target as HTMLElement
@@ -85,14 +85,14 @@ export const usePromptDragSort = ({
     dropIndicatorRootRef.current = targetRoot
   }
 
-  const handleDragEnd = () => {
+  const handleDragEnd = useCallback(() => {
     if (dragNodeRef.current) {
       dragNodeRef.current.classList.remove("dragging")
     }
     clearPromptDropIndicators()
     setDraggedId(null)
     dragNodeRef.current = null
-  }
+  }, [clearPromptDropIndicators])
 
   const handleDrop = async (e: ReactDragEvent, targetId: string) => {
     e.preventDefault()
@@ -134,7 +134,7 @@ export const usePromptDragSort = ({
     handleDragEnd()
   }
 
-  const clearChainDropIndicators = () => {
+  const clearChainDropIndicators = useCallback(() => {
     const roots = [
       chainDropIndicatorRootRef.current,
       chainDragNodeRef.current?.getRootNode() as ParentNode | undefined,
@@ -151,7 +151,7 @@ export const usePromptDragSort = ({
     })
 
     chainDropIndicatorRootRef.current = null
-  }
+  }, [])
 
   const handleChainDragStart = (e: ReactDragEvent, id: string, node: HTMLDivElement) => {
     const target = e.target as HTMLElement
@@ -192,14 +192,33 @@ export const usePromptDragSort = ({
     chainDropIndicatorRootRef.current = targetRoot
   }
 
-  const handleChainDragEnd = () => {
+  const handleChainDragEnd = useCallback(() => {
     if (chainDragNodeRef.current) {
       chainDragNodeRef.current.classList.remove("dragging")
     }
     clearChainDropIndicators()
     setDraggedChainId(null)
     chainDragNodeRef.current = null
-  }
+  }, [clearChainDropIndicators])
+
+  // 兜底监听全局 dragend：虚拟列表滚动或外部取消拖拽时，确保拖拽态不会永久残留
+  useEffect(() => {
+    if (!draggedId && !draggedChainId) return
+
+    const handleGlobalDragEnd = () => {
+      if (draggedId) {
+        handleDragEnd()
+      }
+      if (draggedChainId) {
+        handleChainDragEnd()
+      }
+    }
+
+    window.addEventListener("dragend", handleGlobalDragEnd, true)
+    return () => {
+      window.removeEventListener("dragend", handleGlobalDragEnd, true)
+    }
+  }, [draggedChainId, draggedId, handleChainDragEnd, handleDragEnd])
 
   const handleChainDrop = (e: ReactDragEvent, targetId: string) => {
     e.preventDefault()
