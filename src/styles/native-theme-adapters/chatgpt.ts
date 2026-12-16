@@ -174,6 +174,13 @@ let nestedThemeObserver: MutationObserver | null = null
 let observedNestedThemeBody: Element | null = null
 let chatGPTThemeToggled = false
 let lastSyncedNestedThemeMode: "light" | "dark" | null = null
+let cachedDotsMessagingRoot: Element | null = null
+
+const isChatGPTDotsPath = (): boolean => {
+  if (typeof window === "undefined") return false
+  const pathname = (window.location?.pathname || "").toLowerCase()
+  return pathname === "/dots" || pathname.startsWith("/dots/")
+}
 
 const isChatGPTAppShellDocument = (): boolean => {
   const root = document.documentElement
@@ -185,6 +192,7 @@ const isChatGPTAppShellDocument = (): boolean => {
 }
 
 const syncChatGPTDotsThemeScopeFromRoot = (messagingRoot: Element): void => {
+  cachedDotsMessagingRoot = messagingRoot
   const surface = messagingRoot.closest("main[data-app-shell-main-surface]")
   let cursor = messagingRoot.parentElement
   while (cursor && cursor !== surface && cursor !== document.body) {
@@ -207,35 +215,61 @@ const syncChatGPTDotsThemeScopeFromRoot = (messagingRoot: Element): void => {
 }
 
 const syncChatGPTDotsThemeScope = (): void => {
-  const messagingRoot = document.querySelector(".messaging-root")
-  if (!messagingRoot) return
+  const messagingRoot = cachedDotsMessagingRoot?.isConnected
+    ? cachedDotsMessagingRoot
+    : document.querySelector(".messaging-root")
+  if (!messagingRoot) {
+    cachedDotsMessagingRoot = null
+    return
+  }
   syncChatGPTDotsThemeScopeFromRoot(messagingRoot)
 }
 
-const syncChatGPTDotsThemeScopeForAddedNode = (node: Element): void => {
-  // O(1) 实时集合快判：常规 ChatGPT 长对话无 .messaging-root，零开销跳过
-  if (typeof document.getElementsByClassName === "function") {
-    if (document.getElementsByClassName("messaging-root").length === 0) return
-  } else if (
-    typeof document.querySelector !== "function" ||
-    !document.querySelector(".messaging-root")
-  ) {
-    return
+const syncChatGPTDotsThemeScopeForAddedNode = (node: Element, isDotsRoute: boolean): void => {
+  if (cachedDotsMessagingRoot && !cachedDotsMessagingRoot.isConnected) {
+    cachedDotsMessagingRoot = null
   }
-  const hasMessagingRootDescendant =
-    typeof node.querySelector === "function" && node.querySelector(".messaging-root") !== null
-  if (node.classList?.contains("messaging-root") || hasMessagingRootDescendant) {
-    syncChatGPTDotsThemeScope()
-    return
-  }
-  if (typeof node.closest === "function" && node.closest(".messaging-root")) {
-    if (node instanceof HTMLElement && node.style.getPropertyValue("--color-background-primary")) {
-      node.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+
+  // 已命中 Dots 根节点时仅做局部包含判定（O(depth)，零文档级遍历）
+  if (cachedDotsMessagingRoot) {
+    if (node === cachedDotsMessagingRoot) {
+      syncChatGPTDotsThemeScopeFromRoot(node)
+      return
     }
-    if (node.firstElementChild !== null && typeof node.querySelectorAll === "function") {
-      for (const el of Array.from(node.querySelectorAll('[style*="--color-background-primary"]'))) {
-        el.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+    if (
+      typeof cachedDotsMessagingRoot.contains === "function" &&
+      cachedDotsMessagingRoot.contains(node)
+    ) {
+      if (
+        node instanceof HTMLElement &&
+        node.style.getPropertyValue("--color-background-primary")
+      ) {
+        node.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
       }
+      if (node.firstElementChild !== null && typeof node.querySelectorAll === "function") {
+        for (const el of Array.from(
+          node.querySelectorAll('[style*="--color-background-primary"]'),
+        )) {
+          el.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+        }
+      }
+      return
+    }
+  }
+
+  // 直接挂载 .messaging-root 自身时 O(1) 命中（无需文档扫描）
+  if (node.classList?.contains("messaging-root")) {
+    syncChatGPTDotsThemeScopeFromRoot(node)
+    return
+  }
+
+  // 常规 ChatGPT 对话（非 /dots 路径）在此 O(1) 早退，避免流式输出时触发文档级遍历
+  if (!isDotsRoute) return
+
+  if (node.firstElementChild !== null && typeof node.querySelector === "function") {
+    const messagingRoot = node.querySelector(".messaging-root")
+    if (messagingRoot) {
+      syncChatGPTDotsThemeScopeFromRoot(messagingRoot)
     }
   }
 }
@@ -284,6 +318,7 @@ const ensureChatGPTNestedThemeObserver = (): void => {
     if (rootMode !== "light" && rootMode !== "dark") return
 
     let syncedWholeBody = false
+    const isDotsRoute = isChatGPTDotsPath()
     for (const record of records) {
       if (record.type === "attributes") {
         if (record.target === document.documentElement) {
@@ -305,7 +340,7 @@ const ensureChatGPTNestedThemeObserver = (): void => {
           if (node.nodeType === 1) {
             const el = node as Element
             syncNestedThemeSubtree(el, rootMode)
-            syncChatGPTDotsThemeScopeForAddedNode(el)
+            syncChatGPTDotsThemeScopeForAddedNode(el, isDotsRoute)
           }
         }
       }
@@ -328,6 +363,7 @@ export const disconnectChatGPTNestedThemeObserver = (): void => {
   nestedThemeObserver?.disconnect()
   nestedThemeObserver = null
   observedNestedThemeBody = null
+  cachedDotsMessagingRoot = null
   // 非主题过渡窗口的显式停用（如进入 hiddenPaths / 切换适配器 / 销毁）必须清空已同步标记，
   // 确保后续 resumeChatGPTNestedThemeObserver 时重新对齐停用期间挂载的过期 data-theme 节点。
   if (!isThemeTransitionActive()) {
