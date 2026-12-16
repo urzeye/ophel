@@ -375,7 +375,14 @@ export class ThemeManager {
           document.documentElement.classList.remove("light", "dark")
           document.documentElement.classList.add(targetMode)
           document.documentElement.style.colorScheme = targetMode
-          // 同 toggleTheme：不派发合成 storage 事件，避免 Grok 回弹触发回写循环
+          // 同 GrokAdapter.toggleTheme：新版 Grok 监听同文档 storage 事件即时重渲染，必须派发
+          window.dispatchEvent(
+            new StorageEvent("storage", {
+              key: "theme",
+              newValue: "system",
+              storageArea: localStorage,
+            }),
+          )
           return { handled: true }
         }
         case SITE_IDS.QWENAI: {

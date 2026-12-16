@@ -43,6 +43,7 @@ type GrokPrivateSelectors = SitePrivateSelectors & {
   conversationTitle: string
   messageBubble: string
   userMessageActions: string
+  userQueryNoise: string
   responseMarkdown: string
   responseRoot: string
   exportDecoration: string
@@ -172,6 +173,9 @@ const createGrokConfig = (): GrokSiteConfig => {
       conversationTitle: '[data-testid="conversation-title"]',
       messageBubble,
       userMessageActions: '[data-testid="user-message-actions"]',
+      // 新版用户消息里的非正文节点：屏读说话人标题（h2 "You"）与空的签名 span，
+      // 提取用户问题文本/导出前剔除，避免大纲出现 "You" 前缀
+      userQueryNoise: 'h2[data-no-copy="true"], span[data-signature]',
       responseMarkdown,
       responseRoot: '[id^="response-"]',
       exportDecoration: 'button, [role="button"], svg, [aria-hidden="true"]',

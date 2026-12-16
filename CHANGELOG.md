@@ -12,7 +12,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **ChatGPT Zen Mode and disclaimer hiding** — Fixed an issue where Zen Mode failed to collapse the sidebar and Clean Mode no longer hid the bottom disclaimer after ChatGPT's interface update. (#1136)
-- **Grok Page Width and Smart Avoidance** — Fixed an issue where Page Width, Smart Avoidance composer alignment, sidebar theme background, and reply markdown export stopped working after Grok's rewrite. (#1136)
+- **Grok theme, width, and outline** — Fixed an issue where theme switching, Page Width, Smart Avoidance composer alignment, sidebar theme background, and reply export stopped working after Grok's rewrite, and removed the stray "You" label on user questions in the outline. (#1136)
 - **DeepSeek send and generation detection** — Fixed an issue where send button availability and in-progress stop detection stopped matching after DeepSeek's button update. (#1136)
 - **Gemini thinking blocks** — Fixed an issue where Gemini's updated thinking blocks did not follow Page Width and were not excluded from outlines and conversation export. (#1136)
 - **AI Studio Run button and thinking steps** — Fixed an issue where the Run button could not be matched when submitting and updated thinking steps affected word counts and exported replies. (#1136)
