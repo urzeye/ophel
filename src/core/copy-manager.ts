@@ -473,7 +473,10 @@ export class CopyManager {
         table.style.position = "relative"
       } else if (target) {
         container = target.container
-        if (container.querySelector(":scope > .gh-table-copy-btn")) return
+        if (container.querySelector(":scope > .gh-table-copy-btn")) {
+          table.dataset[TABLE_COPY_PROCESSED_ATTR] = "true"
+          return
+        }
         container.classList.add("gh-table-container")
         container.style.position = "relative"
       } else {
@@ -482,6 +485,10 @@ export class CopyManager {
           container = table.parentNode as HTMLElement
           if (!container) return
           container.classList.add("gh-table-container")
+        }
+        if (container.querySelector(":scope > .gh-table-copy-btn")) {
+          table.dataset[TABLE_COPY_PROCESSED_ATTR] = "true"
+          return
         }
         container.style.position = "relative"
       }
@@ -536,7 +543,17 @@ export class CopyManager {
         e.preventDefault()
         e.stopPropagation()
 
-        const markdown = this.tableToMarkdown(table, target?.getRows())
+        // 流式增量替换 <table> 时保留首个按钮，点击时优先读取容器内当前已连接的最新表格
+        const activeTable = table.isConnected
+          ? table
+          : (container.querySelector("table") as HTMLTableElement | null) || table
+        const activeTarget =
+          activeTable === table
+            ? target
+            : isInMarkdownPreview
+              ? null
+              : this.siteAdapter?.getTableCopyTarget(activeTable)
+        const markdown = this.tableToMarkdown(activeTable, activeTarget?.getRows())
         navigator.clipboard
           .writeText(markdown)
           .then(() => {
