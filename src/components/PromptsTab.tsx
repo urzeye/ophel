@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import type { SiteAdapter } from "~adapters/base"
 import {
@@ -3148,12 +3148,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const renderCategoryModal = () => {
     if (!isCategoryModalOpen) return null
 
-    return createPortal(
+    return createOphelPortal(
       <>
         <style>{CATEGORY_MODAL_PORTAL_STYLES}</style>
         <div
           className="prompt-modal gh-interactive"
-          data-ophel-portal="true"
           {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
           style={{
             position: "fixed",
@@ -4034,10 +4033,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       {/* 图标选择器弹窗 */}
       {showChainIconPicker &&
         chainEditorState.draft &&
-        createPortal(
+        createOphelPortal(
           <div
             className="prompt-modal gh-interactive"
-            data-ophel-portal="true"
             {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
             style={{
               position: "fixed",

@@ -15,6 +15,7 @@ import {
   themeVariablesToCSS,
   type ThemeVariables,
 } from "~utils/themes"
+import { OPHEL_PORTAL_SELECTOR } from "~utils/portal"
 import {
   THEME_TRANSITION_ATTR,
   THEME_TRANSITION_END_EVENT,
@@ -95,12 +96,12 @@ const PORTAL_THEME_VARS_STYLE_ID = "gh-portal-theme-vars"
 const VT_TRANSITION_FREEZE_STYLE_ID = "gh-vt-transition-freeze"
 const SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
 const PORTAL_THEME_VARS_SELECTOR = [
-  "[data-ophel-portal]",
+  OPHEL_PORTAL_SELECTOR,
   ".gh-toast",
   ".ophel-tooltip",
   ".gh-quick-quote-popover",
   ".gh-quick-quote-chip-row",
-  ".gh-usage-monitor-root",
+  ".gh-usage-monitor-host",
   ".gh-assistant-mermaid",
   ".gh-inline-bookmark",
 ].join(", ")

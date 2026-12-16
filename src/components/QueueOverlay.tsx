@@ -7,7 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import type { SiteAdapter } from "~adapters/base"
 import {
@@ -889,7 +889,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     const capsuleLabel =
       activeCount > 0 ? t("queueInQueue", { count: String(activeCount) }) : t("queueQuickAsk")
 
-    return createPortal(
+    return createOphelPortal(
       <Tooltip
         content={shortcutText || t("queueQuickAsk")}
         placement="top"
@@ -898,7 +898,6 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
         triggerStyle={capsuleStyle}>
         <div
           className="gh-queue-capsule gh-interactive"
-          data-ophel-portal="true"
           role="button"
           tabIndex={0}
           aria-label={capsuleLabel}
@@ -922,12 +921,8 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   // 展开态：面板
   return (
     <>
-      {createPortal(
-        <div
-          className="gh-queue-panel gh-interactive"
-          data-ophel-portal="true"
-          style={panelStyle}
-          ref={panelRef}>
+      {createOphelPortal(
+        <div className="gh-queue-panel gh-interactive" style={panelStyle} ref={panelRef}>
           {/* 头部 */}
           <div className="gh-queue-header">
             <div className="gh-queue-header-title">

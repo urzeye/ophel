@@ -1,6 +1,7 @@
 import type { SiteAdapter } from "~adapters/base"
 import { DOMToolkit, isInsideOphelUi } from "~utils/dom-toolkit"
 import { t } from "~utils/i18n"
+import { markOphelPortalElement } from "~utils/portal"
 import type { UsageMonitorSettings } from "~utils/storage"
 import {
   appendUsageEvent,
@@ -282,7 +283,7 @@ export class UsageCounterManager {
     if (!mountParent) return false
 
     if (!this.root) {
-      this.root = document.createElement("div")
+      this.root = markOphelPortalElement(document.createElement("div"))
       this.root.className = ROOT_CLASS
     }
 

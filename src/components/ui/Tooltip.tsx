@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 import type { ReactNode } from "react"
 
 import {
@@ -429,7 +429,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       {children}
       {isTooltipRendered &&
         portalContainer &&
-        createPortal(
+        createOphelPortal(
           <div
             ref={tooltipRef}
             id={tooltipId}

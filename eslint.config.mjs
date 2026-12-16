@@ -58,5 +58,24 @@ export default [
       "no-console": ["warn", { allow: ["debug", "warn", "error"] }],
     },
   },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/utils/portal.ts", "src/platform/userscript/react-dom-global.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            {
+              name: "react-dom",
+              importNames: ["createPortal"],
+              message:
+                "Use createOphelPortal from ~utils/portal so host-document portals automatically receive data-ophel-portal theme variables.",
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettierConfig,
 ]

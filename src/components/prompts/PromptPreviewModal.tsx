@@ -1,5 +1,5 @@
 import React from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { ClearIcon, CopyIcon, EditIcon } from "~components/icons"
 import { PromptPlatformSummary } from "~components/prompts/PromptPlatformSummary"
@@ -292,12 +292,11 @@ export const PromptPreviewModal = ({
 
   const categoryLabel = prompt.category || t("uncategorized")
 
-  return createPortal(
+  return createOphelPortal(
     <>
       <style>{PROMPT_PREVIEW_MODAL_STYLES}</style>
       <div
         className="gh-prompt-preview-overlay gh-interactive"
-        data-ophel-portal="true"
         {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
         onClick={(e) => {
           if (e.target === e.currentTarget) {

@@ -11,6 +11,7 @@ import { DOMToolkit } from "~utils/dom-toolkit"
 import { createSafeHTML } from "~utils/trusted-types"
 import { t } from "~utils/i18n"
 import { INTER_LOCAL_FONT_FACE, getPlatformFontFamily } from "~utils/font"
+import { markOphelPortalElement } from "~utils/portal"
 import type { PageWidthConfig, ZenModeConfig } from "~utils/storage"
 import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
 
@@ -2396,9 +2397,8 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       existingHost.remove()
     }
 
-    const host = document.createElement("div")
+    const host = markOphelPortalElement(document.createElement("div"))
     host.id = ZEN_MODE_EXIT_HOST_ID
-    host.dataset.ophelPortal = "true"
     // 使用 shadowRoot 内部样式控制，以便媒体查询可以完美覆盖
     host.style.cssText = ["position: fixed", "z-index: 2147483647", "pointer-events: auto"].join(
       ";",

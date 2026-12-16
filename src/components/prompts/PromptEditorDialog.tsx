@@ -1,5 +1,5 @@
 import React from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { PlatformIcon } from "~components/PlatformIcon"
 import { CheckIcon, ChevronDownIcon, GlobeIcon, SearchIcon } from "~components/icons"
@@ -457,10 +457,9 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
       )
     : supportedPlatforms
 
-  return createPortal(
+  return createOphelPortal(
     <div
       className="prompt-modal gh-interactive"
-      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       style={{
         position: "fixed",
@@ -657,12 +656,11 @@ export const PromptEditorDialog: React.FC<PromptEditorDialogProps> = ({
 
             {isPlatformPickerOpen &&
               platformPickerPosition &&
-              createPortal(
+              createOphelPortal(
                 <div
                   ref={platformPickerPanelRef}
                   id="gh-prompt-platform-picker-panel"
                   className="gh-prompt-platform-picker-panel gh-interactive"
-                  data-ophel-portal="true"
                   {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
                   {...OPHEL_ESCAPE_LAYER_PROPS}
                   role="group"

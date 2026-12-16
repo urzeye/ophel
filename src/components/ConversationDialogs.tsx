@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { ChevronDownIcon, ClearIcon, EditIcon } from "~components/icons"
 import { Button, Tooltip } from "~components/ui"
@@ -236,7 +236,6 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({ children, onClose 
   const dialogContent = (
     <div
       className="conversations-dialog-overlay"
-      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       onClick={onClose}>
       <div className="conversations-dialog" onClick={(e) => e.stopPropagation()}>
@@ -246,7 +245,7 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({ children, onClose 
   )
 
   // 使用 Portal 渲染到 document.body
-  return createPortal(dialogContent, document.body)
+  return createOphelPortal(dialogContent, document.body)
 }
 
 // ==================== 确认对话框 ====================

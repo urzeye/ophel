@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { ExportIcon, LinkIcon } from "~components/icons"
 import { BatchIcon } from "~components/icons/BatchIcon"
@@ -172,7 +172,6 @@ export const ContextMenu: React.FC<MenuProps> = ({ anchorEl, anchorPoint, onClos
     <div
       ref={menuRef}
       className="conversations-folder-menu"
-      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       style={{
         position: "fixed",
@@ -185,7 +184,7 @@ export const ContextMenu: React.FC<MenuProps> = ({ anchorEl, anchorPoint, onClos
     </div>
   )
 
-  return createPortal(menuContent, document.body)
+  return createOphelPortal(menuContent, document.body)
 }
 
 // ==================== 菜单按钮 ====================

@@ -1,5 +1,5 @@
 import React from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { Button } from "~components/ui"
 import { OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS } from "~utils/dom-toolkit"
@@ -22,10 +22,9 @@ export const ImportDialog = ({
 }: ImportDialogProps) => {
   if (!isOpen) return null
 
-  return createPortal(
+  return createOphelPortal(
     <div
       className="import-dialog gh-interactive"
-      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       onClick={(e) => {
         if (e.target === e.currentTarget) {

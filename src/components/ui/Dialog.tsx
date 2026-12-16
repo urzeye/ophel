@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import {
   attachEditableKeyboardFocusGuard,
@@ -398,7 +398,6 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({
     <div
       ref={overlayRef}
       className="gh-dialog-overlay gh-interactive"
-      data-ophel-portal="true"
       {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}
       onClick={closeOnOverlayClick ? onClose : undefined}>
       <div
@@ -415,7 +414,7 @@ export const DialogOverlay: React.FC<DialogOverlayProps> = ({
     </div>
   )
 
-  return createPortal(dialogContent, document.body)
+  return createOphelPortal(dialogContent, document.body)
 }
 
 // ==================== ConfirmDialog ====================
