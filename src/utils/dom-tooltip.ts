@@ -432,8 +432,11 @@ export interface DomTooltipOptions extends TooltipPositionOptions {
 // 忽略徽章、图标等有意的视觉溢出（如大纲提问徽章绝对定位超出自身盒）；
 // 单行 ellipsis 只判横向溢出，避免行高略紧或行内图标引发误判，多行 line-clamp 判纵向与横向。
 export function hasTruncatedText(root: HTMLElement): boolean {
+  const isSvgElement = (el: Element): boolean =>
+    typeof SVGElement !== "undefined" && el instanceof SVGElement
+
   const isClipped = (el: Element): boolean => {
-    if (el instanceof SVGElement) return false
+    if (isSvgElement(el)) return false
     // 先用几何溢出早退：未溢出节点不可能触发 ellipsis 或 line-clamp 截断，避免无谓的 getComputedStyle()
     const horizontalOverflow = el.scrollWidth > el.clientWidth + 1
     const verticalOverflow = el.scrollHeight > el.clientHeight + 1
@@ -461,7 +464,7 @@ export function hasTruncatedText(root: HTMLElement): boolean {
   // 迭代遍历子元素并跳过整棵 SVG 子树，避免 querySelectorAll("*") 分配与拷贝
   const stack: Element[] = []
   for (let child = root.lastElementChild; child; child = child.previousElementSibling) {
-    if (!(child instanceof SVGElement)) {
+    if (!isSvgElement(child)) {
       stack.push(child)
     }
   }
@@ -470,7 +473,7 @@ export function hasTruncatedText(root: HTMLElement): boolean {
     const el = stack.pop()!
     if (isClipped(el)) return true
     for (let child = el.lastElementChild; child; child = child.previousElementSibling) {
-      if (!(child instanceof SVGElement)) {
+      if (!isSvgElement(child)) {
         stack.push(child)
       }
     }

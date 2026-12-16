@@ -2646,8 +2646,9 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
-    // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回
-    if (this.isGenerating()) return null
+    // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回；
+    // 发送前做权威实时探测，避免短时缓存造成停止后瞬间拒发。
+    if (this.isGenerating({ bypassCache: true })) return null
 
     const scopes: ParentNode[] = []
     for (const candidateScope of [
@@ -6638,21 +6639,22 @@ export class GeminiAdapter extends SiteAdapter {
   // ==================== 生成状态检测 ====================
 
   isGenerating(options?: GeneratingCheckOptions): boolean {
-    return this.checkGeneratingWithCache(
-      () =>
-        this.config.generating.existsSelectors.some((selector) => {
-          let matches: NodeListOf<Element>
-          try {
-            matches = document.querySelectorAll(selector)
-          } catch {
-            return false
+    return this.checkGeneratingWithCache(() => {
+      for (const selector of this.config.generating.existsSelectors) {
+        let matches: NodeListOf<Element>
+        try {
+          matches = document.querySelectorAll(selector)
+        } catch {
+          continue
+        }
+        for (const element of Array.from(matches)) {
+          if (element instanceof HTMLElement && this.isGeminiControlVisible(element)) {
+            return { active: true, element, selector }
           }
-          return Array.from(matches).some(
-            (element) => element instanceof HTMLElement && this.isGeminiControlVisible(element),
-          )
-        }),
-      options,
-    )
+        }
+      }
+      return { active: false }
+    }, options)
   }
 
   getStopButtonSelectors(): string[] {

@@ -481,7 +481,12 @@ export abstract class SiteAdapter {
    */
   protected config?: BuiltinSiteConfig
   private networkGenerationActive = false
-  private generatingCache: { value: boolean; expiresAt: number } | null = null
+  private generatingCache: {
+    value: boolean
+    expiresAt: number
+    matchedElement?: Element | null
+    matchedSelector?: string
+  } | null = null
   protected readonly generatingCacheTtlMs = 220
 
   // ==================== 必须实现的方法 ====================
@@ -807,10 +812,12 @@ export abstract class SiteAdapter {
 
   /**
    * 双向短时 TTL 缓存包装（true / false 均缓存约 220ms），
-   * 非旁路路径优先复用已由 TabManager 确认的 networkGenerationActive，避免流式期高频 DOM 回流。
+   * 非旁路路径优先复用已由 TabManager 确认的 networkGenerationActive，避免流式期高频 DOM 回流；
+   * 若缓存命中 true 且附带 matchedElement，使用零回流 O(1) 连接性与选择器复核，
+   * 在停止按钮被移除或切回发送按钮类名的瞬间即时失效，不引入 220ms 结束沿延迟。
    */
   protected checkGeneratingWithCache(
-    probe: () => boolean,
+    probe: () => boolean | { active: boolean; element?: Element | null; selector?: string },
     options?: GeneratingCheckOptions,
   ): boolean {
     const bypassCache = options?.bypassCache === true
@@ -819,17 +826,53 @@ export abstract class SiteAdapter {
         return true
       }
       const now = performance.now()
-      if (this.generatingCache && now < this.generatingCache.expiresAt) {
-        return this.generatingCache.value
+      const cached = this.generatingCache
+      if (cached && now < cached.expiresAt) {
+        if (cached.value && cached.matchedElement) {
+          const el = cached.matchedElement
+          const stillVisibleAndConnected =
+            el.isConnected !== false &&
+            !el.hasAttribute?.("hidden") &&
+            (el as HTMLElement).style?.display !== "none" &&
+            el.getAttribute?.("aria-hidden") !== "true"
+          let stillMatches = stillVisibleAndConnected
+          if (stillVisibleAndConnected && cached.matchedSelector) {
+            try {
+              stillMatches = el.matches(cached.matchedSelector)
+            } catch {
+              stillMatches = false
+            }
+          }
+          if (stillMatches) {
+            return true
+          }
+          this.generatingCache = null
+        } else {
+          return cached.value
+        }
       }
     }
 
-    const result = probe()
-    this.generatingCache = {
-      value: result,
-      expiresAt: performance.now() + this.generatingCacheTtlMs,
+    const rawResult = probe()
+    const isActive = typeof rawResult === "boolean" ? rawResult : rawResult.active
+    const matchedElement = typeof rawResult === "boolean" ? undefined : rawResult.element
+    let matchedSelector = typeof rawResult === "boolean" ? undefined : rawResult.selector
+    if (isActive && matchedElement && matchedSelector) {
+      try {
+        if (!matchedElement.matches(matchedSelector)) {
+          matchedSelector = undefined
+        }
+      } catch {
+        matchedSelector = undefined
+      }
     }
-    return result
+    this.generatingCache = {
+      value: isActive,
+      expiresAt: performance.now() + this.generatingCacheTtlMs,
+      matchedElement: isActive ? matchedElement : null,
+      matchedSelector: isActive ? matchedSelector : undefined,
+    }
+    return isActive
   }
 
   /** 检测 AI 是否正在生成响应 */

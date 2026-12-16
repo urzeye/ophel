@@ -6760,11 +6760,15 @@ export class ChatGPTAdapter extends SiteAdapter {
   // ==================== 生成状态检测 ====================
 
   isGenerating(options?: GeneratingCheckOptions): boolean {
-    return this.checkGeneratingWithCache(
-      () =>
-        this.findVisibleElementBySelectors([...this.config.generating.existsSelectors]) !== null,
-      options,
-    )
+    return this.checkGeneratingWithCache(() => {
+      for (const selector of this.config.generating.existsSelectors) {
+        const matched = this.findVisibleElementBySelectors([selector])
+        if (matched) {
+          return { active: true, element: matched, selector }
+        }
+      }
+      return { active: false }
+    }, options)
   }
 
   getStopButtonSelectors(): string[] {

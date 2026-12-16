@@ -293,6 +293,11 @@ export const disconnectChatGPTNestedThemeObserver = (): void => {
   nestedThemeObserver?.disconnect()
   nestedThemeObserver = null
   observedNestedThemeBody = null
+  // 非主题过渡窗口的显式停用（如进入 hiddenPaths / 切换适配器 / 销毁）必须清空已同步标记，
+  // 确保后续 resumeChatGPTNestedThemeObserver 时重新对齐停用期间挂载的过期 data-theme 节点。
+  if (!isThemeTransitionActive()) {
+    lastSyncedNestedThemeMode = null
+  }
 }
 
 /** 幂等预注入主题开关补丁样式，避免首次点击切主题时在 ViewTransition 回调内同步解析插表。 */
