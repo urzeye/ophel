@@ -24,6 +24,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Qianwen stop button detection** — Fixed an issue where the in-progress stop button and generation status could no longer be detected after Qianwen's interface update. (#1136)
 - **Claude Page Width and Zen Mode** — Fixed an issue where Page Width adjustment, Zen Mode sidebar collapse, and reply recognition stopped working after Claude's interface update. (#1136)
 - **Kimi Sidebar Conversations and Input Width** — Fixed an issue where sidebar conversation titles and composer width adjustment stopped working after Kimi's interface update. (#1136)
+- **Muse side chat panel** — Fixed an issue where the Muse SitePack only activated on the main chat and did not show the panel in side chats. (#1137)
 
 ---
 
