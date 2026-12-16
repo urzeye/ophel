@@ -96,6 +96,9 @@ export function useDraggable(options: UseDraggableOptions = {}) {
       targetPanel?.removeAttribute("data-edge-snap-transitioning")
       snapTransitionManagedRef.current = false
     }
+    if (!isDraggingRef.current) {
+      activeInteractionPanelRef.current = null
+    }
   }, [])
 
   const flushPendingMove = useCallback(() => {
@@ -269,6 +272,9 @@ export function useDraggable(options: UseDraggableOptions = {}) {
           if (snapTransitionManagedRef.current) {
             panel.removeAttribute("data-edge-snap-transitioning")
             snapTransitionManagedRef.current = false
+          }
+          if (!isDraggingRef.current) {
+            activeInteractionPanelRef.current = null
           }
           onComplete?.()
         }

@@ -934,7 +934,7 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
   isPanelVisibleRef.current = isPanelVisible
   const hasMountedVisibilityRef = useRef(false)
   const triggerScrollSyncRef = useRef<(() => void) | null>(null)
-  const ensureScrollContainerBoundRef = useRef<(() => void) | null>(null)
+  const ensureScrollContainerBoundRef = useRef<((forceCheck?: boolean) => void) | null>(null)
   const triggerLocateCurrentRef = useRef<(() => void) | null>(null)
   // 细粒度订阅所需设置，避免无关设置变更（如面板宽度/主题/其他功能开关）触发整个大纲重渲染
   const outlineFollowMode = useSettingsStore(
@@ -1126,9 +1126,12 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
       setActiveSourceId(state.activeSourceId)
 
       // 更新 ref 以供下次比较（现在是总节点数）
+      const treeCountChanged = newTotalNodes !== prevTotalNodes
       prevTreeLengthRef.current = newTotalNodes
-      // 短对话变长刚出现滚动条，或同 URL 切换 surface 换掉滚动容器时，按需重绑滚动监听
-      ensureScrollContainerBoundRef.current?.()
+      // 仅在条目数变化时复核容器更换，避免搜索输入、展开/折叠节点等纯面板交互触发全页容器查询
+      if (treeCountChanged) {
+        ensureScrollContainerBoundRef.current?.(true)
+      }
     }
     update() // 初始加载
     return manager.subscribe(update)
@@ -1572,6 +1575,7 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
 
     const handleResize = () => {
       if (!isPanelVisibleRef.current || document.hidden) return
+      ensureBound(false)
       handleScroll()
     }
 
@@ -1692,10 +1696,14 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
       })
     }
 
-    triggerScrollSyncRef.current = handleScroll
+    triggerScrollSyncRef.current = () => {
+      ensureBound(false)
+      handleScroll()
+    }
 
     const handleVisibilityChange = () => {
       if (!document.hidden && isPanelVisibleRef.current) {
+        ensureBound(false)
         handleScroll()
       }
     }
@@ -1736,7 +1744,8 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
       runScrollSync()
     }
 
-    const ensureBound = () => {
+    const ensureBound = (forceCheck = false) => {
+      if (!forceCheck && scrollContainer?.isConnected) return
       const latest = manager.getScrollContainer()
       if (!latest) {
         if (scrollContainer && !scrollContainer.isConnected) {
