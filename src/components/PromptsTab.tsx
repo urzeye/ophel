@@ -55,7 +55,7 @@ import { enqueuePrompt, sendOrQueuePrompt } from "~core/prompt-actions"
 import type { PromptManager } from "~core/prompt-manager"
 import { useSupportedAiPlatforms } from "~hooks/useSupportedAiPlatforms"
 import { usePromptChainsStore } from "~stores/prompt-chains-store"
-import { matchesPromptPlatform } from "~stores/prompts-store"
+import { matchesPromptPlatform, usePromptsStore } from "~stores/prompts-store"
 import { useSettingsStore } from "~stores/settings-store"
 import { APP_NAME } from "~utils/config"
 import { t } from "~utils/i18n"
@@ -1075,7 +1075,8 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   )
   const updatePromptQueueSetting = useSettingsStore((state) => state.updateDeepSetting)
 
-  const [prompts, setPrompts] = useState<Prompt[]>([])
+  // 直接订阅提示词 store 作为单一真相源，确保 updateLastUsed 等更新立即驱动「最近使用」重排
+  const prompts = usePromptsStore((state) => state.prompts)
   const [categories, setCategories] = useState<string[]>([])
   const [selectedCategory, setSelectedCategory] = useState<string>(VIRTUAL_CATEGORY.ALL)
   const [searchQuery, setSearchQuery] = useState("")
@@ -1171,6 +1172,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const promptListRef = useRef<HTMLDivElement | null>(null)
   const [locatedPromptId, setLocatedPromptId] = useState<string | null>(null)
   const promptCardHeightsRef = useRef<Map<string, number>>(new Map())
+  const [promptHeightVersion, setPromptHeightVersion] = useState(0)
   const [promptListScrollTop, setPromptListScrollTop] = useState(0)
   const [promptListViewportHeight, setPromptListViewportHeight] = useState(0)
   const promptScrollRafRef = useRef<number | null>(null)
@@ -1186,7 +1188,6 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const loadData = useCallback(() => {
     const allPrompts = manager.getPrompts()
     const allCategories = manager.getCategories()
-    setPrompts(allPrompts)
     setCategories(allCategories)
 
     // 分类有效性检查：如果当前选中的分类不再存在或变空，回退到「全部」（虚拟分类始终有效）
@@ -1403,14 +1404,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   }, [previewModal.show, previewModal.prompt])
 
   const filtered = useMemo(() => {
-    // 显式依赖 prompts，确保 loadData() 刷新词库后同步重算
-    void prompts
     let result: Prompt[]
 
     // 最近使用筛选：显示有 lastUsedAt 的，按时间倒序
     if (selectedCategory === VIRTUAL_CATEGORY.RECENT) {
-      result = manager
-        .getPrompts()
+      result = prompts
         .filter((p) => p.lastUsedAt)
         .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0))
 
@@ -1434,9 +1432,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       result = result.slice(0, 10)
     }
 
-    // 置顶的提示词优先显示（最近使用模式下不重排）
+    // 置顶的提示词优先显示（最近使用模式下不重排；复制数组避免原地 sort 污染 store 快照）
     if (selectedCategory !== VIRTUAL_CATEGORY.RECENT) {
-      result = result.sort((a, b) => {
+      result = [...result].sort((a, b) => {
         if (a.pinned && !b.pinned) return -1
         if (!a.pinned && b.pinned) return 1
         return 0
@@ -2238,16 +2236,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
   }, [shouldVirtualizePrompts])
 
-  const promptVirtualWindow = useMemo(() => {
+  const promptVirtualOffsets = useMemo(() => {
+    void promptHeightVersion
     const count = filtered.length
     if (!shouldVirtualizePrompts || count === 0) {
-      return {
-        startIndex: 0,
-        endIndex: count,
-        topSpacerHeight: 0,
-        bottomSpacerHeight: 0,
-        offsets: null as number[] | null,
-      }
+      return null as number[] | null
     }
 
     const heightsMap = promptCardHeightsRef.current
@@ -2256,6 +2249,21 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     for (let i = 0; i < count; i += 1) {
       const h = heightsMap.get(filtered[i].id) ?? PROMPT_ESTIMATED_CARD_HEIGHT
       offsets[i + 1] = offsets[i] + h
+    }
+    return offsets
+  }, [filtered, shouldVirtualizePrompts, promptHeightVersion])
+
+  const promptVirtualWindow = useMemo(() => {
+    const count = filtered.length
+    const offsets = promptVirtualOffsets
+    if (!shouldVirtualizePrompts || count === 0 || !offsets) {
+      return {
+        startIndex: 0,
+        endIndex: count,
+        topSpacerHeight: 0,
+        bottomSpacerHeight: 0,
+        offsets: null as number[] | null,
+      }
     }
 
     const totalHeight = offsets[count]
@@ -2291,7 +2299,13 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       bottomSpacerHeight: Math.max(0, totalHeight - offsets[endIndex]),
       offsets,
     }
-  }, [filtered, promptListScrollTop, promptListViewportHeight, shouldVirtualizePrompts])
+  }, [
+    filtered.length,
+    promptListScrollTop,
+    promptListViewportHeight,
+    promptVirtualOffsets,
+    shouldVirtualizePrompts,
+  ])
 
   // 虚拟化滚动期间若正在拖拽某张卡片且滚出了可见窗口，仍在同一 keyed 列表中以脱流方式保留其 DOM 节点，
   // 防止原生 HTML5 拖拽源卸载导致 dragend 丢失或拖拽会话中断。
@@ -2333,8 +2347,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     const id = el.dataset.promptId
     if (!id) return
     const measured = el.offsetHeight + 8
-    if (measured > 0) {
+    if (measured > 0 && promptCardHeightsRef.current.get(id) !== measured) {
       promptCardHeightsRef.current.set(id, measured)
+      setPromptHeightVersion((v) => v + 1)
     }
   }, [])
   const isCurrentPlatformFilter =
