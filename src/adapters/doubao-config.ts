@@ -81,7 +81,7 @@ export interface DoubaoSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const DOUBAO_CONFIG_VERSION = 11
+export const DOUBAO_CONFIG_VERSION = 12
 
 const createDoubaoConfig = (): DoubaoSiteConfig => {
   const sidebarRoot = "#flow_chat_sidebar"
@@ -97,7 +97,7 @@ const createDoubaoConfig = (): DoubaoSiteConfig => {
   ]
   const userQueryTextContainer = userQueryTextContainers.join(", ")
   const assistantResponse = `${messageId}:not(.justify-end)`
-  const assistantMarkdownSelectors = [".flow-markdown-body", ".md-box-root"]
+  const assistantMarkdownSelectors = [".md-box-root"]
   const assistantMarkdown = assistantMarkdownSelectors.join(", ")
   const assistantContent = assistantMarkdownSelectors
     .map((selector) => `${assistantResponse} ${selector}`)
@@ -175,7 +175,6 @@ const createDoubaoConfig = (): DoubaoSiteConfig => {
       { selector: ".max-w-\\(--content-max-width\\)", property: "max-width" },
       { selector: ".max-w-\\[var\\(--content-max-width\\)\\]", property: "max-width" },
       { selector: '[style*="--content-max-width"]', property: "--content-max-width" },
-      { selector: ".chrome70-container", property: "--center-content-max-width" },
     ],
     zenMode: {
       hide: ["nav", ".container-hzjmF1"],
@@ -225,9 +224,10 @@ const createDoubaoConfig = (): DoubaoSiteConfig => {
       generatedImageWrapper: '[class*="image-wrapper"]',
       generatedImageGridItem: '[class*="image-box-grid-item"]',
       modelName: ".truncate",
-      // v2 侧边栏标题为悬停滚动（marquee）结构，同一标题在 DOM 中重复 3 份；
-      // 视口 span 的 title 属性始终是完整标题，取它比 textContent 更可靠
-      conversationMarqueeTitle: '[data-testid="conversation-list-v2-item"] span[title]',
+      // v2 侧边栏标题为悬停滚动（marquee）结构，同一标题在 DOM 中重复多份（其余带 aria-hidden="true"）；
+      // 优先取带 title 属性的节点，新版移除 title 后回退到首个非 aria-hidden 的叶子标题 span
+      conversationMarqueeTitle:
+        '[data-testid="conversation-list-v2-item"] span[title], [data-testid="conversation-list-v2-item"] span.block.whitespace-nowrap:not([aria-hidden="true"]):not(:has(*))',
       conversationMenuWrapper: '[class*="chat-item-menu-wrapper-"]',
       conversationMenuTrigger: dropdownMenuTrigger,
       conversationMenuInnerButton: 'button[data-dbx-name="button"]',

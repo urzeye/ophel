@@ -1170,16 +1170,14 @@ export class GrokAdapter extends SiteAdapter {
       return trimmed
     }
 
-    // Grok 会在多个嵌套节点上消费 --content-max-width。
-    // 若直接写入百分比，max-width 会按父容器层层递减，导致最新消息明显更窄。
+    // Grok 会在消息行与输入框多个嵌套节点上消费 --grok-page-max-width。
+    // 若直接写入百分比，max-width 会按父容器层层递减，导致输入框相对消息行异常收窄。
     // 这里转成基于视口的绝对长度，避免嵌套百分比叠缩。
     return `min(${numeric}vw, calc(100vw - 32px))`
   }
 
   getWidthSelectors() {
-    // Grok 使用 CSS 变量 --content-max-width 控制主内容区域宽度
-    // 该变量定义在包含响应式断点的外层容器上。
-    // 不能命中内部的 max-w-[--content-max-width] 消费节点，否则会造成最新消息宽度异常收缩。
+    // Grok 通过 #grok-content-area 上的 CSS 变量 --grok-page-max-width 统一控制消息区与输入框宽度
     return this.config.widthSelectors.map((selector) => ({
       ...selector,
       transformValue: (width: string) => this.normalizeContentMaxWidth(width),
@@ -1382,17 +1380,26 @@ export class GrokAdapter extends SiteAdapter {
     `
   }
 
-  private cloneUserQuerySource(element: Element): HTMLElement | null {
+  private cloneUserQuerySource(element: Element): HTMLElement {
     const markdownContainer = element.querySelector(
       this.config.sitePrivateSelectors.responseMarkdown,
     )
-    if (!markdownContainer) {
-      return null
-    }
 
-    const originalWrapper = markdownContainer.querySelector(".gh-user-query-original")
-    const source = (originalWrapper || markdownContainer).cloneNode(true) as HTMLElement
+    // 新版用户消息无 markdown 容器，正文在 [data-bubble-text] 里；
+    // 此时克隆整条消息，但剔除说话人标题、签名 span 与操作区，否则大纲会带上 "You" 前缀
+    const source = (
+      markdownContainer
+        ? markdownContainer.querySelector(".gh-user-query-original") || markdownContainer
+        : element
+    ).cloneNode(true) as HTMLElement
     source.querySelectorAll(".gh-user-query-markdown").forEach((node) => node.remove())
+    if (!markdownContainer) {
+      source
+        .querySelectorAll(
+          `${this.config.sitePrivateSelectors.userQueryNoise}, ${this.config.sitePrivateSelectors.userMessageActions}`,
+        )
+        .forEach((node) => node.remove())
+    }
     return source
   }
 
@@ -1425,24 +1432,18 @@ export class GrokAdapter extends SiteAdapter {
   }
 
   extractUserQueryText(element: Element): string {
-    const source = this.cloneUserQuerySource(element)
-    if (!source) {
-      return this.extractTextWithLineBreaks(element).trim()
-    }
-
-    return this.extractTextWithLineBreaks(source).trim()
+    return this.extractTextWithLineBreaks(this.cloneUserQuerySource(element)).trim()
   }
 
   extractUserQueryMarkdown(element: Element): string {
     const source = this.cloneUserQuerySource(element)
-    if (source) {
-      const markdown = this.extractUserQueryMarkdownFromSource(source)
-      if (markdown) {
-        return markdown
-      }
+    const markdown = this.extractUserQueryMarkdownFromSource(source)
+    if (markdown) {
+      return markdown
     }
 
-    return element.textContent?.trim() || ""
+    // 正文为空（如纯附件消息）时用清洗后的克隆取纯文本，避免带回说话人标题 "You"
+    return this.extractTextWithLineBreaks(source).trim()
   }
 
   extractUserQueryExportContent(element: Element): string {
@@ -1527,10 +1528,6 @@ export class GrokAdapter extends SiteAdapter {
 
   private extractGrokUserBodyMarkdown(element: Element): string {
     const source = this.cloneUserQuerySource(element)
-    if (!source) {
-      return this.extractUserQueryText(element)
-    }
-
     this.removeGrokUserAttachmentNodes(source)
     this.removeGrokExportDecorations(source, { removeImages: true })
     const markdown = this.extractUserQueryMarkdownFromSource(source)
@@ -3447,22 +3444,27 @@ export class GrokAdapter extends SiteAdapter {
 
   /**
    * 切换 Grok 主题
-   * Grok 使用 localStorage("theme") 和 document.documentElement.classList 控制主题
-   * 注意：不要向当前文档派发合成 storage 事件，Grok 会响应它并把主题回弹为内部状态，
-   * 与 ThemeManager 的宿主监听形成回写循环导致页面卡死；真实 setItem 已会通知其他标签页。
+   * 新版 Grok（StyleX 原子类，主题类名随主题整体重渲染）在启动时读取
+   * localStorage("theme")，并监听同文档派发的 storage 事件即时重渲染新主题（2026-12 实测）。
+   * 因此写入后必须派发 StorageEvent，否则主题只在下次刷新时生效；
+   * html class 与 colorScheme 写入只是兜底，应用重渲染时会自行覆盖。
    * @param targetMode 目标主题模式
    */
   async toggleTheme(targetMode: "light" | "dark"): Promise<boolean> {
     try {
-      // 更新 localStorage
       localStorage.setItem("theme", targetMode)
 
-      // 更新 document.documentElement 的类
       document.documentElement.classList.remove("light", "dark")
       document.documentElement.classList.add(targetMode)
-
-      // 更新 color-scheme
       document.documentElement.style.colorScheme = targetMode
+
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "theme",
+          newValue: targetMode,
+          storageArea: localStorage,
+        }),
+      )
 
       return true
     } catch (error) {

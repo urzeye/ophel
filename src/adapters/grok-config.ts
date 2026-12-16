@@ -43,6 +43,7 @@ type GrokPrivateSelectors = SitePrivateSelectors & {
   conversationTitle: string
   messageBubble: string
   userMessageActions: string
+  userQueryNoise: string
   responseMarkdown: string
   responseRoot: string
   exportDecoration: string
@@ -72,29 +73,22 @@ export interface GrokSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const GROK_CONFIG_VERSION = 9
+export const GROK_CONFIG_VERSION = 10
 
 const createGrokConfig = (): GrokSiteConfig => {
-  const sidebarScrollContainer =
-    '#app-sidebar [data-slot="sidebar-scrollport"], [data-sidebar="content"]'
+  const sidebarScrollContainer = '#app-sidebar [data-slot="sidebar-scrollport"]'
   const conversationItem = 'a[href^="/c/"], a[href^="https://grok.com/c/"]'
   const cmdkItem = "[cmdk-item]"
-  const messageBubble = ".message-bubble"
-  // 新版页面用 data-testid 区分用户/AI 消息；保留 rounded-br-lg 兼容未改版页面
-  const userQuery = `[data-testid="user-message"], ${messageBubble}.rounded-br-lg`
-  // 新版用户气泡已无 rounded-br-lg，旧反选必须额外排除用户气泡，
-  // 否则会把用户消息误判为 AI 回复
-  const assistantResponse = `[data-testid="assistant-message"], ${messageBubble}:not(.rounded-br-lg):not([data-testid="user-message"])`
-  const responseMarkdown = ".response-content-markdown"
+  const messageBubble =
+    '[data-message-bubble], [data-testid="user-message"], [data-testid="assistant-message"]'
+  const userQuery = '[data-testid="user-message"]'
+  const assistantResponse = '[data-testid="assistant-message"]'
+  const responseMarkdown = ':is([data-response-markdown="true"], .response-content-markdown)'
   const stopButton = ['button[aria-label*="停止"]', 'button[aria-label*="Stop"]']
   const appLayoutScope = "#grok-app-root"
-  // 新版布局主区域是 div#grok-content-area[role="main"]，不再渲染 <main>；
-  // 选择器优先 id / role 等语义锚点，旧的 main 作用域仅作兼容回退
+  // 现版布局主区域是 div#grok-content-area[role="main"]，通过 CSS 变量 --grok-page-max-width 控制内容与输入区宽度
   const contentAreaScope = "#grok-content-area"
-  const legacyMainScope = "main[data-mcp-app-fullscreen-container]"
   const panelAvoidanceScope = `${contentAreaScope}, [role="main"]`
-  const contentWidth = '[class*="[--content-max-width:"]'
-  const inlineContentWidth = '[style*="--content-max-width"]'
 
   return {
     capabilities: [...BUILTIN_FEATURE_CAPABILITIES[SITE_IDS.GROK]],
@@ -115,7 +109,7 @@ const createGrokConfig = (): GrokSiteConfig => {
         'form button[type="submit"]',
         '.query-bar button[type="submit"]',
       ],
-      responseContainer: "#grok-content-area, [role='main'], main",
+      responseContainer: "#grok-content-area, [role='main']",
       chatContent: ['[class*="prose"]', '[dir="ltr"]'],
       userQuery,
       assistantResponse,
@@ -147,19 +141,15 @@ const createGrokConfig = (): GrokSiteConfig => {
     },
     export: {
       userQuerySelector: userQuery,
-      // assistantResponse 是逗号并集，必须用 :is() 包裹，
-      // 否则后代组合器只作用于最后一个分支
-      assistantResponseSelector: `:is(${assistantResponse}) ${responseMarkdown}`,
+      assistantResponseSelector: `${assistantResponse} ${responseMarkdown}`,
       turnSelector: null,
       useShadowDOM: false,
     },
     widthSelectors: [
-      { selector: contentWidth, property: "--content-max-width" },
-      { selector: inlineContentWidth, property: "--content-max-width" },
+      { selector: contentAreaScope, property: "--grok-page-max-width", noCenter: true },
     ],
     zenMode: {
-      // 新版侧边栏是 aside#app-sidebar（data-sidebar 属性已移除）；旧选择器留作兼容
-      hide: ["aside#app-sidebar", '[data-sidebar="sidebar"]', ".text-sidebar-foreground"],
+      hide: ["aside#app-sidebar"],
     },
     quickQuote: "native",
     sitePrivateSelectors: {
@@ -170,10 +160,7 @@ const createGrokConfig = (): GrokSiteConfig => {
         ".absolute.bg-surface-l2.p-1.rounded-full button",
       ],
       sidebarScrollContainer,
-      // 新版聊天滚动容器带 data-testid（px-gutter 已移至内部行元素）；
-      // 保留 overflow-y-auto + px-gutter 与 overflow-auto 兼容旧结构
-      mainScrollContainer:
-        '[data-testid="chat-transcript-scroller"], [class*="overflow-y-auto"][class*="px-gutter"], [class*="overflow-auto"]',
+      mainScrollContainer: '[data-testid="chat-transcript-scroller"], [class*="overflow-auto"]',
       fallbackScrollContainers: '[class*="overflow-y-auto"], [class*="overflow-auto"]',
       viewAllButton: "button.w-full.justify-start.text-xs.text-secondary.font-semibold",
       cmdkList: '[cmdk-list-sizer=""], [cmdk-list]',
@@ -183,10 +170,12 @@ const createGrokConfig = (): GrokSiteConfig => {
       actionDialog: '[role="dialog"]',
       cmdkRoot: "[cmdk-root]",
       actionIconNodes: "svg, path, use, [data-icon], [class*='icon'], [aria-label]",
-      // 新版会话标题在 data-testid="conversation-title" 容器内；旧类名留作兼容
-      conversationTitle: '[data-testid="conversation-title"], .conversation-title',
+      conversationTitle: '[data-testid="conversation-title"]',
       messageBubble,
       userMessageActions: '[data-testid="user-message-actions"]',
+      // 新版用户消息里的非正文节点：屏读说话人标题（h2 "You"）与空的签名 span，
+      // 提取用户问题文本/导出前剔除，避免大纲出现 "You" 前缀
+      userQueryNoise: 'h2[data-no-copy="true"], span[data-signature]',
       responseMarkdown,
       responseRoot: '[id^="response-"]',
       exportDecoration: 'button, [role="button"], svg, [aria-hidden="true"]',
@@ -196,11 +185,9 @@ const createGrokConfig = (): GrokSiteConfig => {
       modelName: ".font-semibold",
       appLayoutScope,
       panelAvoidanceScope,
-      // chat-transcript-scroller 的 data-testid 全页唯一，不需作用域前缀；
-      // px-gutter 分支仅服务旧版 <main> 布局
-      chatSafeArea: `[data-testid="chat-transcript-scroller"], ${legacyMainScope} [class*="overflow-y-auto"][class*="px-gutter"]`,
-      newChatLogoSafeArea: `${contentAreaScope} .flex.flex-col.items-center.justify-center.w-full.max-w-breakout:has(svg[variant="hero"]), ${legacyMainScope} .flex.flex-col.items-center.justify-center.w-full.max-w-breakout:has(svg[variant="hero"])`,
-      inputSafeArea: `${contentAreaScope} .absolute.inset-x-0.bottom-0.mx-auto.max-w-breakout, ${legacyMainScope} .absolute.inset-x-0.bottom-0.mx-auto.max-w-breakout`,
+      chatSafeArea: '[data-testid="chat-transcript-scroller"]',
+      newChatLogoSafeArea: `${contentAreaScope} .flex.flex-col.items-center.justify-center.w-full.max-w-breakout:has(svg[variant="hero"])`,
+      inputSafeArea: `${contentAreaScope} div:has([data-testid="chat-transcript-scroller"]) + div:has(form[data-composer]), ${contentAreaScope} .absolute.inset-x-0.bottom-0.mx-auto.max-w-breakout`,
       canvasSafeArea: `${appLayoutScope} aside:has(iframe.w-full.flex-1)`,
     },
   }

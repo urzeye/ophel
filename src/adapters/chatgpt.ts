@@ -559,7 +559,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private getChatGPTConversationId(el: Element): string | null {
-    // [CHATGPT-APP-SHELL]: 优先从新版外层或自身 data-* 属性中提取 conversation ID
+    // 从 App-Shell 节点或自身 data-* 属性中提取 conversation ID
     const closestKey =
       typeof el.closest === "function"
         ? el
@@ -578,7 +578,6 @@ export class ChatGPTAdapter extends SiteAdapter {
       if (match) return match[1]
     }
 
-    // [LEGACY-CHATGPT-V1]: 旧版从 href 属性提取，待新版全量后清理
     const href = el.getAttribute(this.config.conversation.idFrom.attr ?? "href") || ""
     return href.match(new RegExp(this.config.conversation.idFrom.regex, "i"))?.[1] || null
   }
@@ -590,7 +589,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private getChatGPTConversationTitleElement(el: Element): Element | null {
-    // [CHATGPT-APP-SHELL]: 新版在 .sidebar-item 或自身节点上带有 aria-label 标题
+    // App-Shell 在 .sidebar-item 或自身节点上带有 aria-label 标题
     const sidebarItem = el.matches(".sidebar-item") ? el : el.querySelector(".sidebar-item")
     if (sidebarItem?.getAttribute("aria-label")) {
       return sidebarItem
@@ -599,11 +598,9 @@ export class ChatGPTAdapter extends SiteAdapter {
       return el
     }
 
-    // [CHATGPT-APP-SHELL]: 新版跑马灯内容节点
     const marqueeTitle = el.querySelector('[data-marquee-content="true"] [dir="auto"]')
     if (marqueeTitle) return marqueeTitle
 
-    // [LEGACY-CHATGPT-V1]: 旧版标题选择器，待新版全量后清理
     const primarySelector = this.config.conversation.titleSelector
     if (primarySelector) {
       const primary = el.querySelector(primarySelector)
@@ -641,28 +638,12 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private isChatGPTConversationPinned(el: Element): boolean {
-    // [CHATGPT-APP-SHELL]: 新版通过 data-pinned-content-tab-drop-key 或取消置顶按钮判断
-    const hasPinnedKey =
+    return (
       Boolean(el.getAttribute("data-pinned-content-tab-drop-key")) ||
       (typeof el.closest === "function" &&
         Boolean(el.closest("[data-pinned-content-tab-drop-key]"))) ||
       Boolean(el.querySelector('button[aria-label*="取消置顶"], button[aria-label*="Unpin" i]'))
-    if (hasPinnedKey) {
-      return true
-    }
-
-    // [LEGACY-CHATGPT-V1]: 旧版置顶项不在 #history 内或含有多个 trailing 图标，待全量后清理
-    const privateSelectors = this.config.sitePrivateSelectors
-    const historySelector = this.config.selectors.sidebarScrollContainer
-    const history = historySelector ? document.querySelector(historySelector) : null
-    if (history && !history.contains(el)) {
-      return true
-    }
-
-    const trailingPair = el.querySelector(privateSelectors.conversationPinnedTrailingPair)
-    const trailingIcons =
-      trailingPair?.querySelectorAll(privateSelectors.conversationPinnedTrailingIcon) || []
-    return trailingIcons.length > 1
+    )
   }
 
   getConversationList(): ConversationInfo[] {
@@ -681,21 +662,11 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   getSidebarScrollContainer(): Element | null {
-    // [CHATGPT-APP-SHELL]: 优先匹配新版专用侧边栏滚动容器
-    const newSidebarScroll = document.querySelector("div[data-app-action-sidebar-scroll]")
-    if (newSidebarScroll) return newSidebarScroll
+    const sidebarScroll = document.querySelector(this.config.selectors.sidebarScrollContainer)
+    if (sidebarScroll) return sidebarScroll
 
-    // [LEGACY-CHATGPT-V1]: 侧边栏滚动容器 - 通过 #history 向上查找最近的 nav 元素，待全量后清理
-    const historySelector = this.config.selectors.sidebarScrollContainer
-    const history = historySelector ? document.querySelector(historySelector) : null
-    if (history) {
-      const nav = history.closest("nav")
-      if (nav) return nav
-    }
     const conversationLink = this.getChatGPTConversationLinks()[0]
-    const nav = conversationLink?.closest("nav")
-    if (nav) return nav
-    return null
+    return conversationLink?.closest("nav") || null
   }
 
   getConversationObserverConfig(): ConversationObserverConfig {
@@ -959,7 +930,6 @@ export class ChatGPTAdapter extends SiteAdapter {
   private syncSidebarAfterRemoteDelete(id: string) {
     const row = this.findConversationRow(id)
     if (!row) return
-    // [LEGACY-CHATGPT-V1] li / [CHATGPT-APP-SHELL] [role='listitem']
     const container = row.closest("li, [role='listitem']") || row
     container.remove()
   }
@@ -1131,7 +1101,6 @@ export class ChatGPTAdapter extends SiteAdapter {
     const itemContainer = this.findConversationItemContainer(row, id)
     const rawCandidates = [
       itemContainer,
-      // [LEGACY-CHATGPT-V1] li / [CHATGPT-APP-SHELL] [role='listitem']
       row.closest("li, [role='listitem']"),
       row.parentElement,
       row,
@@ -1186,17 +1155,10 @@ export class ChatGPTAdapter extends SiteAdapter {
         }
       }
 
-      // [LEGACY-CHATGPT-V1]: current.id === "history" 待全量后清理
-      // [CHATGPT-APP-SHELL]: data-app-action-sidebar-scroll
-      if (
-        current.id === "history" ||
-        Boolean(current.getAttribute("data-app-action-sidebar-scroll"))
-      )
-        break
+      if (Boolean(current.getAttribute("data-app-action-sidebar-scroll"))) break
       current = current.parentElement
     }
 
-    // [LEGACY-CHATGPT-V1] li / [CHATGPT-APP-SHELL] [role='listitem']
     return (
       fallback ||
       (row.closest("li, [role='listitem']") as HTMLElement | null) ||
@@ -1228,8 +1190,6 @@ export class ChatGPTAdapter extends SiteAdapter {
 
     const targetRow = this.findConversationRow(id)
 
-    // [LEGACY-CHATGPT-V1]: li 待全量后清理
-    // [CHATGPT-APP-SHELL]: [role="listitem"]
     const owner = button.closest("li, [role='listitem']")
     if (owner) {
       if (targetRow && (owner === targetRow || owner.contains(targetRow))) {
@@ -1474,11 +1434,6 @@ export class ChatGPTAdapter extends SiteAdapter {
           property: "max-width",
           extraCss: "width: 100% !important; min-width: 0 !important;",
         },
-        {
-          selector: privateSelectors.panelLibraryComposerFormWidth,
-          property: "max-width",
-          extraCss: "width: 100% !important; min-width: 0 !important;",
-        },
         ...CHATGPT_NEW_UX_WIDTH_SELECTORS,
         // 避免避让规则里继承的 --thread-content-max-width: 100% 把 DIL 表格拉满
         // container query 容器（issue #1037）；px 目标值原样生效。
@@ -1510,37 +1465,6 @@ export class ChatGPTAdapter extends SiteAdapter {
           insetMode: "edge",
           extraCss:
             "box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelNewChatHeadingInset,
-          insetMode: "edge",
-          extraCss:
-            "box-sizing: border-box; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelThreadInset,
-          insetMode: "edge",
-          extraCss:
-            "box-sizing: border-box; width: 100% !important; max-width: 100% !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelCanvasDialogInset,
-          applySide: "right",
-          insetMode: "edge",
-          extraCss: "box-sizing: border-box !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelLibraryShellInset,
-          insetMode: "edge",
-          extraCss: "box-sizing: border-box !important; min-width: 0 !important;",
-        },
-        {
-          selector: privateSelectors.panelLibraryComposerWrapperInset,
-          leftProperty: "left",
-          rightProperty: "right",
-          insetMode: "edge",
-          extraCss:
-            "translate: none !important; transform: none !important; width: auto !important; max-width: none !important; min-width: 0 !important; box-sizing: border-box !important;",
         },
       ],
       defaultWidth: "768px",
@@ -1809,10 +1733,6 @@ export class ChatGPTAdapter extends SiteAdapter {
   // ==================== 大纲提取 ====================
 
   getUserQuerySelector(): string {
-    if (this.isCodexTaskPage()) {
-      return `${this.config.selectors.userQuery}, ${this.config.sitePrivateSelectors.codexTaskUserQuery}`
-    }
-
     return this.config.selectors.userQuery
   }
 
@@ -1829,10 +1749,6 @@ export class ChatGPTAdapter extends SiteAdapter {
     `
   }
 
-  private isCodexTaskPage(): boolean {
-    return /^\/(?:s\/cd_[^/]+|codex\/cloud\/tasks\/task_[^/]+)/i.test(window.location.pathname)
-  }
-
   private getDotsOutlineContainer(): HTMLElement | null {
     if (!this.isDotsRoute()) return null
 
@@ -1840,20 +1756,6 @@ export class ChatGPTAdapter extends SiteAdapter {
       document.querySelectorAll(this.config.sitePrivateSelectors.dotsMessageContainer),
     ).filter((el): el is HTMLElement => el instanceof HTMLElement)
     return matches.find((el) => this.isResponseContainerVisible(el)) ?? matches[0] ?? null
-  }
-
-  private getCodexTaskOutlineContainer(): Element | null {
-    if (!this.isCodexTaskPage()) return null
-
-    const markdown = document.querySelector(this.config.sitePrivateSelectors.codexTaskMarkdown)
-    if (!markdown) return null
-
-    const parent = markdown.parentElement
-    if (parent?.querySelector(this.config.sitePrivateSelectors.codexTaskUserQuery)) {
-      return parent
-    }
-
-    return markdown
   }
 
   /**
@@ -1892,7 +1794,7 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   private getOutlineExtractionContainer(): Element | null {
-    return this.getCodexTaskOutlineContainer() || this.findCurrentResponseContainer()
+    return this.findCurrentResponseContainer()
   }
 
   private findUserQueryTextContainer(element: Element): {
@@ -3966,16 +3868,13 @@ export class ChatGPTAdapter extends SiteAdapter {
       return signature
     }
 
-    const useContainerScope = needDomWordCount && this.isCodexTaskPage()
     const gapScopeCache = new Map<Element | null, string>()
     const getGapScopeSignature = (gapUserQuery: Element | null): string => {
       const cached = gapScopeCache.get(gapUserQuery)
       if (cached) return cached
       const bucket = gapUserQuery ? assistantsByUserQuery.get(gapUserQuery) ?? [] : []
       const scope =
-        useContainerScope || bucket.length === 0
-          ? getTextSignature(container)
-          : bucket.map(getTextSignature).join("+")
+        bucket.length === 0 ? getTextSignature(container) : bucket.map(getTextSignature).join("+")
       gapScopeCache.set(gapUserQuery, scope)
       return scope
     }
@@ -4019,12 +3918,6 @@ export class ChatGPTAdapter extends SiteAdapter {
               excluded.forEach((el) => el.remove())
               totalText += clone.textContent || ""
             }
-          }
-
-          if (!totalText && this.isCodexTaskPage()) {
-            totalText =
-              container.querySelector(this.config.sitePrivateSelectors.codexTaskMarkdown)
-                ?.textContent || ""
           }
 
           const text = totalText.trim()

@@ -78,7 +78,7 @@ export interface QianwenSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const QIANWEN_CONFIG_VERSION = 4
+export const QIANWEN_CONFIG_VERSION = 5
 
 const createQianwenConfig = (): QianwenSiteConfig => {
   const questionItem =
@@ -140,7 +140,6 @@ const createQianwenConfig = (): QianwenSiteConfig => {
     '[data-chat-input-shell="true"]',
     '[data-qw-chat-input-position="chat"]',
   ].join(", ")
-  const chatTextarea = '[class*="chatTextarea"]'
   const slateEditor = '[data-slate-editor="true"]'
   const messageList = ".message-list-scroll-container, #message-list-scroller"
   const messageListArea = "#qwen-message-list-area"
@@ -164,7 +163,13 @@ const createQianwenConfig = (): QianwenSiteConfig => {
   const sidebar = "aside#new-nav-tab-wrapper"
   const thinking =
     '.qc-thinking-header, [class*="thinkingWrap"], [class*="thinkingContent"], [class*="thinkingHeader"], [class*="thinkingTitle"]'
-  const stopButton = '[class*="stop-"], [class*="stopBtn"], div[class*="stop"]'
+  const stopButton = [
+    'button[aria-label*="停止"]',
+    'button[aria-label*="Stop" i]',
+    '[class*="stop-"]',
+    '[class*="stopBtn"]',
+    'div[class*="stop"]',
+  ].join(", ")
   const modelDialog = '[role="dialog"], [data-radix-popper-content-wrapper]'
   const modelDialogItem = [
     '[role="dialog"] [id="tongyi-for-guide-model"]',
@@ -191,17 +196,12 @@ const createQianwenConfig = (): QianwenSiteConfig => {
     capabilities: [...BUILTIN_FEATURE_CAPABILITIES[SITE_IDS.QIANWEN]],
     selectors: {
       textarea: [
-        chatTextarea,
         `${chatInput} [contenteditable="true"]`,
         `${slateEditor}[contenteditable="true"]`,
         'div[role="textbox"][contenteditable="true"]',
         "textarea",
       ],
-      submitButton: [
-        '[class*="operateBtn"]',
-        '[data-icon-type="qwpcicon-sendChat"]',
-        "button[type='submit']",
-      ],
+      submitButton: ['[data-icon-type="qwpcicon-sendChat"]', "button[type='submit']"],
       responseContainer,
       chatContent: [questionItem, answerItem],
       userQuery: questionItem,
@@ -287,8 +287,8 @@ const createQianwenConfig = (): QianwenSiteConfig => {
     sitePrivateSelectors: {
       chatInput,
       slateEditor,
-      submitButtonCandidates: '[class*="operateBtn"], [data-icon-type="qwpcicon-sendChat"]',
-      submitButtonClickable: '[class*="operateBtn"], button, [role="button"]',
+      submitButtonCandidates: '[data-icon-type="qwpcicon-sendChat"]',
+      submitButtonClickable: 'button, [role="button"]',
       messageList,
       messageListArea,
       scrollRootCandidates: [messageList, messageListArea, pageScrollContainer],

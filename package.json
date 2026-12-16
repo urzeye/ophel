@@ -141,7 +141,6 @@
       "https://aistudio.google.com/*",
       "https://*.googleusercontent.com/*",
       "https://chatgpt.com/*",
-      "https://chat.openai.com/*",
       "https://*.oaiusercontent.com/*",
       "https://grok.com/*",
       "https://claude.ai/*",

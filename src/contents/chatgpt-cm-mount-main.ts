@@ -10,7 +10,7 @@ import type { PlasmoCSConfig } from "plasmo"
 import { installChatGptCmBatchMount } from "~core/chatgpt-cm-batch-mount"
 
 export const config: PlasmoCSConfig = {
-  matches: ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+  matches: ["https://chatgpt.com/*"],
   world: "MAIN",
   run_at: "document_start",
 }

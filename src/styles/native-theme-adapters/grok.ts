@@ -5,7 +5,7 @@ export const grokNativeThemeCss = `
 }
 
 /* 侧边栏背景 */
-[data-sidebar="sidebar"] {
+aside#app-sidebar {
     background-color: color-mix(in srgb, var(--gh-primary) 2%, var(--gh-bg)) !important;
 }
 

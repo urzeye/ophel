@@ -110,14 +110,14 @@ export interface AIStudioSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const AISTUDIO_CONFIG_VERSION = 6
+export const AISTUDIO_CONFIG_VERSION = 7
 
 const createAIStudioConfig = (): AIStudioSiteConfig => {
   const turn = "ms-chat-turn"
   const userQuery = ".chat-turn-container.user"
   const assistantResponse = ".chat-turn-container.model"
   const assistantFragment = `${assistantResponse}, .model-prompt-container`
-  const thoughtChunk = "ms-thought-chunk"
+  const thoughtChunk = "ms-thought-chunk, ms-agent-activity-steps"
   const libraryRoot = "ms-library-table"
   const libraryConversationLink = [
     `${libraryRoot} table a[href*="/prompts/"]:not([href*="new_chat"])`,
@@ -148,10 +148,10 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
         'textarea[placeholder*="Start typing"]',
       ],
       submitButton: [
-        'ms-run-button button[type="submit"]',
-        'ms-run-button.supports-add-instead-of-run button[type="submit"]',
-        'button[ms-button][type="submit"]',
-        'button.ms-button-primary[type="submit"]',
+        "ms-run-button button.ms-button-primary",
+        "ms-run-button button",
+        "ms-run-button.supports-add-instead-of-run button",
+        "button[ms-button].ms-button-primary",
       ],
       responseContainer: ".chat-container, main",
       chatContent: [".chat-turn-container", '[class*="message"]', '[class*="response"]'],
@@ -218,7 +218,7 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
       },
     ],
     zenMode: {
-      hide: ["ms-navbar", "ms-navbar-v2", "ms-right-side-panel"],
+      hide: ["ms-navbar-v2", "ms-right-side-panel"],
     },
     cleanMode: {
       hide: ["ms-hallucinations-disclaimer"],
@@ -232,8 +232,6 @@ const createAIStudioConfig = (): AIStudioSiteConfig => {
       scrollbarButton: [
         "ms-items-scrollbar button[aria-controls]",
         "ms-items-scrollbar button[data-test-item-id]",
-        "ms-prompt-scrollbar button[aria-controls]",
-        "ms-prompt-scrollbar button[data-test-item-id]",
       ].join(", "),
       activeScrollbarButton: '[aria-pressed="true"], .ms-button-active',
       pageHeading: "h1[class*='mode-title'], h1.page-title, .page-title h1",

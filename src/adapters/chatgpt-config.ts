@@ -32,14 +32,10 @@ interface ChatGPTSiteSelectors extends SitePackSelectors {
 type ChatGPTPrivateSelectors = SitePrivateSelectors & {
   nativeQuotePopover: string[]
   conversationTitleFallback: string[]
-  conversationPinnedTrailingPair: string
-  conversationPinnedTrailingIcon: string
   conversationActionButton: string
   conversationActionIndicator: string
   conversationMenu: string
   conversationMenuItem: string
-  codexTaskMarkdown: string
-  codexTaskUserQuery: string
   dotsMessageContainer: string
   dotsMessageText: string
   dotsUserMessageActions: string
@@ -65,12 +61,6 @@ type ChatGPTPrivateSelectors = SitePrivateSelectors & {
   panelThreadContentWidth: string
   panelThreadLegacyWidth: string
   panelComposerFormWidth: string
-  panelLibraryComposerFormWidth: string
-  panelNewChatHeadingInset: string
-  panelThreadInset: string
-  panelCanvasDialogInset: string
-  panelLibraryShellInset: string
-  panelLibraryComposerWrapperInset: string
   modelMenu: string
   modelMenuItem: string
   modelMessageSlug: string
@@ -97,7 +87,7 @@ export interface ChatGPTSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CHATGPT_CONFIG_VERSION = 13
+export const CHATGPT_CONFIG_VERSION = 14
 
 export const CHATGPT_NEW_UX_SCOPE =
   'main[data-app-shell-main-surface]:has([data-app-action-timeline-scroll], [data-thread-user-message-navigation-content="true"], [data-role="messages-scroll"])'
@@ -105,9 +95,7 @@ export const CHATGPT_HOME_COMPOSER_SELECTOR =
   'form[data-composer-placement="home"]:is([data-chatgpt-composer], [data-thread-find-composer="true"])'
 export const CHATGPT_HOME_UX_SCOPE = `main[data-app-shell-main-surface]:has(${CHATGPT_HOME_COMPOSER_SELECTOR})`
 export const CHATGPT_PAGE_WIDTH_SCOPE = `:is(${CHATGPT_NEW_UX_SCOPE}, ${CHATGPT_HOME_UX_SCOPE})`
-// 作用域不增加优先级，让新版布局规则仍能覆盖通用宽度规则。
-const CHATGPT_LEGACY_WIDTH_SCOPE = `:where(#thread, ${CHATGPT_PAGE_WIDTH_SCOPE})`
-// Normalize local width owners after broad legacy rules, which also affect nested rows and their margins.
+// Normalize local width owners so nested rows and margins stay aligned.
 export const CHATGPT_NEW_UX_WIDTH_SELECTORS: Omit<WidthSelectorConfig, "transformValue">[] = [
   {
     selector: `${CHATGPT_PAGE_WIDTH_SCOPE} [class*="--thread-content-responsive-max-width:"]`,
@@ -175,39 +163,23 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
   ].join(", ")
   const userQueryText = ".whitespace-pre-wrap"
   const srOnly = ".sr-only"
-  const codexTaskMarkdown = ".markdown.markdown-new-styling"
-  const codexTaskUserQuery = `.self-end.bg-token-bg-tertiary ${userQueryText}`
-  // 侧边栏对话项选择器：
-  // [LEGACY-CHATGPT-V1]: 旧版 Next.js 结构，以 a[data-sidebar-item] 渲染，待全量迁移后清理
-  // [CHATGPT-APP-SHELL]: 新版 App-Shell 架构，以带 conversation-key 的 div 渲染
+  // 侧边栏对话项选择器（App-Shell 架构，以带 conversation-key / pinned-key 的 div 渲染）
   const conversationItem = [
-    'a[data-sidebar-item="true"][href^="/c/"]',
-    'a[data-sidebar-item="true"][href*="chatgpt.com/c/"]',
-    'a[data-sidebar-item="true"][href^="/g/"][href*="/c/"]',
-    'a[data-sidebar-item="true"][href*="chatgpt.com/g/"][href*="/c/"]',
     "div[data-sidebar-chatgpt-conversation-key]",
     "div[data-pinned-content-tab-drop-key]",
   ].join(", ")
   const stopButton = [
-    // [LEGACY-CHATGPT-V1]: 旧版停止生成按钮选择器
-    '[data-testid="stop-button"]',
-    'form[data-type="unified-composer"] #composer-submit-button[aria-label*="Stop"]',
-    'form[data-type="unified-composer"] #composer-submit-button[aria-label*="停止"]',
-    'form[data-type="unified-composer"] button.composer-submit-btn[aria-label*="Stop"]',
-    'form[data-type="unified-composer"] button.composer-submit-btn[aria-label*="停止"]',
-    // [CHATGPT-APP-SHELL]: 新版 App-Shell 停止生成按钮选择器
+    // App-Shell 停止生成按钮
     'form[data-chatgpt-composer] button[aria-label*="Stop"]',
     'form[data-chatgpt-composer] button[aria-label*="停止"]',
     'form[data-thread-find-composer="true"] button[aria-label*="Stop"]',
     'form[data-thread-find-composer="true"] button[aria-label*="停止"]',
-    // [CHATGPT-DOTS]: Dots 底部 composer 停止按钮
+    // Dots 底部 composer 停止按钮
     '[data-codex-composer-root] button[aria-label*="Stop"]',
     '[data-codex-composer-root] button[aria-label*="停止"]',
   ]
   const modelSelectorButton = [
-    // [LEGACY-CHATGPT-V1]: 旧版模型切换胶囊按钮
-    'button[class*="__composer-pill"][aria-haspopup="menu"]',
-    // [CHATGPT-APP-SHELL]: 新版模型切换/推理强度菜单按钮
+    // App-Shell 模型切换/推理强度菜单按钮
     'button[data-composer-navigation-target="reasoning"][aria-haspopup="menu"]',
     'button[data-codex-intelligence-trigger="true"][aria-haspopup="menu"]',
     'button[aria-label*="模型"][aria-haspopup="menu"]',
@@ -216,11 +188,6 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
   const modelMenu = '[data-radix-popper-content-wrapper] [role="menu"][data-radix-menu-content]'
   const deepResearchIframe =
     'iframe[title="internal://deep-research"], iframe[src*="connector_openai_deep_research"]'
-  const libraryDialog = '[role="dialog"]:has([data-testid="fullscreen-shell-body"])'
-  const libraryShell = `${libraryDialog} [data-testid="fullscreen-shell-body"]`
-  const libraryEditor = `${libraryShell} div:has(> .ProseMirror.markdown.prose)`
-  const libraryComposerWrapper = `${libraryDialog} div.fixed[class*="start-1/2"]:has(> form[class*="group/composer"])`
-  const libraryComposerForm = `${libraryShell} ~ * form[class*="group/composer"]`
 
   return {
     capabilities: [...BUILTIN_FEATURE_CAPABILITIES[SITE_IDS.CHATGPT]],
@@ -233,60 +200,41 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
     traits: { periodicOutlineRefresh: true, apiFirstExport: true, virtualOutlineFill: true },
     selectors: {
       textarea: [
-        // [LEGACY-CHATGPT-V1]: 旧版输入框
-        "#prompt-textarea",
-        'textarea[data-id="root"]',
-        // [CHATGPT-APP-SHELL]: 新版 ProseMirror 富文本输入框
         'div[data-composer-markdown][contenteditable="true"]',
         'div.ProseMirror[contenteditable="true"]',
         '[contenteditable="true"]',
       ],
       submitButton: [
-        // [LEGACY-CHATGPT-V1]: 旧版发送按钮
-        '[data-testid="send-button"]',
-        'button[aria-label="Send prompt"]',
-        'button[aria-label="发送"]',
-        // [CHATGPT-APP-SHELL]: 新版表单发送按钮
+        // App-Shell 表单发送按钮
         'form[data-chatgpt-composer] button[aria-label*="发送"]',
         'form[data-chatgpt-composer] button[aria-label*="Send"]',
         'form[data-thread-find-composer="true"] button[aria-label*="发送"]',
         'form[data-thread-find-composer="true"] button[aria-label*="Send"]',
         "form[data-chatgpt-composer] button.bg-composer-primary",
-        // [CHATGPT-DOTS]: Dots 底部 composer 发送按钮
+        // Dots 底部 composer 发送按钮
         '[data-codex-composer-root] button[aria-label*="发送"]',
         '[data-codex-composer-root] button[aria-label*="Send"]',
         "[data-codex-composer-root] button.bg-composer-primary",
       ],
       responseContainer: [
-        // [LEGACY-CHATGPT-V1]: 旧版消息容器
-        "#thread",
-        "main#main",
-        // [CHATGPT-APP-SHELL]: 新版 App-Shell 页面与滚动容器
         "main[data-app-shell-main-surface]",
         'div[data-app-shell-main-content-layout] [role="main"]',
         'div[role="main"]',
-        codexTaskMarkdown,
       ].join(", "),
       chatContent: [assistantMessage, userMessage, ".markdown"],
       userQuery: userMessage,
       assistantResponse: assistantMessage,
       stopButton: [...stopButton],
       scrollContainer: [
-        // [CHATGPT-TURN-KEY]: 新结构会话滚动容器优先，避免被外层带 scrollbar-gutter 的非滚动节点抢先匹配
+        // 会话滚动容器优先，避免被外层非滚动节点抢先匹配
         ".thread-scroll-container[data-app-action-timeline-scroll]",
         "div[data-app-action-timeline-scroll]",
-        // [CHATGPT-APP-SHELL]: 新版主视口与滚动容器
         'div[role="main"][class*="overflow-y-auto"]',
         'div[data-app-shell-main-content-layout] [role="main"]',
-        // [LEGACY-CHATGPT-V1]: 旧版滚动容器
-        '[class*="scrollbar-gutter"]',
-        '[class*="@container/main"] > div',
-        // [CHATGPT-DOTS]: Dots 对话滚动容器
+        // Dots 对话滚动容器
         dotsMessageContainer,
       ],
-      // [LEGACY-CHATGPT-V1]: #history 待全量后清理
-      // [CHATGPT-APP-SHELL]: div[data-app-action-sidebar-scroll]
-      sidebarScrollContainer: "#history, div[data-app-action-sidebar-scroll]",
+      sidebarScrollContainer: "div[data-app-action-sidebar-scroll]",
     },
     input: { mode: "contenteditable", submitKey: "Enter" },
     conversation: {
@@ -297,10 +245,7 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       },
       titleSelector: ".truncate [dir='auto']",
       urlTemplate: "/c/{id}",
-      // [LEGACY-CHATGPT-V1]: [data-active] 待全量后清理
-      // [CHATGPT-APP-SHELL]: [data-app-action-sidebar-thread-selected="true"], [aria-current="page"]
-      activeMatch:
-        '[data-active], [data-app-action-sidebar-thread-selected="true"], [aria-current="page"]',
+      activeMatch: '[data-app-action-sidebar-thread-selected="true"], [aria-current="page"]',
       shadow: false,
     },
     generating: {
@@ -342,57 +287,20 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
     },
     widthSelectors: [
       // 只修改对话/输入区；设置页也复用了 thread 宽度变量，不能全局匹配。
-      // [LEGACY-CHATGPT-V1]: 旧版宽度限制
-      {
-        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="thread-content-max-width"]`,
-        property: "max-width",
-      },
-      {
-        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [style*="--thread-content-max-width"]`,
-        property: "max-width",
-      },
-      // [CHATGPT-APP-SHELL]: 新版 Tailwind 变量类
-      {
-        // [CHATGPT-TURN-KEY]: 响应式宽度变量挂在外层容器上
-        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="--thread-content-responsive-max-width:"]`,
-        property: "max-width",
-        extraCss: "--thread-content-responsive-max-width: 100% !important;",
-      },
-      {
-        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="--thread-content-max-width:"]`,
-        property: "max-width",
-        extraCss: "--thread-content-max-width: 100% !important;",
-      },
-      {
-        selector: `${CHATGPT_LEGACY_WIDTH_SCOPE} [class*="--thread-body-max-width:"]`,
-        property: "max-width",
-        extraCss: "--thread-body-max-width: 100% !important;",
-      },
-      {
-        selector: libraryEditor,
-        property: "max-width",
-        extraCss: "width: 100% !important; min-width: 0 !important;",
-      },
-      {
-        selector: libraryComposerWrapper,
-        property: "width",
-        extraCss: "max-width: calc(100vw - 32px) !important; min-width: 0 !important;",
-      },
       ...CHATGPT_NEW_UX_WIDTH_SELECTORS,
       CHATGPT_DIL_TABLE_WIDTH_SELECTOR,
     ],
     zenMode: {
       hide: [
-        "#stage-slideover-sidebar",
-        // [CHATGPT-APP-SHELL]: 新版侧栏容器。注意不能用 div[data-app-shell-responsive-sidebar]——
-        // 那是 app-shell 根 frame（包含 main），隐藏会导致整页消失（实测）
-        "aside[data-app-shell-left-panel-appearance]",
+        // App-Shell 侧栏容器（含内部调整宽度分隔条；不要用外层 app-shell 根 frame，否则整页会消失）
+        "aside.app-shell-left-panel",
       ],
     },
     cleanMode: {
-      preserveFlow: ["[data-testid='thread-disclaimer']"],
+      preserveFlow: [
+        'main[data-app-shell-main-surface] div.text-codex-description[data-markdown-copy="exclude"]',
+      ],
       hide: [
-        "div.select-none:has(> .pointer-events-auto)",
         'div.border-token-border-default.border-t.py-4.text-sm:has(button[aria-label="Ad options"]):has([role="link"][tabindex="0"])',
       ],
     },
@@ -406,42 +314,31 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
         "button.btn-secondary.rounded-none.border-none",
       ],
       conversationTitleFallback: [
-        // [CHATGPT-APP-SHELL]: 新版跑马灯标题容器
         '[data-marquee-content="true"] [dir="auto"]',
-        // [LEGACY-CHATGPT-V1]: 旧版截断标题选择器，待全量后清理
         ".truncate span",
         ".truncate",
         "span",
       ],
-      conversationPinnedTrailingPair: ".trailing-pair",
-      conversationPinnedTrailingIcon: ".trailing svg",
       conversationActionButton: [
-        // [CHATGPT-APP-SHELL]: 新版操作菜单按钮
         'button[aria-label="聊天操作"]',
         'button[aria-label*="Chat options" i]',
-        // [LEGACY-CHATGPT-V1]: 旧版菜单按钮，待全量后清理
         'button[aria-haspopup="menu"]',
-        'button[aria-label*="More"]',
-        'button[aria-label*="more"]',
+        'button[aria-label*="More" i]',
         'button[aria-label*="更多"]',
         'button[data-testid*="menu"]',
-        ".trailing button",
       ].join(", "),
       conversationActionIndicator:
-        'button[aria-label="聊天操作"], button[aria-haspopup="menu"], .trailing button',
+        'button[aria-label="聊天操作"], button[aria-label*="Chat options" i], button[aria-haspopup="menu"]',
       conversationMenu: '[role="menu"]',
       conversationMenuItem: '[role="menuitem"], [data-radix-collection-item][role="menuitem"]',
-      codexTaskMarkdown,
-      codexTaskUserQuery,
       dotsMessageContainer,
       dotsMessageText,
       dotsUserMessageActions: ".message-inline-actions",
       dotsSidebarActiveItem:
         'button[data-sidebar-destination^="builtin:orbit:"][aria-current="page"]',
       dotsProfileTitle: "[data-orbit-profile-trigger] ~ div .truncate",
-      // [LEGACY-CHATGPT-V1] & [CHATGPT-APP-SHELL] 有效输入框
       validTextarea:
-        '#prompt-textarea, div[data-composer-markdown][contenteditable="true"], div.ProseMirror[contenteditable="true"], [contenteditable="true"]',
+        'div[data-composer-markdown][contenteditable="true"], div.ProseMirror[contenteditable="true"], [contenteditable="true"]',
       userQueryText,
       srOnly,
       srOnlyFallback: "[class*='sr-only']",
@@ -464,23 +361,11 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
         `${dotsAssistantMessage} ${dotsMessageText} p`,
       ].join(", "),
       userQueryWidthRoot: ":root",
-      // [LEGACY-CHATGPT-V1] main#main 待全量后清理
-      // [CHATGPT-APP-SHELL] main[data-app-shell-main-surface], main
-      panelScope: "main#main, main[data-app-shell-main-surface], main",
-      panelObstacle: [[deepResearchIframe, "#stage-slideover-sidebar"].join(", ")],
-      panelThreadContentWidth: `#thread [class*="thread-content-max-width"]:not(:has(form[data-type="unified-composer"])), ${CHATGPT_NEW_UX_SCOPE} [class*="--thread-content-max-width:"]`,
-      panelThreadLegacyWidth: `#thread [style*="--thread-content-max-width"]:not(:has(form[data-type="unified-composer"])), ${CHATGPT_NEW_UX_SCOPE} [class*="--thread-body-max-width:"]`,
-      panelComposerFormWidth:
-        'main#main form[data-type="unified-composer"], form[data-chatgpt-composer], form[data-thread-find-composer="true"]',
-      panelLibraryComposerFormWidth: libraryComposerForm,
-      panelNewChatHeadingInset:
-        "#thread .relative.basis-auto.flex-col.shrink.flex.justify-end:has(h1)",
-      panelThreadInset:
-        '#thread [class*="--thread-content-margin:"][class*="px-(--thread-content-margin)"]',
-      panelCanvasDialogInset:
-        'main#main [role="dialog"][class*="fixed"][class*="inset-0"]:has(.cm-editor)',
-      panelLibraryShellInset: libraryShell,
-      panelLibraryComposerWrapperInset: libraryComposerWrapper,
+      panelScope: "main[data-app-shell-main-surface], main",
+      panelObstacle: [deepResearchIframe],
+      panelThreadContentWidth: `${CHATGPT_NEW_UX_SCOPE} [class*="--thread-content-max-width:"]`,
+      panelThreadLegacyWidth: `${CHATGPT_NEW_UX_SCOPE} [class*="--thread-body-max-width:"]`,
+      panelComposerFormWidth: 'form[data-chatgpt-composer], form[data-thread-find-composer="true"]',
       modelMenu,
       modelMenuItem: `${modelMenu} [data-testid^="model-switcher-"]`,
       modelMessageSlug: "[data-message-model-slug]",

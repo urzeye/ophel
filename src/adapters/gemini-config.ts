@@ -172,7 +172,7 @@ export interface GeminiSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时递增（相对上一 release 版本 +1），使旧缓存 patch 自动失效。一次发版周期内无需重复递增。 */
-export const GEMINI_CONFIG_VERSION = 11
+export const GEMINI_CONFIG_VERSION = 12
 
 const createGeminiConfig = (): GeminiSiteConfig => {
   const userQuery = "user-query"
@@ -353,7 +353,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       },
       {
         selector:
-          ".md-content > *, message-content .markdown > *, thinking-overlay, .response-footer, .response-container-header, .response-container-footer, model-response-disclaimers, election-info-disclaimer, finance-info-disclaimer",
+          ".md-content > *, message-content .markdown > *, thinking-overlay, spark-thinking-steps, .spark-thinking-container, .response-footer, .response-container-header, .response-container-footer, model-response-disclaimers, election-info-disclaimer, finance-info-disclaimer",
         property: "max-width",
         value: "100%",
         noCenter: true,
@@ -574,6 +574,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         visuallyHidden,
         "model-thoughts",
         "thinking-overlay",
+        "spark-thinking-steps",
+        ".spark-thinking-container",
         "sources-list",
         "deep-research-source-lists",
         ".deep-research-source-lists",
@@ -721,7 +723,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       outlineMessageContent: "message-content",
       outlineUserMetadataButton: 'button[jslog*="BardVeMetadataKey"]',
       outlineAssistantMarkdown: ".model-response-text, message-content",
-      outlineThoughts: "model-thoughts, thinking-overlay",
+      outlineThoughts:
+        "model-thoughts, thinking-overlay, spark-thinking-steps, .spark-thinking-container",
       modelName: ".input-area-switch-label",
       layoutScope,
       immersiveLayout: "chat-window.immersives-mode:not(.mobile-device)",

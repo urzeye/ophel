@@ -91,17 +91,16 @@ export interface KimiSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const KIMI_CONFIG_VERSION = 5
+export const KIMI_CONFIG_VERSION = 6
 
 const createKimiConfig = (): KimiSiteConfig => {
-  const legacySidebarConversation = "a.chat-info-item"
   const nextSidebarConversation = "a.next-sidebar-history-item__link"
-  const sidebarConversation = `${legacySidebarConversation}, ${nextSidebarConversation}`
+  const sidebarConversation = nextSidebarConversation
   const historyConversation = "a.history-link"
   const conversation = `${sidebarConversation}, ${historyConversation}`
   const historyContainer = ".history-part"
   const historyPageList = ".history .group-list-container"
-  const conversationTitle = "span.chat-name, .next-sidebar-history-item__title"
+  const conversationTitle = ".next-sidebar-history-item__title"
   const historyTitle = ".history-chat .title-wrapper .title"
   const nextSidebarBody = ".next-sidebar__body"
   const nextSidebarHistoryList = ".next-sidebar-history-list"
@@ -114,8 +113,7 @@ const createKimiConfig = (): KimiSiteConfig => {
   const chatDetailMain = ".chat-detail-main"
   const chatContentContainer = ".chat-content-container"
   const chatActionContainer = ".chat-action .bottom-action-container"
-  // 仅对新版外层 .chat-editor-wrap 或无包装的旧版 .chat-editor 限宽，避免父子叠加百分比二次缩放
-  const chatEditor = ".chat-editor-wrap, :not(.chat-editor-wrap) > .chat-editor"
+  const chatEditor = ".chat-editor-wrap"
   const editorScope = ".chat-editor-wrap, .chat-editor"
   const chatListWidth = [
     chatList,
@@ -267,11 +265,9 @@ const createKimiConfig = (): KimiSiteConfig => {
       pinnedConversation:
         "svg.pinned, .pinned, .next-sidebar-history-item__pinned, .next-sidebar-pinned-list__item",
       activeConversation: [
-        ...[legacySidebarConversation, nextSidebarConversation].flatMap((selector) => [
-          `${selector}.router-link-active`,
-          `${selector}.router-link-exact-active`,
-          `${selector}[aria-current="page"]`,
-        ]),
+        `${nextSidebarConversation}.router-link-active`,
+        `${nextSidebarConversation}.router-link-exact-active`,
+        `${nextSidebarConversation}[aria-current="page"]`,
         ".next-sidebar-history-item.is-active a.next-sidebar-history-item__link",
       ].join(", "),
       moreHistoryLink: [

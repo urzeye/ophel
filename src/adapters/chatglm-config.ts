@@ -70,13 +70,14 @@ export interface ChatGLMSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CHATGLM_CONFIG_VERSION = 5
+export const CHATGLM_CONFIG_VERSION = 6
 
 const createChatGLMConfig = (): ChatGLMSiteConfig => {
   const responseContainer = ".chat-list"
   const conversationScope = ".chat-wrapper"
   const conversationInner = ".chat-wrapper"
-  const newChatGuideSafeArea = ".init-page .main-chat-guide-container"
+  const newChatGuideSafeArea =
+    ".init-page .main-chat-guide-container, main section.general-home__hero"
   const canvasLayoutScope = "section.el-container:has(> .code-preview-tabs)"
   const canvasPreviewSafeArea = ".code-preview-tabs"
   const conversationItem = ".chat-list__message-row"

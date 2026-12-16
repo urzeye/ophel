@@ -299,10 +299,7 @@ export class ClaudeAdapter extends SiteAdapter {
   private apiOutlineForceRefetch = false
 
   match(): boolean {
-    return (
-      window.location.hostname.includes("claude.ai") ||
-      window.location.hostname.includes("claude.com")
-    )
+    return window.location.hostname.includes("claude.ai")
   }
 
   getSiteId(): string {
