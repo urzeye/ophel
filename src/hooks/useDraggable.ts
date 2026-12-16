@@ -59,6 +59,8 @@ export function useDraggable(options: UseDraggableOptions = {}) {
   const pendingMovePositionRef = useRef<{ left: number; top: number } | null>(null)
   const selectStartBoundRef = useRef(false)
   const snapTransitionManagedRef = useRef(false)
+  // 记录起拖/吸附动画实际作用的面板节点，避免快捷键收起面板置空 panelRef 后遗留状态标记
+  const activeInteractionPanelRef = useRef<HTMLDivElement | null>(null)
   const onEdgeSnapRef = useRef(onEdgeSnap)
   const onUnsnapRef = useRef(onUnsnap)
   onEdgeSnapRef.current = onEdgeSnap
@@ -90,7 +92,8 @@ export function useDraggable(options: UseDraggableOptions = {}) {
       animationRafRef.current = null
     }
     if (snapTransitionManagedRef.current) {
-      panelRef.current?.removeAttribute("data-edge-snap-transitioning")
+      const targetPanel = panelRef.current ?? activeInteractionPanelRef.current
+      targetPanel?.removeAttribute("data-edge-snap-transitioning")
       snapTransitionManagedRef.current = false
     }
   }, [])
@@ -198,6 +201,7 @@ export function useDraggable(options: UseDraggableOptions = {}) {
       cssVerticalCenterClampedRef.current = false
 
       // 添加 dragging 类，通过 CSS !important 确保拖拽时定位不会被 React 重渲染覆盖
+      activeInteractionPanelRef.current = panel
       panel.classList.add("dragging")
     }
 
@@ -235,6 +239,7 @@ export function useDraggable(options: UseDraggableOptions = {}) {
       clearManagedSnapTransition()
 
       if (markEdgeSnapTransitioning) {
+        activeInteractionPanelRef.current = panel
         panel.setAttribute("data-edge-snap-transitioning", "true")
         snapTransitionManagedRef.current = true
       }
@@ -293,7 +298,10 @@ export function useDraggable(options: UseDraggableOptions = {}) {
       unbindSelectStartGuard()
 
       // 移除 dragging 类（但保持 left/top 样式，面板会停留在当前位置）
-      panel?.classList.remove("dragging")
+      ;(panel ?? activeInteractionPanelRef.current)?.classList.remove("dragging")
+      if (!snapTransitionManagedRef.current) {
+        activeInteractionPanelRef.current = null
+      }
 
       // 拖拽完成后将位置存为比例，供 resize/zoom 时等比恢复
       if (hasMoved && panel && !edgeSnapHide) {
@@ -475,6 +483,8 @@ export function useDraggable(options: UseDraggableOptions = {}) {
       }
       pendingMovePositionRef.current = null
       clearManagedSnapTransition()
+      ;(panelRef.current ?? activeInteractionPanelRef.current)?.classList.remove("dragging")
+      activeInteractionPanelRef.current = null
     }
   }, [unbindSelectStartGuard, clearManagedSnapTransition])
 
@@ -496,7 +506,8 @@ export function useDraggable(options: UseDraggableOptions = {}) {
     isDraggingRef.current = false
     activePointerIdRef.current = null
     pendingUnsnapRef.current = null
-    panelRef.current?.classList.remove("dragging")
+    ;(panelRef.current ?? activeInteractionPanelRef.current)?.classList.remove("dragging")
+    activeInteractionPanelRef.current = null
   }, [disabled, headerElement, unbindSelectStartGuard, clearManagedSnapTransition])
 
   return {

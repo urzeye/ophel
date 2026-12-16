@@ -1725,7 +1725,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
   private isPanelAvoidanceDeferredByInteraction(panel: HTMLElement | null): boolean {
     return Boolean(
-      panel &&
+      panel?.isConnected &&
         (panel.classList.contains("dragging") ||
           panel.getAttribute("data-edge-snap-transitioning") === "true"),
     )
