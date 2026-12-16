@@ -934,6 +934,7 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
   isPanelVisibleRef.current = isPanelVisible
   const hasMountedVisibilityRef = useRef(false)
   const triggerScrollSyncRef = useRef<(() => void) | null>(null)
+  const ensureScrollContainerBoundRef = useRef<(() => void) | null>(null)
   const triggerLocateCurrentRef = useRef<(() => void) | null>(null)
   // 细粒度订阅所需设置，避免无关设置变更（如面板宽度/主题/其他功能开关）触发整个大纲重渲染
   const outlineFollowMode = useSettingsStore(
@@ -1126,6 +1127,8 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
 
       // 更新 ref 以供下次比较（现在是总节点数）
       prevTreeLengthRef.current = newTotalNodes
+      // 短对话变长刚出现滚动条，或同 URL 切换 surface 换掉滚动容器时，按需重绑滚动监听
+      ensureScrollContainerBoundRef.current?.()
     }
     update() // 初始加载
     return manager.subscribe(update)
@@ -1560,7 +1563,7 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
 
     let scrollContainer: HTMLElement | null = null
     let retryCount = 0
-    let retryTimer: ReturnType<typeof setTimeout>
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
     let resizeObserver: ResizeObserver | null = null
     let scrollSyncFrame: number | null = null
     let outlineAutoScrollFrame: number | null = null
@@ -1697,48 +1700,10 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
       }
     }
 
-    const initListener = () => {
-      const container = manager.getScrollContainer()
-      if (container) {
-        scrollContainer = container
-        scrollContainer.addEventListener("scroll", handleScroll, { passive: true })
-        window.addEventListener("resize", handleResize, { passive: true })
-        document.addEventListener("visibilitychange", handleVisibilityChange)
-        attachMutationObservers(container)
-        if (typeof ResizeObserver !== "undefined") {
-          resizeObserver = new ResizeObserver(() => {
-            if (!isPanelVisibleRef.current || document.hidden) return
-            handleScroll()
-          })
-          resizeObserver.observe(scrollContainer)
-        }
-        // Initial check
-        runScrollSync()
-      } else if (retryCount < 20) {
-        retryCount++
-        retryTimer = setTimeout(initListener, 300)
-      } else {
-        // Fallback to window only if desperate, but typically window scroll won't help if container is internal
-        // But for safety let's leave valid container check
-        console.debug("[OutlineTab] Failed to find scroll container after retries")
-      }
-    }
-
-    initListener()
-
-    return () => {
-      triggerScrollSyncRef.current = null
+    const detachContainerListeners = () => {
       if (scrollContainer) {
         scrollContainer.removeEventListener("scroll", handleScroll)
-      }
-      window.removeEventListener("resize", handleResize)
-      document.removeEventListener("visibilitychange", handleVisibilityChange)
-      if (scrollSyncFrame !== null) {
-        cancelAnimationFrame(scrollSyncFrame)
-        scrollSyncFrame = null
-      }
-      if (outlineAutoScrollFrame !== null) {
-        cancelOutlineAutoScroll()
+        scrollContainer = null
       }
       mutationObservers.forEach((observer) => observer.disconnect())
       mutationObservers.clear()
@@ -1750,8 +1715,74 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
         resizeObserver.disconnect()
         resizeObserver = null
       }
-      if (retryTimer) {
+    }
+
+    const bindContainer = (container: HTMLElement) => {
+      if (retryTimer !== null) {
         clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      detachContainerListeners()
+      scrollContainer = container
+      scrollContainer.addEventListener("scroll", handleScroll, { passive: true })
+      attachMutationObservers(container)
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(() => {
+          if (!isPanelVisibleRef.current || document.hidden) return
+          handleScroll()
+        })
+        resizeObserver.observe(scrollContainer)
+      }
+      runScrollSync()
+    }
+
+    const ensureBound = () => {
+      const latest = manager.getScrollContainer()
+      if (!latest) {
+        if (scrollContainer && !scrollContainer.isConnected) {
+          detachContainerListeners()
+        }
+        return
+      }
+      if (scrollContainer === latest && scrollContainer.isConnected) return
+      bindContainer(latest)
+    }
+
+    ensureScrollContainerBoundRef.current = ensureBound
+    window.addEventListener("resize", handleResize, { passive: true })
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+
+    const initListener = () => {
+      retryTimer = null
+      const container = manager.getScrollContainer()
+      if (container) {
+        bindContainer(container)
+      } else if (retryCount < 20) {
+        retryCount++
+        retryTimer = setTimeout(initListener, 300)
+      } else {
+        console.debug("[OutlineTab] Failed to find scroll container after retries")
+      }
+    }
+
+    initListener()
+
+    return () => {
+      triggerScrollSyncRef.current = null
+      ensureScrollContainerBoundRef.current = null
+      detachContainerListeners()
+      window.removeEventListener("resize", handleResize)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+      if (scrollSyncFrame !== null) {
+        cancelAnimationFrame(scrollSyncFrame)
+        scrollSyncFrame = null
+      }
+      if (outlineAutoScrollFrame !== null) {
+        cancelOutlineAutoScroll()
+      }
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer)
+        retryTimer = null
       }
     }
   }, [
