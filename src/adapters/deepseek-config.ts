@@ -91,8 +91,6 @@ const createDeepSeekConfig = (): DeepSeekSiteConfig => {
   const stopButton = [
     `div[role="button"]${primaryActionButton}:has(${stopIconPath})`,
     `button${primaryActionButton}:has(${stopIconPath})`,
-    `div[role="button"]${primaryActionButton}:has(svg rect)`,
-    `button${primaryActionButton}:has(svg rect)`,
     `div[role="button"]${iconButton}:has(${stopIconPath})`,
     `button${iconButton}:has(${stopIconPath})`,
   ]

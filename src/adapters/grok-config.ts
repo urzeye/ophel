@@ -82,7 +82,7 @@ const createGrokConfig = (): GrokSiteConfig => {
     '[data-message-bubble], [data-testid="user-message"], [data-testid="assistant-message"]'
   const userQuery = '[data-testid="user-message"]'
   const assistantResponse = '[data-testid="assistant-message"]'
-  const responseMarkdown = ".response-content-markdown"
+  const responseMarkdown = ':is([data-response-markdown="true"], .response-content-markdown)'
   const stopButton = ['button[aria-label*="停止"]', 'button[aria-label*="Stop"]']
   const appLayoutScope = "#grok-app-root"
   // 现版布局主区域是 div#grok-content-area[role="main"]，通过 CSS 变量 --grok-page-max-width 控制内容与输入区宽度
@@ -183,7 +183,7 @@ const createGrokConfig = (): GrokSiteConfig => {
       panelAvoidanceScope,
       chatSafeArea: '[data-testid="chat-transcript-scroller"]',
       newChatLogoSafeArea: `${contentAreaScope} .flex.flex-col.items-center.justify-center.w-full.max-w-breakout:has(svg[variant="hero"])`,
-      inputSafeArea: `${contentAreaScope} .absolute.inset-x-0.bottom-0.mx-auto.max-w-breakout`,
+      inputSafeArea: `${contentAreaScope} div:has([data-testid="chat-transcript-scroller"]) + div:has(form[data-composer]), ${contentAreaScope} .absolute.inset-x-0.bottom-0.mx-auto.max-w-breakout`,
       canvasSafeArea: `${appLayoutScope} aside:has(iframe.w-full.flex-1)`,
     },
   }

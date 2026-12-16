@@ -94,7 +94,12 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
   ].join(", ")
   const primarySubmitButton = "#yuanbao-send-btn"
   const submitButton = primarySubmitButton
-  const stopButton = [primarySubmitButton, '[class*="SendButton_sendButton"]']
+  const stopButton = [
+    `${primarySubmitButton}[class*="SendButton_sendStop"]`,
+    `${primarySubmitButton}[aria-label*="停止"]`,
+    `${primarySubmitButton}[aria-label*="Stop" i]`,
+    '[class*="SendButton_sendStop"]',
+  ]
 
   const sidebarScrollContainer = ".yb-nav__content"
   const conversationItem = ".yb-recent-conv-list__item"
@@ -375,7 +380,7 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
       conversationActionExclusion: ".t-checkbox, [role='checkbox']",
       conversationActionIcon: ".iconfont-yb, .yb-icon, svg",
       sendIcon: "span.icon-send, .icon-send",
-      stopIcon: "rect",
+      stopIcon: 'rect, img[src*="stop-chat-icon"]',
     },
   }
 }

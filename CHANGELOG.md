@@ -12,7 +12,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **ChatGPT Zen Mode and disclaimer hiding** — Fixed an issue where Zen Mode failed to collapse the sidebar and Clean Mode no longer hid the bottom disclaimer after ChatGPT's interface update. (#1136)
-- **Grok Page Width and sidebar theme** — Fixed an issue where Page Width, sidebar theme background, and message bubble export stopped working after Grok's layout rewrite. (#1136)
+- **Grok Page Width and Smart Avoidance** — Fixed an issue where Page Width, Smart Avoidance composer alignment, sidebar theme background, and reply markdown export stopped working after Grok's rewrite. (#1136)
 - **DeepSeek send and generation detection** — Fixed an issue where send button availability and in-progress stop detection stopped matching after DeepSeek's button update. (#1136)
 - **Gemini thinking blocks** — Fixed an issue where Gemini's updated thinking blocks did not follow Page Width and were not excluded from outlines and conversation export. (#1136)
 - **AI Studio Run button and thinking steps** — Fixed an issue where the Run button could not be matched when submitting and updated thinking steps affected word counts and exported replies. (#1136)
@@ -21,6 +21,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Yuanbao model switcher and stop detection** — Fixed an issue where the model selector trigger and in-progress stop detection stopped working after Yuanbao's interface update. (#1136)
 - **Doubao sidebar conversation titles** — Fixed an issue where conversation titles could no longer be extracted reliably after Doubao updated its sidebar list markup. (#1136)
 - **ChatGLM new chat entry and avoidance** — Fixed an issue where opening a new chat jumped to an outdated page that triggered verification, and updated Smart Avoidance for the new home page. (#1136)
+- **Qianwen stop button detection** — Fixed an issue where the in-progress stop button and generation status could no longer be detected after Qianwen's interface update. (#1136)
 
 ---
 

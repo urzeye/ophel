@@ -163,7 +163,13 @@ const createQianwenConfig = (): QianwenSiteConfig => {
   const sidebar = "aside#new-nav-tab-wrapper"
   const thinking =
     '.qc-thinking-header, [class*="thinkingWrap"], [class*="thinkingContent"], [class*="thinkingHeader"], [class*="thinkingTitle"]'
-  const stopButton = '[class*="stop-"], [class*="stopBtn"], div[class*="stop"]'
+  const stopButton = [
+    'button[aria-label*="停止"]',
+    'button[aria-label*="Stop" i]',
+    '[class*="stop-"]',
+    '[class*="stopBtn"]',
+    'div[class*="stop"]',
+  ].join(", ")
   const modelDialog = '[role="dialog"], [data-radix-popper-content-wrapper]'
   const modelDialogItem = [
     '[role="dialog"] [id="tongyi-for-guide-model"]',

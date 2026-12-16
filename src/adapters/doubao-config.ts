@@ -227,7 +227,7 @@ const createDoubaoConfig = (): DoubaoSiteConfig => {
       // v2 侧边栏标题为悬停滚动（marquee）结构，同一标题在 DOM 中重复多份（其余带 aria-hidden="true"）；
       // 优先取带 title 属性的节点，新版移除 title 后回退到首个非 aria-hidden 的叶子标题 span
       conversationMarqueeTitle:
-        '[data-testid="conversation-list-v2-item"] span[title], [data-testid="conversation-list-v2-item"] span.block.whitespace-nowrap:not([aria-hidden="true"])',
+        '[data-testid="conversation-list-v2-item"] span[title], [data-testid="conversation-list-v2-item"] span.block.whitespace-nowrap:not([aria-hidden="true"]):not(:has(*))',
       conversationMenuWrapper: '[class*="chat-item-menu-wrapper-"]',
       conversationMenuTrigger: dropdownMenuTrigger,
       conversationMenuInnerButton: 'button[data-dbx-name="button"]',
