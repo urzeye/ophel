@@ -172,6 +172,7 @@ export class LayoutManager {
   >()
   private panelAvoidanceScopeCache = new Map<string, HTMLElement | null>()
   private panelHoverWidthAvoidanceSuppressedUntil = 0
+  private pendingPanelAvoidanceAfterInteraction = false
   // host observer 回调每批 mutation 都会用到，缓存避免反复拼接选择器字符串
   private panelAvoidanceContentSelector = ""
   private panelAvoidanceLayoutSelector = ""
@@ -185,25 +186,71 @@ export class LayoutManager {
     this.rebuildPanelAvoidanceMutationSelectors()
   }
 
+  private splitTopLevelSelectors(selector: string): string[] {
+    const parts: string[] = []
+    let start = 0
+    let parenDepth = 0
+    let bracketDepth = 0
+    let quote: string | null = null
+
+    for (let i = 0; i < selector.length; i++) {
+      const ch = selector[i]
+      if (quote) {
+        if (ch === "\\" && i + 1 < selector.length) {
+          i++
+          continue
+        }
+        if (ch === quote) quote = null
+        continue
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch
+      } else if (ch === "(") {
+        parenDepth++
+      } else if (ch === ")" && parenDepth > 0) {
+        parenDepth--
+      } else if (ch === "[") {
+        bracketDepth++
+      } else if (ch === "]" && bracketDepth > 0) {
+        bracketDepth--
+      } else if (ch === "," && parenDepth === 0 && bracketDepth === 0) {
+        const part = selector.slice(start, i).trim()
+        if (part) parts.push(part)
+        start = i + 1
+      }
+    }
+
+    const tail = selector.slice(start).trim()
+    if (tail) parts.push(tail)
+    return parts
+  }
+
+  private dedupeSelectors(selectors: Array<string | undefined | null>): string {
+    const unique = new Set<string>()
+    for (const entry of selectors) {
+      if (!entry) continue
+      for (const part of this.splitTopLevelSelectors(entry)) {
+        unique.add(part)
+      }
+    }
+    return Array.from(unique).join(", ")
+  }
+
   private rebuildPanelAvoidanceMutationSelectors() {
     this.panelAvoidanceSelectorPathname = window.location?.pathname ?? ""
-    this.panelAvoidanceContentSelector = [
+    this.panelAvoidanceContentSelector = this.dedupeSelectors([
       ...this.siteAdapter.getChatContentSelectors(),
       this.siteAdapter.getUserQuerySelector(),
-    ]
-      .filter(Boolean)
-      .join(", ")
+    ])
     const config = this.panelAvoidanceConfig
-    this.panelAvoidanceLayoutSelector = [
+    this.panelAvoidanceLayoutSelector = this.dedupeSelectors([
       config?.scopeSelector,
       ...(config?.obstacleSelectors || []),
       ...(config?.insetSelectors || []).flatMap((inset) => [
         inset.scopeSelector,
         ...(inset.obstacleSelectors || []),
       ]),
-    ]
-      .filter(Boolean)
-      .join(", ")
+    ])
   }
 
   private getLayoutCapability(): LayoutCapability | undefined {
@@ -317,6 +364,7 @@ export class LayoutManager {
     window.removeEventListener(THEME_TRANSITION_END_EVENT, this.handleThemeTransitionEnd)
     document.removeEventListener("visibilitychange", this.handlePanelAvoidanceVisibilityChange)
     this.pendingPanelAvoidanceAfterThemeTransition = false
+    this.pendingPanelAvoidanceAfterInteraction = false
 
     if (this.panelAvoidanceRaf !== null) {
       window.cancelAnimationFrame(this.panelAvoidanceRaf)
@@ -1674,6 +1722,14 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     )
   }
 
+  private isPanelAvoidanceDeferredByInteraction(panel: HTMLElement | null): boolean {
+    return Boolean(
+      panel &&
+        (panel.classList.contains("dragging") ||
+          panel.getAttribute("data-edge-snap-transitioning") === "true"),
+    )
+  }
+
   private markPanelHoverWidthAvoidanceSuppressed() {
     this.panelHoverWidthAvoidanceSuppressedUntil = Math.max(
       this.panelHoverWidthAvoidanceSuppressedUntil,
@@ -1694,6 +1750,19 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
   private handlePanelAvoidancePanelMutation = (records: MutationRecord[]) => {
     const panel = this.panelAvoidanceObservedPanel
+    // 拖拽移动与边缘吸附松手动画期间暂停重算避让，避免逐帧重写 <style> 引发整页回流
+    if (this.isPanelAvoidanceDeferredByInteraction(panel)) {
+      this.pendingPanelAvoidanceAfterInteraction = true
+      return
+    }
+
+    // 拖拽或吸附动画结束时一次性结算最终位置避让（不受 hover-width 抑制窗口阻挡）
+    if (this.pendingPanelAvoidanceAfterInteraction) {
+      this.pendingPanelAvoidanceAfterInteraction = false
+      this.schedulePanelAvoidanceUpdate()
+      return
+    }
+
     const hasHoverWidthMutation = records.some(
       (record) =>
         record.type === "attributes" &&
@@ -1742,6 +1811,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
 
   private handlePanelAvoidancePanelResize: ResizeObserverCallback = (entries) => {
     if (!this.hasHorizontalResizeChanged(entries)) return
+    if (this.isPanelAvoidanceDeferredByInteraction(this.panelAvoidanceObservedPanel)) {
+      this.pendingPanelAvoidanceAfterInteraction = true
+      return
+    }
     if (this.isPanelHoverWidthAvoidanceSuppressed(this.panelAvoidanceObservedPanel)) {
       this.markPanelHoverWidthAvoidanceSuppressed()
       return
@@ -1869,6 +1942,18 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
 
     const panel = this.findMainPanel()
+    if (this.isPanelAvoidanceDeferredByInteraction(panel)) {
+      if (panel && panel !== this.panelAvoidanceObservedPanel) {
+        this.syncPanelAvoidanceObservers(
+          panel,
+          this.panelAvoidanceObservedScope,
+          this.panelAvoidanceObservedScopes.length ? this.panelAvoidanceObservedScopes : undefined,
+        )
+      }
+      this.pendingPanelAvoidanceAfterInteraction = true
+      return
+    }
+    this.pendingPanelAvoidanceAfterInteraction = false
     if (this.panelAvoidanceConfig.scopeEachMatch) {
       this.syncPanelAvoidanceEachScope(panel)
       return
@@ -2026,12 +2111,20 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
       this.pendingPanelAvoidanceAfterThemeTransition = true
       return
     }
+    if (this.isPanelAvoidanceDeferredByInteraction(this.panelAvoidanceObservedPanel)) {
+      this.pendingPanelAvoidanceAfterInteraction = true
+      return
+    }
     if (this.panelAvoidanceRaf !== null) return
 
     this.panelAvoidanceRaf = window.requestAnimationFrame(() => {
       this.panelAvoidanceRaf = null
       if (isThemeTransitionActive()) {
         this.pendingPanelAvoidanceAfterThemeTransition = true
+        return
+      }
+      if (this.isPanelAvoidanceDeferredByInteraction(this.panelAvoidanceObservedPanel)) {
+        this.pendingPanelAvoidanceAfterInteraction = true
         return
       }
       this.syncPanelAvoidanceStyle()
@@ -2160,10 +2253,15 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     const style = existing || document.createElement("style")
 
     style.id = id
+    // 已挂载于 head 且样式内容未变时直接早退，避免宿主动态插入组件样式时反复搬移 <style> 触发整页重算
+    if (style.parentElement === document.head && style.textContent === css) {
+      return style
+    }
+
     if (style.textContent !== css) {
       style.textContent = css
     }
-    // 仅在首次挂载或后方存在其他 <style>/<link rel="stylesheet"> 时移至 head 末尾，稳态零 DOM 移动
+    // 首次挂载或内容变更时，若后方存在其他 <style>/<link rel="stylesheet"> 则移至 head 末尾维持层序
     if (style.parentElement !== document.head || this.hasFollowingStylesheet(style)) {
       document.head.appendChild(style)
     }
