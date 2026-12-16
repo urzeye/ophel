@@ -22,6 +22,8 @@ versioning follows [Semantic Versioning](https://semver.org/).
 - **Doubao sidebar conversation titles** — Fixed an issue where conversation titles could no longer be extracted reliably after Doubao updated its sidebar list markup. (#1136)
 - **ChatGLM new chat entry and avoidance** — Fixed an issue where opening a new chat jumped to an outdated page that triggered verification, and updated Smart Avoidance for the new home page. (#1136)
 - **Qianwen stop button detection** — Fixed an issue where the in-progress stop button and generation status could no longer be detected after Qianwen's interface update. (#1136)
+- **Claude Page Width and Zen Mode** — Fixed an issue where Page Width adjustment, Zen Mode sidebar collapse, and reply recognition stopped working after Claude's interface update. (#1136)
+- **Kimi Sidebar Conversations and Input Width** — Fixed an issue where sidebar conversation titles and composer width adjustment stopped working after Kimi's interface update. (#1136)
 
 ---
 
