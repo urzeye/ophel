@@ -11,7 +11,7 @@
  * - 在 pointermove 中直接操作 DOM，绕过 React 更新周期
  */
 
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 interface UseDraggableOptions {
   disabled?: boolean
@@ -36,7 +36,12 @@ export function useDraggable(options: UseDraggableOptions = {}) {
   } = options
 
   const panelRef = useRef<HTMLDivElement>(null)
-  const headerRef = useRef<HTMLDivElement>(null)
+  // 使用 state-backed callback ref 感知延迟挂载的 header（如 MainPanel 从 isOpen=false 切到 true），
+  // 避免回调引用稳定后挂载时漏绑 pointerdown。
+  const [headerElement, setHeaderElement] = useState<HTMLDivElement | null>(null)
+  const headerRef = useCallback((node: HTMLDivElement | null) => {
+    setHeaderElement(node)
+  }, [])
 
   // 使用 Ref 存储实时状态，避免触发 React 渲染
   const isDraggingRef = useRef(false)
@@ -436,25 +441,29 @@ export function useDraggable(options: UseDraggableOptions = {}) {
 
   // 绑定事件
   useEffect(() => {
-    if (disabled) return
+    if (disabled || !headerElement) return
 
-    const header = headerRef.current
-    if (!header) return
-
-    header.addEventListener("pointerdown", handlePointerDown)
+    headerElement.addEventListener("pointerdown", handlePointerDown)
     document.addEventListener("pointermove", handlePointerMove)
     document.addEventListener("pointerup", handlePointerUp)
     document.addEventListener("pointercancel", handlePointerUp)
     window.addEventListener("resize", clampToViewport)
 
     return () => {
-      header.removeEventListener("pointerdown", handlePointerDown)
+      headerElement.removeEventListener("pointerdown", handlePointerDown)
       document.removeEventListener("pointermove", handlePointerMove)
       document.removeEventListener("pointerup", handlePointerUp)
       document.removeEventListener("pointercancel", handlePointerUp)
       window.removeEventListener("resize", clampToViewport)
     }
-  }, [disabled, handlePointerDown, handlePointerMove, handlePointerUp, clampToViewport])
+  }, [
+    disabled,
+    headerElement,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    clampToViewport,
+  ])
 
   // 组件卸载时兜底清理所有全局监听、挂起的 rAF 与过渡标记
   useEffect(() => {
@@ -469,10 +478,10 @@ export function useDraggable(options: UseDraggableOptions = {}) {
     }
   }, [unbindSelectStartGuard, clearManagedSnapTransition])
 
-  // 拖拽中途被禁用（如旋转屏幕切到抽屉形态）时复原拖拽期间改动的全局状态。
+  // 拖拽中途被禁用（如旋转屏幕切到抽屉形态）或面板关闭卸载 header 时复原拖拽期间改动的全局状态。
   // 不能放进上面的绑定 effect：取消吸附会改变回调引用触发重新绑定，拖拽必须延续
   useEffect(() => {
-    if (!disabled) return
+    if (!disabled && headerElement) return
 
     unbindSelectStartGuard()
     if (moveRafRef.current !== null) {
@@ -488,7 +497,7 @@ export function useDraggable(options: UseDraggableOptions = {}) {
     activePointerIdRef.current = null
     pendingUnsnapRef.current = null
     panelRef.current?.classList.remove("dragging")
-  }, [disabled, unbindSelectStartGuard, clearManagedSnapTransition])
+  }, [disabled, headerElement, unbindSelectStartGuard, clearManagedSnapTransition])
 
   return {
     panelRef,
