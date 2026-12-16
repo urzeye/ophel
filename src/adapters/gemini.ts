@@ -3038,7 +3038,7 @@ export class GeminiAdapter extends SiteAdapter {
    * 但彻底消除流式期大纲/书签高频刷新时对全部历史 <user-query> 的 cloneNode(true) 深克隆。
    */
   private extractTextWithLineBreaksExcludingHidden(root: Element, hiddenSelector: string): string {
-    if (hiddenSelector && root.matches(hiddenSelector)) {
+    if (hiddenSelector && root.closest(hiddenSelector)) {
       return ""
     }
 

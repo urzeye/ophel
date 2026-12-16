@@ -527,9 +527,9 @@ export class OutlineManager {
 
     if (type === EVENT_MONITOR_START) {
       this.siteAdapter.invalidateGeneratingCache?.()
-      if (this.settings.autoUpdate) {
-        this.startAutoUpdate()
-      }
+      // 走 updateAutoUpdateState 而非 startAutoUpdate，避免同 URL 换 surface（如 ChatGPT 首页首轮发问）
+      // 时旧 observer 仍停在隐藏容器上而漏掉重绑
+      this.updateAutoUpdateState()
     } else if (type === EVENT_MONITOR_COMPLETE) {
       this.siteAdapter.invalidateGeneratingCache?.()
       this.stopAutoUpdate()
@@ -596,10 +596,12 @@ export class OutlineManager {
 
     this.periodicOutlineRefreshTimer = setInterval(() => {
       if (isThemeTransitionActive() || !this.shouldEnablePeriodicOutlineRefreshFallback()) return
-      // 流式输出且 MutationObserver 已处于活跃态时暂停兜底轮询，避免与防抖更新叠跑；
-      // 空闲或思考模式接力期（observer 已停）照常兜底，并顺带检测 SPA 切换是否替换了 observeTarget。
-      if (this.isAutoUpdating && this.siteAdapter.isGenerating?.()) return
+      // 先复核 observeTarget 是否因同 URL surface 替换而切换（如 ChatGPT 首页首轮或分支切换），
+      // 未切换且处于流式输出 + observer 活跃态时暂停兜底全量刷新，避免与防抖更新叠跑。
+      const prevTarget = this.observedAutoUpdateTarget
       this.updateAutoUpdateState()
+      const targetSwitched = prevTarget !== this.observedAutoUpdateTarget
+      if (!targetSwitched && this.isAutoUpdating && this.siteAdapter.isGenerating?.()) return
       this.refresh()
     }, this.getOutlineUpdateIntervalMs())
   }
@@ -2745,11 +2747,12 @@ export class OutlineManager {
           const candidate = this.flatNodes[i]
           if (candidate && !candidate.isGhost && !candidate.isUserQuery) {
             const measured = addMeasured(i)
-            if (measured && measured.top <= anchorY) {
+            if (!measured) continue
+            if (measured.top <= anchorY) {
               mountedHeadings.push(measured)
               fallbackPreviousHeading = candidate
+              break
             }
-            break
           }
         }
       }

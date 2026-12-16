@@ -12,7 +12,7 @@ import { useBookmarkStore } from "~stores/bookmarks-store"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { isIgnoredMutation } from "~utils/dom-mutations"
 import { createSVGElement } from "~utils/icons"
-import { EVENT_MONITOR_COMPLETE } from "~utils/messaging"
+import { EVENT_MONITOR_COMPLETE, EVENT_MONITOR_START } from "~utils/messaging"
 
 // 显示模式
 export type InlineBookmarkDisplayMode = "always" | "hover" | "hidden"
@@ -614,6 +614,14 @@ export class InlineBookmarkManager {
     // 统一校验 origin 防止跨域 iframe 干扰。
     if (event.origin !== window.location.origin) return
     const type = event.data?.type
+    if (type === EVENT_MONITOR_START) {
+      this.adapter.invalidateGeneratingCache?.()
+      if (this.displayMode !== "hidden") {
+        // 同 URL 换 surface（如 ChatGPT 首页发起首轮对话）时立刻重绑至当前可见容器
+        this.startDomObserver()
+      }
+      return
+    }
     if (type !== EVENT_MONITOR_COMPLETE) return
     this.adapter.invalidateGeneratingCache?.()
     if (this.displayMode === "hidden") return

@@ -184,9 +184,7 @@ const isChatGPTAppShellDocument = (): boolean => {
   )
 }
 
-const syncChatGPTDotsThemeScope = (): void => {
-  const messagingRoot = document.querySelector(".messaging-root")
-  if (!messagingRoot) return
+const syncChatGPTDotsThemeScopeFromRoot = (messagingRoot: Element): void => {
   const surface = messagingRoot.closest("main[data-app-shell-main-surface]")
   let cursor = messagingRoot.parentElement
   while (cursor && cursor !== surface && cursor !== document.body) {
@@ -205,6 +203,40 @@ const syncChatGPTDotsThemeScope = (): void => {
     messagingRoot.querySelectorAll('[style*="--color-background-primary"]'),
   )) {
     el.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+  }
+}
+
+const syncChatGPTDotsThemeScope = (): void => {
+  const messagingRoot = document.querySelector(".messaging-root")
+  if (!messagingRoot) return
+  syncChatGPTDotsThemeScopeFromRoot(messagingRoot)
+}
+
+const syncChatGPTDotsThemeScopeForAddedNode = (node: Element): void => {
+  // O(1) 实时集合快判：常规 ChatGPT 长对话无 .messaging-root，零开销跳过
+  if (typeof document.getElementsByClassName === "function") {
+    if (document.getElementsByClassName("messaging-root").length === 0) return
+  } else if (
+    typeof document.querySelector !== "function" ||
+    !document.querySelector(".messaging-root")
+  ) {
+    return
+  }
+  const hasMessagingRootDescendant =
+    typeof node.querySelector === "function" && node.querySelector(".messaging-root") !== null
+  if (node.classList?.contains("messaging-root") || hasMessagingRootDescendant) {
+    syncChatGPTDotsThemeScope()
+    return
+  }
+  if (typeof node.closest === "function" && node.closest(".messaging-root")) {
+    if (node instanceof HTMLElement && node.style.getPropertyValue("--color-background-primary")) {
+      node.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+    }
+    if (node.firstElementChild !== null && typeof node.querySelectorAll === "function") {
+      for (const el of Array.from(node.querySelectorAll('[style*="--color-background-primary"]'))) {
+        el.classList.add(CHATGPT_DOTS_THEME_SCOPE_CLASS)
+      }
+    }
   }
 }
 
@@ -258,6 +290,7 @@ const ensureChatGPTNestedThemeObserver = (): void => {
           if (!syncedWholeBody && document.body) {
             syncedWholeBody = true
             syncNestedThemeSubtree(document.body, rootMode)
+            lastSyncedNestedThemeMode = rootMode
           }
           continue
         }
@@ -270,7 +303,9 @@ const ensureChatGPTNestedThemeObserver = (): void => {
       if (record.type === "childList" && record.addedNodes.length > 0) {
         for (const node of Array.from(record.addedNodes)) {
           if (node.nodeType === 1) {
-            syncNestedThemeSubtree(node as Element, rootMode)
+            const el = node as Element
+            syncNestedThemeSubtree(el, rootMode)
+            syncChatGPTDotsThemeScopeForAddedNode(el)
           }
         }
       }

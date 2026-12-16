@@ -1,5 +1,9 @@
 import { collectChangedElements } from "~utils/dom-mutations"
-import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
+import {
+  EVENT_MONITOR_COMPLETE,
+  EVENT_MONITOR_START,
+  EVENT_PAGE_URL_CHANGE,
+} from "~utils/messaging"
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { QuickQuoteSupportMode, SiteAdapter } from "~adapters/base"
@@ -745,8 +749,21 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     }
     window.addEventListener(EVENT_PAGE_URL_CHANGE, handleUrlChange)
 
+    const handleMonitorMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      const type = event.data?.type
+      if (type === EVENT_MONITOR_START) {
+        bindObserver()
+      } else if (type === EVENT_MONITOR_COMPLETE) {
+        bindObserver()
+        debouncedRender()
+      }
+    }
+    window.addEventListener("message", handleMonitorMessage)
+
     return () => {
       window.removeEventListener(EVENT_PAGE_URL_CHANGE, handleUrlChange)
+      window.removeEventListener("message", handleMonitorMessage)
       for (const timer of rebindTimers) {
         window.clearTimeout(timer)
       }
