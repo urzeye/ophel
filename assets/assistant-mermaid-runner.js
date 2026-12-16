@@ -9,6 +9,7 @@
   const PREVIEW_ATTR = "data-ophel-assistant-mermaid-preview-id"
   const PREVIEW_TOKEN_ATTR = "data-ophel-assistant-mermaid-render-token"
   const ROOT_ATTR = "data-ophel-assistant-mermaid-runner"
+  const SANDBOX_ATTR = "data-ophel-mermaid-sandbox"
   const READY_FLAG = "__ophelAssistantMermaidRunnerReady"
   const TRUSTED_TYPES_POLICY_KEY = "__ophelAssistantMermaidTrustedTypesPolicy"
 
@@ -22,6 +23,29 @@
   let initializedTheme = null
   let batchRenderedCount = 0
   let batchStartTime = 0
+  let renderSandbox = null
+
+  function getOrCreateRenderSandbox() {
+    if (renderSandbox && renderSandbox.isConnected) {
+      return renderSandbox
+    }
+
+    const existing = document.querySelector(`[${SANDBOX_ATTR}="1"]`)
+    if (existing instanceof HTMLElement && existing.isConnected) {
+      renderSandbox = existing
+      return renderSandbox
+    }
+
+    const sandbox = document.createElement("div")
+    sandbox.setAttribute(SANDBOX_ATTR, "1")
+    sandbox.setAttribute("aria-hidden", "true")
+    // 禁用 contain: strict（会触发 size containment 导致离屏测量盒 0x0 塌缩），仅启用 layout/style 隔离
+    sandbox.style.cssText =
+      "position:fixed;left:-99999px;top:0;width:1200px;visibility:hidden;pointer-events:none;contain:layout style;"
+    ;(document.body || document.documentElement).appendChild(sandbox)
+    renderSandbox = sandbox
+    return renderSandbox
+  }
 
   function getTrustedTypesPolicy() {
     if (window[TRUSTED_TYPES_POLICY_KEY]) {
@@ -349,7 +373,13 @@
         }
 
         const renderId = `ophel-assistant-mermaid-${requestId}`
-        const result = await mermaid.render(renderId, source)
+        const sandbox = getOrCreateRenderSandbox()
+        let result
+        try {
+          result = await mermaid.render(renderId, source, sandbox)
+        } finally {
+          sandbox.replaceChildren()
+        }
         if (!isLatestRequest(previewElement, requestId)) {
           postResponse(requestId, true)
           return

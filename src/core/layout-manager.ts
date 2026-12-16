@@ -2059,6 +2059,29 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
   }
 
+  private isMermaidSandboxMutation(mutation: MutationRecord): boolean {
+    const sandboxSelector = "[data-ophel-mermaid-sandbox='1']"
+    const target =
+      mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
+    if (target?.closest(sandboxSelector)) {
+      return true
+    }
+    if (mutation.type !== "childList") return false
+    const totalChanged = mutation.addedNodes.length + mutation.removedNodes.length
+    if (totalChanged === 0) return false
+    for (const node of mutation.addedNodes) {
+      if (!(node instanceof Element) || !node.matches(sandboxSelector)) {
+        return false
+      }
+    }
+    for (const node of mutation.removedNodes) {
+      if (!(node instanceof Element) || !node.matches(sandboxSelector)) {
+        return false
+      }
+    }
+    return true
+  }
+
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
     // 主题换肤不改变面板与对话区几何宽度，动画窗口内直接跳过 body 的 class/style 变更；
     // 若期间发生 DOM 结构变更（childList）或非换肤属性变更，标记待处理并在过渡结束后补算
@@ -2067,9 +2090,10 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
         !this.pendingPanelAvoidanceAfterThemeTransition &&
         mutations.some(
           (mutation) =>
-            mutation.type === "childList" ||
-            mutation.target !== document.body ||
-            (mutation.attributeName !== "class" && mutation.attributeName !== "style"),
+            !this.isMermaidSandboxMutation(mutation) &&
+            (mutation.type === "childList" ||
+              mutation.target !== document.body ||
+              (mutation.attributeName !== "class" && mutation.attributeName !== "style")),
         )
       ) {
         this.pendingPanelAvoidanceAfterThemeTransition = true
@@ -2085,6 +2109,7 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     const layoutSelector = this.panelAvoidanceLayoutSelector
 
     const affectsLayout = mutations.some((mutation) => {
+      if (this.isMermaidSandboxMutation(mutation)) return false
       const target =
         mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
       if (!target || !contentSelector || !target.closest(contentSelector)) return true

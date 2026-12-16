@@ -1,11 +1,13 @@
 import {
   ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR,
   normalizeAssistantMermaidSource,
+  type GeneratingCheckOptions,
   type SiteAdapter,
 } from "~adapters/base"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { collectChangedElements } from "~utils/dom-mutations"
 import { t } from "~utils/i18n"
+import { EVENT_MONITOR_COMPLETE } from "~utils/messaging"
 import { showToast } from "~utils/toast"
 import { ensureMermaidRuntime, requestMermaidRender } from "~utils/mermaid-runtime"
 import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
@@ -16,6 +18,8 @@ const RESPONSES_PER_BATCH = 16
 const RESCAN_INTERVAL = 2000
 const MAX_RENDER_RETRIES = 2
 const PANEL_SELECTOR = ".gh-assistant-mermaid"
+const MERMAID_SANDBOX_SELECTOR = "[data-ophel-mermaid-sandbox='1']"
+const MUTATION_IGNORE_SELECTOR = `${PANEL_SELECTOR}, ${MERMAID_SANDBOX_SELECTOR}`
 const BLOCK_MANAGED_ATTR = "data-ophel-assistant-mermaid-managed"
 const ORIGINAL_DISPLAY_ATTR = "data-ophel-assistant-mermaid-original-display"
 const PREVIEW_ID_ATTR = "data-ophel-assistant-mermaid-preview-id"
@@ -293,12 +297,15 @@ export class AssistantMermaidRenderer {
   private rescanTimer: number | null = null
   private responseUpdateTimer: number | null = null
   private pendingResponses = new Set<Element>()
-  private generationDeferralTimers = new Map<Element, number>()
+  private pendingThemeResponses = new Set<Element>()
+  private deferredGenerationResponses = new Set<Element>()
+  private generationDeferralTimer: number | null = null
   private retryTimers = new Map<HTMLElement, number>()
   private retryAttempts = new WeakMap<HTMLElement, { key: string; count: number }>()
   private clickHandler: ((e: MouseEvent) => void) | null = null
   private fullscreenChangeHandler: (() => void) | null = null
   private themeTransitionEndHandler: (() => void) | null = null
+  private monitorMessageHandler: ((event: MessageEvent) => void) | null = null
   private pendingThemeRefresh = false
   private deferredForThemeTransition = false
   private themeTransitionIdleHandle: { type: "idle" | "timeout"; id: number } | null = null
@@ -345,9 +352,17 @@ export class AssistantMermaidRenderer {
       window.removeEventListener(THEME_TRANSITION_END_EVENT, this.themeTransitionEndHandler)
       this.themeTransitionEndHandler = null
     }
+    if (this.monitorMessageHandler) {
+      window.removeEventListener("message", this.monitorMessageHandler)
+      this.monitorMessageHandler = null
+    }
     this.pendingResponses.clear()
-    for (const timer of this.generationDeferralTimers.values()) window.clearTimeout(timer)
-    this.generationDeferralTimers.clear()
+    this.pendingThemeResponses.clear()
+    this.deferredGenerationResponses.clear()
+    if (this.generationDeferralTimer !== null) {
+      window.clearTimeout(this.generationDeferralTimer)
+      this.generationDeferralTimer = null
+    }
     for (const timer of this.retryTimers.values()) window.clearTimeout(timer)
     this.retryTimers.clear()
     this.retryAttempts = new WeakMap()
@@ -470,12 +485,16 @@ export class AssistantMermaidRenderer {
     this.runtimeController = new AbortController()
     this.initFullscreenChangeHandler()
 
-    const queueAllResponses = () => {
+    const queueAllResponses = (options?: { isThemeRefresh?: boolean }) => {
       this.queueResponses(
         DOMToolkit.query(selector, {
           all: true,
           shadow: this.adapter.usesShadowDOM(),
         }) as Element[],
+        {
+          isThemeRefresh: options?.isThemeRefresh,
+          inDocumentOrder: true,
+        },
       )
     }
     let currentTheme = this.getMermaidTheme()
@@ -489,7 +508,7 @@ export class AssistantMermaidRenderer {
       const nextTheme = this.getMermaidTheme()
       if (nextTheme !== currentTheme) {
         currentTheme = nextTheme
-        queueAllResponses()
+        queueAllResponses({ isThemeRefresh: true })
       }
     }
 
@@ -508,8 +527,13 @@ export class AssistantMermaidRenderer {
         if (shouldCheckTheme) {
           checkThemeChange()
         }
-        if (shouldResumePending && this.pendingResponses.size > 0) {
-          this.scheduleResponseUpdate(0)
+        if (shouldResumePending) {
+          if (this.pendingThemeResponses.size > 0 || this.pendingResponses.size > 0) {
+            this.scheduleResponseUpdate(0)
+          }
+          if (this.deferredGenerationResponses.size > 0) {
+            this.flushDeferredGenerationResponses(true, RESPONSE_UPDATE_DELAY)
+          }
         }
       })
     }
@@ -518,6 +542,21 @@ export class AssistantMermaidRenderer {
     }
     this.themeTransitionEndHandler = handleThemeTransitionEnd
     window.addEventListener(THEME_TRANSITION_END_EVENT, handleThemeTransitionEnd)
+
+    const handleMonitorMessage = (event: MessageEvent) => {
+      if (!this.enabled) return
+      if (event.origin !== window.location.origin) return
+      if (event.data?.type !== EVENT_MONITOR_COMPLETE) return
+      this.adapter.invalidateGeneratingCache?.()
+      if (this.deferredGenerationResponses.size > 0) {
+        this.flushDeferredGenerationResponses(true, RESPONSE_UPDATE_DELAY)
+      }
+    }
+    if (this.monitorMessageHandler) {
+      window.removeEventListener("message", this.monitorMessageHandler)
+    }
+    this.monitorMessageHandler = handleMonitorMessage
+    window.addEventListener("message", handleMonitorMessage)
 
     // 主题监听与内容监听拆分：仅观察 html/body 顶层属性避免与内容树混杂
     const themeObserver = new MutationObserver(() => {
@@ -534,15 +573,20 @@ export class AssistantMermaidRenderer {
 
     const contentObserver = new MutationObserver((mutations) => {
       // 保留 characterData 以兼容单文本节点原地追加代码块源码的站点，
-      // 但前置过滤掉普通正文中的字符流式吐字，仅放行代码块容器内的 characterData。
+      // 但前置过滤掉普通正文与离屏沙箱中的变更，仅放行代码块容器内的 characterData。
       const relevantMutations = mutations.filter((mutation) => {
         if (mutation.type !== "characterData") return true
         const parent = mutation.target.parentElement
-        return Boolean(parent?.closest(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR))
+        if (!parent || parent.closest(MERMAID_SANDBOX_SELECTOR)) return false
+        return Boolean(parent.closest(ASSISTANT_MERMAID_CODE_BLOCK_SELECTOR))
       })
       if (relevantMutations.length === 0) return
 
-      const changedResponses = collectChangedElements(relevantMutations, selector, PANEL_SELECTOR)
+      const changedResponses = collectChangedElements(
+        relevantMutations,
+        selector,
+        MUTATION_IGNORE_SELECTOR,
+      )
       if (changedResponses.size > 0) {
         this.queueResponses(changedResponses)
       }
@@ -715,12 +759,58 @@ export class AssistantMermaidRenderer {
       all: true,
       shadow: this.adapter.usesShadowDOM(),
     }) as Element[]
-    this.queueResponses(elements)
+    this.queueResponses(elements, { inDocumentOrder: true })
   }
 
-  private queueResponses(elements: Iterable<Element>) {
+  private addResponsesDeduped(
+    target: Set<Element>,
+    elements: Iterable<Element>,
+    inDocumentOrder = false,
+  ) {
+    // 导出共用选择器可能同时匹配外层响应容器与内层正文节点（如 Gemini 的 model-response 与 .markdown）；
+    // 按祖先关系去重，确保同一响应内的代码块仅扫描一次。
+    const checkExistingDescendants = !inDocumentOrder || target.size > 0
+    const usesShadowDOM = this.adapter.usesShadowDOM()
+
+    for (const element of elements) {
+      if (!element.isConnected || target.has(element)) continue
+
+      if (target.size > 0) {
+        let hasQueuedAncestor = false
+        let cursor = usesShadowDOM
+          ? DOMToolkit.getComposedParentElement(element)
+          : element.parentElement
+        while (cursor) {
+          if (target.has(cursor)) {
+            hasQueuedAncestor = true
+            break
+          }
+          cursor = usesShadowDOM
+            ? DOMToolkit.getComposedParentElement(cursor)
+            : cursor.parentElement
+        }
+        if (hasQueuedAncestor) continue
+
+        if (checkExistingDescendants) {
+          for (const existing of target) {
+            if (element.contains(existing)) {
+              target.delete(existing)
+            }
+          }
+        }
+      }
+
+      target.add(element)
+    }
+  }
+
+  private queueResponses(
+    elements: Iterable<Element>,
+    options?: { isThemeRefresh?: boolean; inDocumentOrder?: boolean },
+  ) {
     if (!this.enabled) return
-    for (const element of elements) this.pendingResponses.add(element)
+    const targetQueue = options?.isThemeRefresh ? this.pendingThemeResponses : this.pendingResponses
+    this.addResponsesDeduped(targetQueue, elements, options?.inDocumentOrder === true)
     if (isThemeTransitionActive()) {
       this.deferredForThemeTransition = true
       return
@@ -729,7 +819,12 @@ export class AssistantMermaidRenderer {
   }
 
   private scheduleResponseUpdate(delay: number) {
-    if (this.responseUpdateTimer !== null || this.pendingResponses.size === 0) return
+    if (
+      this.responseUpdateTimer !== null ||
+      (this.pendingResponses.size === 0 && this.pendingThemeResponses.size === 0)
+    ) {
+      return
+    }
     this.responseUpdateTimer = window.setTimeout(() => {
       this.responseUpdateTimer = null
       if (!this.enabled) return
@@ -738,7 +833,8 @@ export class AssistantMermaidRenderer {
         return
       }
 
-      // 非 Shadow DOM 站点 isGenerating() 为 O(1) 选择器查询，可每批前置检测一次跳过流式重扫；
+      // 非 Shadow DOM 站点 isGenerating() 已具备短时 TTL 缓存与 networkGenerationActive 短路，
+      // 可每批前置检测一次：普通流式扫描直接跳过代码块查询并延后到生成结束；
       // Shadow DOM 站点（如 Gemini Enterprise）isGenerating() 需递归全页 Shadow DOM，
       // 必须懒测（仅当真实命中未渲染的 Mermaid 块时才检测并在同批复用），确保无图对话 0 次调用。
       const usesShadowDOM = this.adapter.usesShadowDOM()
@@ -751,25 +847,99 @@ export class AssistantMermaidRenderer {
       }
 
       let processed = 0
-      for (const element of this.pendingResponses) {
-        this.pendingResponses.delete(element)
-        if (element.isConnected) this.processResponseElement(element, getBatchGenerating)
+      // 优先处理主题变更触发的历史块重绘队列：即便处于流式生成中，已渲染历史图也应立即换肤
+      for (const element of this.pendingThemeResponses) {
+        this.pendingThemeResponses.delete(element)
+        if (!element.isConnected) continue
+        if (!usesShadowDOM && getBatchGenerating() && !element.querySelector(PANEL_SELECTOR)) {
+          this.deferResponseUntilGenerationSettled(element)
+          continue
+        }
+        this.processResponseElement(element, getBatchGenerating)
         if (++processed >= RESPONSES_PER_BATCH) break
       }
+
+      if (processed < RESPONSES_PER_BATCH) {
+        if (!usesShadowDOM && getBatchGenerating()) {
+          if (this.pendingResponses.size > 0) {
+            this.addResponsesDeduped(this.deferredGenerationResponses, this.pendingResponses)
+            this.pendingResponses.clear()
+            if (this.deferredGenerationResponses.size > 0) {
+              this.scheduleGenerationDeferralCheck(RESCAN_INTERVAL)
+            }
+          }
+        } else {
+          if (!usesShadowDOM && this.deferredGenerationResponses.size > 0) {
+            this.clearGenerationDeferralTimer()
+            this.addResponsesDeduped(this.pendingResponses, this.deferredGenerationResponses)
+            this.deferredGenerationResponses.clear()
+          }
+          for (const element of this.pendingResponses) {
+            this.pendingResponses.delete(element)
+            if (!element.isConnected) continue
+            if (usesShadowDOM && batchGenerating === true) {
+              this.deferResponseUntilGenerationSettled(element)
+              continue
+            }
+            this.processResponseElement(element, getBatchGenerating)
+            if (++processed >= RESPONSES_PER_BATCH) break
+          }
+        }
+      }
+
       // 长历史分批处理并让出主线程；持续输出不会反复重置定时器、饿死待处理内容。
       this.scheduleResponseUpdate(0)
     }, delay)
   }
 
-  private deferResponseUntilGenerationSettled(response: Element) {
-    if (this.generationDeferralTimers.has(response)) return
-    const timer = window.setTimeout(() => {
-      this.generationDeferralTimers.delete(response)
-      if (this.enabled && response.isConnected) {
-        this.queueResponses([response])
+  private clearGenerationDeferralTimer() {
+    if (this.generationDeferralTimer !== null) {
+      window.clearTimeout(this.generationDeferralTimer)
+      this.generationDeferralTimer = null
+    }
+  }
+
+  private scheduleGenerationDeferralCheck(delay: number) {
+    if (!this.enabled || this.deferredGenerationResponses.size === 0) return
+    if (this.generationDeferralTimer !== null) return
+    this.generationDeferralTimer = window.setTimeout(() => {
+      this.generationDeferralTimer = null
+      this.flushDeferredGenerationResponses(true, RESCAN_INTERVAL)
+    }, delay)
+  }
+
+  private flushDeferredGenerationResponses(bypassCache: boolean, retryDelay = RESCAN_INTERVAL) {
+    if (!this.enabled || this.deferredGenerationResponses.size === 0) return
+    if (isThemeTransitionActive()) {
+      this.deferredForThemeTransition = true
+      return
+    }
+
+    for (const element of this.deferredGenerationResponses) {
+      if (!element.isConnected) {
+        this.deferredGenerationResponses.delete(element)
       }
-    }, RESCAN_INTERVAL)
-    this.generationDeferralTimers.set(response, timer)
+    }
+    if (this.deferredGenerationResponses.size === 0) {
+      this.clearGenerationDeferralTimer()
+      return
+    }
+
+    if (this.isSiteGenerating({ bypassCache })) {
+      this.clearGenerationDeferralTimer()
+      this.scheduleGenerationDeferralCheck(retryDelay)
+      return
+    }
+
+    this.clearGenerationDeferralTimer()
+    this.addResponsesDeduped(this.pendingResponses, this.deferredGenerationResponses)
+    this.deferredGenerationResponses.clear()
+    this.scheduleResponseUpdate(0)
+  }
+
+  private deferResponseUntilGenerationSettled(response: Element) {
+    this.addResponsesDeduped(this.deferredGenerationResponses, [response])
+    this.scheduleGenerationDeferralCheck(RESCAN_INTERVAL)
   }
 
   private processResponseElement(element: Element, getIsGenerating?: () => boolean) {
@@ -789,9 +959,9 @@ export class AssistantMermaidRenderer {
   }
 
   /** 站点是否处于生成中；适配器异常时按不在生成处理，保持原有即时渲染行为 */
-  private isSiteGenerating(): boolean {
+  private isSiteGenerating(options?: GeneratingCheckOptions): boolean {
     try {
-      return this.adapter.isGenerating?.() ?? false
+      return this.adapter.isGenerating?.(options) ?? false
     } catch {
       return false
     }
@@ -1150,7 +1320,28 @@ export class AssistantMermaidRenderer {
     const clampedZoom = Math.min(this.getMaxPreviewZoom(panel), Math.max(MIN_PREVIEW_ZOOM, zoom))
     panel.dataset.zoom = `${clampedZoom}`
 
+    // 初始默认 zoom=1 直接依赖 CSS (max-width: 100%; height: auto) 自适应呈现，
+    // 延迟 getBoundingClientRect() 基准宽度测量到用户缩放或进入全屏时，避免多图连渲时读写交替回流。
+    const isFullscreen = panel.getAttribute(FULLSCREEN_ACTIVE_ATTR) === "1"
+    if (!isFullscreen && Math.abs(clampedZoom - DEFAULT_PREVIEW_ZOOM) < 0.001) {
+      if (svg.dataset.ophelZoomApplied === "1") {
+        svg.style.maxWidth = svg.dataset.ophelInitialMaxWidth || ""
+        svg.style.width = svg.dataset.ophelInitialWidth || ""
+        svg.style.height = svg.dataset.ophelInitialHeight || ""
+        delete svg.dataset.ophelZoomApplied
+      }
+      this.updateZoomButtonState(panel, clampedZoom)
+      return
+    }
+
+    if (svg.dataset.ophelZoomApplied !== "1") {
+      svg.dataset.ophelInitialMaxWidth = svg.style.maxWidth || ""
+      svg.dataset.ophelInitialWidth = svg.style.width || ""
+      svg.dataset.ophelInitialHeight = svg.style.height || ""
+    }
+
     const fittedWidth = this.getPreviewBaseWidth(svg)
+    svg.dataset.ophelZoomApplied = "1"
     svg.style.maxWidth = "none"
     svg.style.width = `${Math.max(1, Math.round(fittedWidth * clampedZoom))}px`
     svg.style.height = "auto"
