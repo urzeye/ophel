@@ -812,7 +812,7 @@ export abstract class SiteAdapter {
 
   /**
    * 双向短时 TTL 缓存包装（true / false 均缓存约 220ms），
-   * 非旁路路径优先复用已由 TabManager 确认的 networkGenerationActive，避免流式期高频 DOM 回流；
+   * 不再以 networkGenerationActive 短路覆写 DOM 状态（避免 3000ms 网络静默期盖住已消失的停止按钮）；
    * 若缓存命中 true 且附带 matchedElement，使用零回流 O(1) 连接性与选择器复核，
    * 在停止按钮被移除或切回发送按钮类名的瞬间即时失效，不引入 220ms 结束沿延迟。
    */
@@ -822,9 +822,6 @@ export abstract class SiteAdapter {
   ): boolean {
     const bypassCache = options?.bypassCache === true
     if (!bypassCache) {
-      if (this.networkGenerationActive) {
-        return true
-      }
       const now = performance.now()
       const cached = this.generatingCache
       if (cached && now < cached.expiresAt) {

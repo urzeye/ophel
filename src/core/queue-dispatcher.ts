@@ -296,7 +296,7 @@ export class QueueDispatcher {
       return
     }
 
-    if (this.adapter.isGenerating()) {
+    if (this.adapter.isGenerating({ bypassCache: true })) {
       this.idleCount = 0
       return
     }
@@ -318,7 +318,7 @@ export class QueueDispatcher {
     this.isDispatching = true
     try {
       // 二次确认：防止 tick() 到此处的时间差内 AI 开始生成
-      if (this.adapter.isGenerating()) {
+      if (this.adapter.isGenerating({ bypassCache: true })) {
         store.updateStatus(item.id, "pending")
         this.idleCount = 0
         return
@@ -367,7 +367,7 @@ export class QueueDispatcher {
   private async recoverSendingItem(item: QueueItem): Promise<void> {
     if (this.isDispatching) return
 
-    if (this.adapter.isGenerating()) {
+    if (this.adapter.isGenerating({ bypassCache: true })) {
       this.idleCount = 0
       return
     }
@@ -591,7 +591,7 @@ export class QueueDispatcher {
    */
   async forceSendItem(itemId: string, submitShortcut?: "enter" | "ctrlEnter"): Promise<boolean> {
     const store = useQueueStore.getState()
-    if (this.adapter.isGenerating() || this.isBusy()) {
+    if (this.adapter.isGenerating({ bypassCache: true }) || this.isBusy()) {
       const pendingItem = store.items.find(
         (entry) => entry.id === itemId && entry.status === "pending",
       )
@@ -801,7 +801,7 @@ export class QueueDispatcher {
       !latestState.isPaused &&
       !this.isDispatching &&
       !this.postSubmitWaitPromise &&
-      !this.adapter.isGenerating()
+      !this.adapter.isGenerating({ bypassCache: true })
     ) {
       await this.processNextNow()
     }
@@ -815,7 +815,7 @@ export class QueueDispatcher {
     if (state.isPaused) return false
     if (this.isDispatching) return false
     if (this.postSubmitWaitPromise) return false
-    if (this.adapter.isGenerating()) return false
+    if (this.adapter.isGenerating({ bypassCache: true })) return false
     if (this.promptManager.hasEditorContent()) return false
 
     if (state.items.some((item) => item.status === "sending" || item.status === "failed")) {

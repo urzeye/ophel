@@ -554,7 +554,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     const hasQueuedItems = currentState.items.some(
       (item) => item.status === "pending" || item.status === "sending" || item.status === "failed",
     )
-    const generatingNow = adapter.isGenerating()
+    const generatingNow = adapter.isGenerating({ bypassCache: true })
     setIsGenerating(generatingNow)
 
     if (generatingNow || hasQueuedItems || dispatcher.isBusy() || currentState.isPaused) {
@@ -627,7 +627,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   const handleForceSend = useCallback(
     async (item: QueueItem) => {
-      const generatingNow = adapter.isGenerating()
+      const generatingNow = adapter.isGenerating({ bypassCache: true })
       setIsGenerating(generatingNow)
       await dispatcher.forceSendItem(item.id, submitShortcut)
       setIsGenerating(adapter.isGenerating())
