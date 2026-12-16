@@ -596,6 +596,10 @@ export class OutlineManager {
 
     this.periodicOutlineRefreshTimer = setInterval(() => {
       if (isThemeTransitionActive() || !this.shouldEnablePeriodicOutlineRefreshFallback()) return
+      // 流式输出且 MutationObserver 已处于活跃态时暂停兜底轮询，避免与防抖更新叠跑；
+      // 空闲或思考模式接力期（observer 已停）照常兜底，并顺带检测 SPA 切换是否替换了 observeTarget。
+      if (this.isAutoUpdating && this.siteAdapter.isGenerating?.()) return
+      this.updateAutoUpdateState()
       this.refresh()
     }, this.getOutlineUpdateIntervalMs())
   }

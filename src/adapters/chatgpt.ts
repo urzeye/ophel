@@ -1772,6 +1772,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const matches = Array.from(
       document.querySelectorAll(this.getResponseContainerSelector()),
     ).filter((el): el is HTMLElement => el instanceof HTMLElement)
+    if (matches.length <= 1) return matches[0] ?? null
     return matches.find((el) => this.isResponseContainerVisible(el)) ?? matches[0] ?? null
   }
 
@@ -1788,11 +1789,12 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   /**
-   * 新版界面切换对话会隐藏/替换整个 main surface：观察固定容器会在切换后失效，
-   * 改为观察 body（mutation 回调本身有防抖），保证任何容器替换都能触发大纲刷新。
+   * 收窄观察目标至当前可见的消息容器，避免 OutlineManager / InlineBookmarkManager / QuickQuoteRenderer
+   * 全部挂在 document.body 上响应无关的侧边栏、顶栏、输入框变动。
+   * 对话切换导致 main surface 替换时，由各模块的 EVENT_PAGE_URL_CHANGE 与重绑检查自动切换至新容器。
    */
   getObserveTarget(): Element | null {
-    return document.body
+    return this.findCurrentResponseContainer() || document.querySelector("main") || document.body
   }
 
   private getOutlineExtractionContainer(): Element | null {

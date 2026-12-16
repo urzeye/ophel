@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 
 import type { SiteAdapter } from "~adapters/base"
@@ -1167,6 +1167,10 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const locateHighlightTimerRef = useRef<number | null>(null)
   const promptListRef = useRef<HTMLDivElement | null>(null)
   const [locatedPromptId, setLocatedPromptId] = useState<string | null>(null)
+  const promptCardHeightsRef = useRef<Map<string, number>>(new Map())
+  const [promptListScrollTop, setPromptListScrollTop] = useState(0)
+  const [promptListViewportHeight, setPromptListViewportHeight] = useState(0)
+  const promptScrollRafRef = useRef<number | null>(null)
   const [promptActionMenu, setPromptActionMenu] = useState<{
     prompt: Prompt
     anchorEl: HTMLElement
@@ -2154,6 +2158,117 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   }
 
   const filtered = getFilteredPrompts()
+  const PROMPT_VIRTUAL_THRESHOLD = 30
+  const PROMPT_ESTIMATED_CARD_HEIGHT = 96
+  const PROMPT_VIRTUAL_OVERSCAN = 6
+  const shouldVirtualizePrompts =
+    activeLibraryView === "prompts" && filtered.length >= PROMPT_VIRTUAL_THRESHOLD
+
+  useEffect(() => {
+    if (!shouldVirtualizePrompts) return
+    const container = promptListRef.current
+    if (!container) return
+
+    const syncViewport = () => {
+      setPromptListScrollTop(container.scrollTop)
+      setPromptListViewportHeight(container.clientHeight)
+    }
+
+    const handleScroll = () => {
+      if (promptScrollRafRef.current !== null) return
+      promptScrollRafRef.current = window.requestAnimationFrame(() => {
+        promptScrollRafRef.current = null
+        setPromptListScrollTop(container.scrollTop)
+      })
+    }
+
+    syncViewport()
+    container.addEventListener("scroll", handleScroll, { passive: true })
+
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        setPromptListViewportHeight(container.clientHeight)
+      })
+      resizeObserver.observe(container)
+    }
+
+    return () => {
+      container.removeEventListener("scroll", handleScroll)
+      resizeObserver?.disconnect()
+      if (promptScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(promptScrollRafRef.current)
+        promptScrollRafRef.current = null
+      }
+    }
+  }, [shouldVirtualizePrompts])
+
+  const promptVirtualWindow = useMemo(() => {
+    const count = filtered.length
+    if (!shouldVirtualizePrompts || count === 0) {
+      return {
+        startIndex: 0,
+        endIndex: count,
+        topSpacerHeight: 0,
+        bottomSpacerHeight: 0,
+        offsets: null as number[] | null,
+      }
+    }
+
+    const heightsMap = promptCardHeightsRef.current
+    const offsets = new Array<number>(count + 1)
+    offsets[0] = 0
+    for (let i = 0; i < count; i += 1) {
+      const h = heightsMap.get(filtered[i].id) ?? PROMPT_ESTIMATED_CARD_HEIGHT
+      offsets[i + 1] = offsets[i] + h
+    }
+
+    const totalHeight = offsets[count]
+    const viewportHeight = promptListViewportHeight > 0 ? promptListViewportHeight : 560
+    const visibleTop = Math.max(0, promptListScrollTop)
+    const visibleBottom = visibleTop + viewportHeight
+
+    let lo = 0
+    let hi = count - 1
+    let firstVisible = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (offsets[mid + 1] > visibleTop) {
+        firstVisible = mid
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+
+    let lastVisible = firstVisible
+    while (lastVisible + 1 < count && offsets[lastVisible + 1] < visibleBottom) {
+      lastVisible += 1
+    }
+
+    const startIndex = Math.max(0, firstVisible - PROMPT_VIRTUAL_OVERSCAN)
+    const endIndex = Math.min(count, lastVisible + 1 + PROMPT_VIRTUAL_OVERSCAN)
+
+    return {
+      startIndex,
+      endIndex,
+      topSpacerHeight: offsets[startIndex],
+      bottomSpacerHeight: Math.max(0, totalHeight - offsets[endIndex]),
+      offsets,
+    }
+  }, [filtered, promptListScrollTop, promptListViewportHeight, shouldVirtualizePrompts])
+
+  const visiblePrompts = shouldVirtualizePrompts
+    ? filtered.slice(promptVirtualWindow.startIndex, promptVirtualWindow.endIndex)
+    : filtered
+
+  const measurePromptCard = useCallback((id: string, el: HTMLDivElement | null) => {
+    if (!el) return
+    const measured = el.offsetHeight + 8
+    if (measured > 0) {
+      promptCardHeightsRef.current.set(id, measured)
+    }
+  }, [])
   const isCurrentPlatformFilter =
     currentPlatform !== null &&
     selectedPlatforms.length === 1 &&
@@ -2315,6 +2430,18 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       `.prompt-item[data-prompt-id="${escapedPromptId}"]`,
     )
     if (!target) {
+      if (shouldVirtualizePrompts && promptVirtualWindow.offsets) {
+        const locatedIndex = filtered.findIndex((prompt) => prompt.id === locatedPromptId)
+        if (locatedIndex >= 0) {
+          const estimatedTop = promptVirtualWindow.offsets[locatedIndex] ?? 0
+          const targetTop = Math.max(
+            0,
+            estimatedTop - Math.max(0, container.clientHeight - PROMPT_ESTIMATED_CARD_HEIGHT) / 2,
+          )
+          container.scrollTop = targetTop
+          setPromptListScrollTop(targetTop)
+        }
+      }
       return
     }
 
@@ -2328,7 +2455,17 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       setLocatedPromptId((current) => (current === locatedPromptId ? null : current))
       locateHighlightTimerRef.current = null
     }, 2200)
-  }, [activeLibraryView, locatedPromptId, prompts, searchQuery, selectedCategory])
+  }, [
+    activeLibraryView,
+    filtered,
+    locatedPromptId,
+    promptListScrollTop,
+    promptVirtualWindow.offsets,
+    prompts,
+    searchQuery,
+    selectedCategory,
+    shouldVirtualizePrompts,
+  ])
 
   const renderChainIcon = (iconSvg?: string) => {
     return (
@@ -3481,192 +3618,201 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             {t("promptsEmpty")}
           </div>
         ) : (
-          filtered.map((p) => {
-            const isSelected = selectedPromptId === p.id
-            const isLocated = locatedPromptId === p.id
-            const isHighlighted = isSelected || isLocated
-            const cardVariables = extractVariables(p.content)
+          <>
+            {promptVirtualWindow.topSpacerHeight > 0 && (
+              <div style={{ height: `${promptVirtualWindow.topSpacerHeight}px` }} aria-hidden />
+            )}
+            {visiblePrompts.map((p) => {
+              const isSelected = selectedPromptId === p.id
+              const isLocated = locatedPromptId === p.id
+              const isHighlighted = isSelected || isLocated
+              const cardVariables = extractVariables(p.content)
 
-            return (
-              <div
-                key={p.id}
-                data-prompt-id={p.id}
-                className={`prompt-item ${isHighlighted ? "selected" : ""} ${isLocated ? "located" : ""} ${draggedId === p.id ? "dragging" : ""}`}
-                onClick={() => handlePromptClick(p)}
-                onDoubleClick={() => handlePromptDoubleClick(p)}
-                draggable={isPromptReorderingEnabled}
-                onDragStart={(e) => handleDragStart(e, p.id, e.currentTarget as HTMLDivElement)}
-                onDragOver={(e) => handleDragOver(e, p.id)}
-                onDragEnd={handleDragEnd}
-                onDrop={(e) => handleDrop(e, p.id)}
-                style={{
-                  background: isHighlighted
-                    ? "color-mix(in srgb, var(--gh-primary, #4285f4) 10%, var(--gh-card-bg, var(--gh-bg, #ffffff)))"
-                    : "var(--gh-card-bg, var(--gh-bg, #ffffff))",
-                  border: isHighlighted
-                    ? "1px solid var(--gh-primary, #4285f4)"
-                    : "1px solid var(--gh-border, #e5e7eb)",
-                  borderRadius: "8px",
-                  padding: "12px",
-                  marginBottom: "8px",
-                  cursor: "pointer",
-                  transition: "all 0.2s",
-                  position: "relative",
-                  userSelect: "none",
-                }}>
-                {/* 头部 */}
+              return (
                 <div
+                  key={p.id}
+                  ref={shouldVirtualizePrompts ? (el) => measurePromptCard(p.id, el) : undefined}
+                  data-prompt-id={p.id}
+                  className={`prompt-item ${isHighlighted ? "selected" : ""} ${isLocated ? "located" : ""} ${draggedId === p.id ? "dragging" : ""}`}
+                  onClick={() => handlePromptClick(p)}
+                  onDoubleClick={() => handlePromptDoubleClick(p)}
+                  draggable={isPromptReorderingEnabled}
+                  onDragStart={(e) => handleDragStart(e, p.id, e.currentTarget as HTMLDivElement)}
+                  onDragOver={(e) => handleDragOver(e, p.id)}
+                  onDragEnd={handleDragEnd}
+                  onDrop={(e) => handleDrop(e, p.id)}
                   style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "flex-start",
+                    background: isHighlighted
+                      ? "color-mix(in srgb, var(--gh-primary, #4285f4) 10%, var(--gh-card-bg, var(--gh-bg, #ffffff)))"
+                      : "var(--gh-card-bg, var(--gh-bg, #ffffff))",
+                    border: isHighlighted
+                      ? "1px solid var(--gh-primary, #4285f4)"
+                      : "1px solid var(--gh-border, #e5e7eb)",
+                    borderRadius: "8px",
+                    padding: "12px",
                     marginBottom: "8px",
+                    cursor: "pointer",
+                    transition: "background-color 0.15s ease, border-color 0.15s ease",
+                    position: "relative",
+                    userSelect: "none",
                   }}>
+                  {/* 头部 */}
                   <div
                     style={{
-                      flex: 1,
                       display: "flex",
-                      alignItems: "center",
-                      minWidth: 0,
-                      overflow: "hidden",
-                      paddingRight: "8px",
+                      justifyContent: "space-between",
+                      alignItems: "flex-start",
+                      marginBottom: "8px",
                     }}>
-                    <span
+                    <div
                       style={{
-                        fontWeight: 600,
-                        fontSize: "14px",
-                        color: "var(--gh-text, #1f2937)",
+                        flex: 1,
+                        display: "flex",
+                        alignItems: "center",
                         minWidth: 0,
                         overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
+                        paddingRight: "8px",
                       }}>
-                      {p.title}
-                    </span>
-                    {cardVariables.length > 0 && (
-                      <Tooltip
-                        content={cardVariables.map((v) => `{{${v.raw}}}`).join(", ")}
-                        triggerStyle={{ flexShrink: 0, marginLeft: "6px" }}>
-                        <span className="gh-prompt-variable-badge">
-                          <VariableIcon size={11} />
-                          {cardVariables.length}
-                        </span>
-                      </Tooltip>
-                    )}
-                  </div>
-                  <div
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      flexShrink: 0,
-                    }}>
-                    <PromptPlatformSummary
-                      platforms={p.platforms}
-                      maxVisible={3}
-                      iconSize={14}
-                      currentPlatformId={currentPlatform?.id}
-                    />
-                    <span
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          fontSize: "14px",
+                          color: "var(--gh-text, #1f2937)",
+                          minWidth: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}>
+                        {p.title}
+                      </span>
+                      {cardVariables.length > 0 && (
+                        <Tooltip
+                          content={cardVariables.map((v) => `{{${v.raw}}}`).join(", ")}
+                          triggerStyle={{ flexShrink: 0, marginLeft: "6px" }}>
+                          <span className="gh-prompt-variable-badge">
+                            <VariableIcon size={11} />
+                            {cardVariables.length}
+                          </span>
+                        </Tooltip>
+                      )}
+                    </div>
+                    <div
                       style={{
-                        fontSize: "12px",
-                        padding: "2px 7px",
-                        background: "var(--gh-bg-secondary, #f3f4f6)",
-                        borderRadius: "4px",
-                        color: "var(--gh-text-secondary, #6b7280)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
                         flexShrink: 0,
                       }}>
-                      {p.category || t("uncategorized")}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 内容预览 */}
-                <div
-                  style={{
-                    fontSize: "13px",
-                    color: "var(--gh-text-secondary, #6b7280)",
-                    lineHeight: 1.55,
-                    display: "-webkit-box",
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                  }}>
-                  {p.content}
-                </div>
-
-                {/* 悬浮操作按钮 */}
-                {(() => {
-                  const isPromptMenuOpen = promptActionMenu?.prompt.id === p.id
-                  return (
-                    <div
-                      className="prompt-item-actions"
-                      style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
-                      {/* ⭐ 置顶按钮 */}
-                      <Tooltip
-                        content={p.pinned ? t("promptUnpin") : t("promptPin")}
-                        disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => handleTogglePin(p.id, e)}
-                          className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
-                          <PinIcon size={16} filled={p.pinned} />
-                        </button>
-                      </Tooltip>
-                      {/* ⭐ 预览按钮 */}
-                      <Tooltip content={t("promptMarkdownPreview")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            e.preventDefault()
-                            setPreviewModal({ show: true, prompt: p })
-                          }}
-                          className="prompt-action-btn">
-                          <EyeIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("copy")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => handleCopy(p.content, e)}
-                          className="prompt-action-btn">
-                          <CopyIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("more")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            e.preventDefault()
-                            setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
-                          }}
-                          className="prompt-action-btn"
-                          aria-label={t("more")}>
-                          <MoreHorizontalIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("edit")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            e.preventDefault()
-                            openEditModal(p)
-                          }}
-                          className="prompt-action-btn">
-                          <EditIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("delete")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => handleDelete(p.id, e)}
-                          className="prompt-action-btn danger">
-                          <DeleteIcon size={16} />
-                        </button>
-                      </Tooltip>
+                      <PromptPlatformSummary
+                        platforms={p.platforms}
+                        maxVisible={3}
+                        iconSize={14}
+                        currentPlatformId={currentPlatform?.id}
+                      />
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          padding: "2px 7px",
+                          background: "var(--gh-bg-secondary, #f3f4f6)",
+                          borderRadius: "4px",
+                          color: "var(--gh-text-secondary, #6b7280)",
+                          flexShrink: 0,
+                        }}>
+                        {p.category || t("uncategorized")}
+                      </span>
                     </div>
-                  )
-                })()}
-              </div>
-            )
-          })
+                  </div>
+
+                  {/* 内容预览 */}
+                  <div
+                    style={{
+                      fontSize: "13px",
+                      color: "var(--gh-text-secondary, #6b7280)",
+                      lineHeight: 1.55,
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                    }}>
+                    {p.content}
+                  </div>
+
+                  {/* 悬浮操作按钮 */}
+                  {(() => {
+                    const isPromptMenuOpen = promptActionMenu?.prompt.id === p.id
+                    return (
+                      <div
+                        className="prompt-item-actions"
+                        style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
+                        {/* ⭐ 置顶按钮 */}
+                        <Tooltip
+                          content={p.pinned ? t("promptUnpin") : t("promptPin")}
+                          disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => handleTogglePin(p.id, e)}
+                            className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
+                            <PinIcon size={16} filled={p.pinned} />
+                          </button>
+                        </Tooltip>
+                        {/* ⭐ 预览按钮 */}
+                        <Tooltip content={t("promptMarkdownPreview")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.preventDefault()
+                              setPreviewModal({ show: true, prompt: p })
+                            }}
+                            className="prompt-action-btn">
+                            <EyeIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("copy")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => handleCopy(p.content, e)}
+                            className="prompt-action-btn">
+                            <CopyIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("more")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.preventDefault()
+                              setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
+                            }}
+                            className="prompt-action-btn"
+                            aria-label={t("more")}>
+                            <MoreHorizontalIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("edit")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.preventDefault()
+                              openEditModal(p)
+                            }}
+                            className="prompt-action-btn">
+                            <EditIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("delete")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => handleDelete(p.id, e)}
+                            className="prompt-action-btn danger">
+                            <DeleteIcon size={16} />
+                          </button>
+                        </Tooltip>
+                      </div>
+                    )
+                  })()}
+                </div>
+              )
+            })}
+            {promptVirtualWindow.bottomSpacerHeight > 0 && (
+              <div style={{ height: `${promptVirtualWindow.bottomSpacerHeight}px` }} aria-hidden />
+            )}
+          </>
         )}
       </div>
 
