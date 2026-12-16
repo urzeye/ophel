@@ -180,7 +180,6 @@ export class ThemeManager {
   private pendingThemeCacheCss: string | null = null // 过渡窗口内延后落盘的缓存 CSS
   private themeCacheFlushHandle: { type: "idle" | "timeout"; id: number } | null = null
   private deferredHostTasksHandle: { type: "idle" | "timeout"; id: number } | null = null
-  private transitionFreezeRemovalHandle: { type: "raf" | "timeout"; id: number } | null = null
   private isFlushingDeferredHostTasks = false
   private ignoreCookieStoreUntil = 0
   private suppressedViewTransitionElements: Array<{
@@ -1671,19 +1670,7 @@ ${cssVars}
     this.deferredHostTasksHandle = { type: "timeout", id }
   }
 
-  private cancelScheduledTransitionFreezeRemoval() {
-    if (!this.transitionFreezeRemovalHandle) return
-    const handle = this.transitionFreezeRemovalHandle
-    this.transitionFreezeRemovalHandle = null
-    if (handle.type === "raf") {
-      window.cancelAnimationFrame(handle.id)
-    } else {
-      window.clearTimeout(handle.id)
-    }
-  }
-
   private enableHostTransitionFreeze() {
-    this.cancelScheduledTransitionFreezeRemoval()
     if (!document.head || document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)) return
     const style = document.createElement("style")
     style.id = VT_TRANSITION_FREEZE_STYLE_ID
@@ -1692,21 +1679,7 @@ ${cssVars}
   }
 
   private removeHostTransitionFreezeNow() {
-    this.cancelScheduledTransitionFreezeRemoval()
     document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)?.remove()
-  }
-
-  private scheduleHostTransitionFreezeRemoval() {
-    this.cancelScheduledTransitionFreezeRemoval()
-    if (!document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)) return
-    const rafId = window.requestAnimationFrame(() => {
-      const timeoutId = window.setTimeout(() => {
-        this.transitionFreezeRemovalHandle = null
-        document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)?.remove()
-      }, 0)
-      this.transitionFreezeRemovalHandle = { type: "timeout", id: timeoutId }
-    })
-    this.transitionFreezeRemovalHandle = { type: "raf", id: rafId }
   }
 
   private suppressHostViewTransitionNames() {
@@ -1782,19 +1755,19 @@ ${cssVars}
     this.cancelTransitionAnimations()
     const hadTransitionAttr = document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
     document.documentElement.removeAttribute(THEME_TRANSITION_ATTR)
+    // 与移除 data-gh-vt 同帧同步卸载 transition 冻结样式，让 Blink 合并为单次样式回算；
+    // 主题颜色已在 500ms 前的 ViewTransition 回调内提交完毕，此时卸载不会补播过渡动画。
+    this.removeHostTransitionFreezeNow()
     this.restoreHostViewTransitionNames()
     this.setShadowHostsTransitionActive(false)
     if (options?.discardDeferredTasks) {
       // 被中止的过渡不得将其过期中间态通知（StorageEvent 等）或缓存冲刷到宿主页
-      this.removeHostTransitionFreezeNow()
       this.cancelScheduledDeferredHostTasks()
       clearDeferredThemeTransitionTasks()
       this.cancelScheduledThemeCacheFlush()
       this.pendingThemeCacheCss = null
     } else {
-      // 将移除主文档 transition 冻结与宿主后置通知（Cookie / StorageEvent）推迟到尾帧之后，
-      // 避免与 transition.finished 尾帧提交和 React 更新堆叠；写入窗口内会屏蔽自触发回写。
-      this.scheduleHostTransitionFreezeRemoval()
+      // 宿主后置通知（Cookie / StorageEvent）推迟到空闲窗口，避免阻塞尾帧提交；写入窗口内会屏蔽自触发回写。
       this.scheduleDeferredHostTasksFlush()
     }
     if (hadTransitionAttr && typeof window !== "undefined") {

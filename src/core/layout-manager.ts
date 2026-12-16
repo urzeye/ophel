@@ -2082,6 +2082,13 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     return true
   }
 
+  private isAncestorOfObservedPanelAvoidanceScope(target: Element): boolean {
+    if (this.panelAvoidanceObservedScope && target.contains(this.panelAvoidanceObservedScope)) {
+      return true
+    }
+    return this.panelAvoidanceObservedScopes.some((scope) => target.contains(scope))
+  }
+
   private handlePanelAvoidanceHostMutations = (mutations: MutationRecord[]) => {
     // 主题换肤不改变面板与对话区几何宽度，动画窗口内直接跳过 body 的 class/style 变更；
     // 若期间发生 DOM 结构变更（childList）或非换肤属性变更，标记待处理并在过渡结束后补算
@@ -2107,12 +2114,30 @@ html.${AUTO_HIDE_FLOAT_CLASS} ${config.scrollContainer}::after {
     }
     const contentSelector = this.panelAvoidanceContentSelector
     const layoutSelector = this.panelAvoidanceLayoutSelector
+    const hasObservedScope = Boolean(
+      this.panelAvoidanceObservedScope || this.panelAvoidanceObservedScopes.length > 0,
+    )
 
     const affectsLayout = mutations.some((mutation) => {
       if (this.isMermaidSandboxMutation(mutation)) return false
       const target =
         mutation.target instanceof Element ? mutation.target : mutation.target.parentElement
-      if (!target || !contentSelector || !target.closest(contentSelector)) return true
+      if (!target || !contentSelector) return true
+
+      if (!target.closest(contentSelector)) {
+        if (mutation.type === "attributes") {
+          // 忽略输入区 spinner/按钮等与避让作用域、障碍物无关的属性抖动；
+          // 侧边栏等容器宽度变化已由 panelAvoidanceScopeResizeObserver 捕获。
+          if (!hasObservedScope || target === document.body) return true
+          if (this.isAncestorOfObservedPanelAvoidanceScope(target)) return true
+          if (!layoutSelector) return false
+          return target.matches(layoutSelector) || target.querySelector(layoutSelector) !== null
+        }
+        return (
+          Array.from(mutation.addedNodes).some((node) => node instanceof Element) ||
+          Array.from(mutation.removedNodes).some((node) => node instanceof Element)
+        )
+      }
 
       // 回复内部的 token、收藏图标、Markdown 样式不改变安全区。
       // 容器尺寸变化由 ResizeObserver 处理；显式配置的布局/障碍节点仍需响应。
