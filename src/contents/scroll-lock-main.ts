@@ -14,7 +14,6 @@ export const config: PlasmoCSConfig = {
     "https://business.gemini.google/*",
     "https://aistudio.google.com/*",
     "https://chatgpt.com/*",
-    "https://chat.openai.com/*",
     "https://grok.com/*",
     "https://claude.ai/*",
     "https://www.doubao.com/*",

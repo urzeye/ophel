@@ -1799,6 +1799,13 @@ export class DeepSeekAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
+  isSubmitButtonDisabled(submitButton: HTMLElement): boolean {
+    return (
+      super.isSubmitButtonDisabled(submitButton) ||
+      submitButton.classList.contains("ds-button--disabled")
+    )
+  }
+
   findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
     const selector = this.getSubmitButtonSelectors().join(", ")
     if (!selector) return null

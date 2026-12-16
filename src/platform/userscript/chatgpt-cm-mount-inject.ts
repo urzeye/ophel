@@ -24,6 +24,6 @@ export function injectChatGptCmBatchMount(): void {
   const pageWindow = getPageWindow()
   // 仅 ChatGPT 站点需要该补丁，其他站点跳过避免无效劫持
   const hostname = pageWindow.location.hostname
-  if (hostname !== "chatgpt.com" && hostname !== "chat.openai.com") return
+  if (hostname !== "chatgpt.com") return
   installChatGptCmBatchMount(pageWindow)
 }

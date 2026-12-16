@@ -34,7 +34,7 @@ const SESSION_ID_PARAM = "cid"
 const CONVERSATION_PATH_PATTERN = /^\/chat\/[^/?#]+\/([^/?#]+)/
 const SHARE_SESSION_ID_PARAM = "share_conversation_id"
 const SHARE_ID_PARAM = "share_id"
-const NEW_TAB_PATH = "/main/alltoolsdetail?lang=zh"
+const NEW_TAB_PATH = "/"
 const MAX_OUTLINE_TEXT_LENGTH = 80
 const SKIN_MODE_KEY = "SKIN_MODE"
 const SKIN_MODE_MAP: Record<"light" | "dark" | "system", string> = {

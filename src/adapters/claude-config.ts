@@ -93,14 +93,14 @@ export interface ClaudeSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CLAUDE_CONFIG_VERSION = 10
+export const CLAUDE_CONFIG_VERSION = 11
 
 const createClaudeConfig = (): ClaudeSiteConfig => {
   // dframe 布局中侧栏列表容器是 div#frame-peek-popover（不再是 nav），
   // 用标签无关的 [data-testid="sidebar"] 同时覆盖新旧两代结构
   const conversationItem = '[data-testid="sidebar"] a[href*="/chat/"]'
   const userQuery = '[data-testid="user-message"]'
-  const assistantResponse = ':is([data-testid="assistant-message"], .font-claude-response)'
+  const assistantResponse = '[data-testid="assistant-message"]'
   const documentRoot = "#wiggle-file-content"
   const responseMarkdown = ".standard-markdown, .progressive-markdown"
   const artifactCell = ".artifact-block-cell"
@@ -242,25 +242,10 @@ const createClaudeConfig = (): ClaudeSiteConfig => {
         property: "max-width",
         extraCss: "width: 100% !important; min-width: 0 !important;",
       },
-      {
-        selector: `${layoutScope} .max-w-screen-md`,
-        property: "max-width",
-        extraCss: "width: 100% !important; min-width: 0 !important;",
-      },
-      {
-        selector: `${layoutScope} .max-w-3xl`,
-        property: "max-width",
-        extraCss: "width: 100% !important; min-width: 0 !important;",
-      },
-      {
-        selector: `${layoutScope} .max-w-4xl`,
-        property: "max-width",
-        extraCss: "width: 100% !important; min-width: 0 !important;",
-      },
     ],
     zenMode: {
-      // Hub 布局侧栏外壳为 aside[data-app-frame-sidebar]，保留 dframe 与旧版入口兼容
-      hide: ["aside[data-app-frame-sidebar]", "aside.dframe-sidebar", '[data-testid="sidebar"]'],
+      // Hub 布局侧栏外壳为 aside[data-app-frame-sidebar]，保留 [data-testid="sidebar"] 兼容 dframe
+      hide: ["aside[data-app-frame-sidebar]", '[data-testid="sidebar"]'],
       styles: [
         {
           // dframe 布局的侧栏是 position:absolute，宽度靠 .dframe-content-inner 的

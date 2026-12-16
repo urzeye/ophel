@@ -1170,16 +1170,14 @@ export class GrokAdapter extends SiteAdapter {
       return trimmed
     }
 
-    // Grok 会在多个嵌套节点上消费 --content-max-width。
-    // 若直接写入百分比，max-width 会按父容器层层递减，导致最新消息明显更窄。
+    // Grok 会在消息行与输入框多个嵌套节点上消费 --grok-page-max-width。
+    // 若直接写入百分比，max-width 会按父容器层层递减，导致输入框相对消息行异常收窄。
     // 这里转成基于视口的绝对长度，避免嵌套百分比叠缩。
     return `min(${numeric}vw, calc(100vw - 32px))`
   }
 
   getWidthSelectors() {
-    // Grok 使用 CSS 变量 --content-max-width 控制主内容区域宽度
-    // 该变量定义在包含响应式断点的外层容器上。
-    // 不能命中内部的 max-w-[--content-max-width] 消费节点，否则会造成最新消息宽度异常收缩。
+    // Grok 通过 #grok-content-area 上的 CSS 变量 --grok-page-max-width 统一控制消息区与输入框宽度
     return this.config.widthSelectors.map((selector) => ({
       ...selector,
       transformValue: (width: string) => this.normalizeContentMaxWidth(width),

@@ -83,7 +83,7 @@ export interface YuanbaoSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const YUANBAO_CONFIG_VERSION = 4
+export const YUANBAO_CONFIG_VERSION = 5
 
 const createYuanbaoConfig = (): YuanbaoSiteConfig => {
   const inputContainer = ".agent-dialogue__content--common__input"
@@ -93,8 +93,8 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
     '.ql-editor[contenteditable="true"]',
   ].join(", ")
   const primarySubmitButton = "#yuanbao-send-btn"
-  const submitButton = `${primarySubmitButton}, a.style__send-btn___RwTm5`
-  const stopButton = "a.style__send-btn___RwTm5"
+  const submitButton = primarySubmitButton
+  const stopButton = [primarySubmitButton, '[class*="SendButton_sendButton"]']
 
   const sidebarScrollContainer = ".yb-nav__content"
   const conversationItem = ".yb-recent-conv-list__item"
@@ -168,11 +168,14 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
     ".loading-image-box",
   ].join(", ")
 
-  const modelButton = ".ybc-model-select-button"
-  const modelText = `${modelButton} .t-button__text`
+  const modelButton =
+    'button[data-thinking-mode-switcher-trigger="true"], button[aria-label="切换模型"]'
+  const modelText =
+    'button[data-thinking-mode-switcher-trigger="true"] [data-input-label="model"], button[aria-label="切换模型"] [data-input-label="model"]'
+  const modelSubMenuTrigger =
+    '[data-new-input-control="thinking-mode-switcher"] [role="menuitem"][aria-label="选择模型"]'
   const modelMenuItem = [
-    ".ybc-model-select-dropdown-popup .t-dropdown__item",
-    ".ybc-model-select-dropdown .t-dropdown__item",
+    '[data-new-input-control="thinking-mode-switcher"] [role="menu"] :is([role="menuitemradio"], [role="menuitem"])',
     ".t-popup .t-dropdown__item",
   ].join(", ")
   const thoughtMarkdown = [
@@ -270,7 +273,7 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
       chatContent: [userMessage, assistantMessage],
       userQuery: userMessage,
       assistantResponse: assistantMessage,
-      stopButton: [stopButton],
+      stopButton: [...stopButton],
       scrollContainer: [responseScroll, responseContainer, "#chat-content"],
       sidebarScrollContainer,
     },
@@ -283,7 +286,7 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
       activeMatch: ".active",
       shadow: false,
     },
-    generating: { existsSelectors: [stopButton] },
+    generating: { existsSelectors: [...stopButton] },
     networkMonitor: {
       urlPatterns: ["/api/chat/"],
       silenceThreshold: 2000,
@@ -291,6 +294,8 @@ const createYuanbaoConfig = (): YuanbaoSiteConfig => {
     modelSwitcher: {
       selectorButtonSelectors: [modelButton, modelText],
       menuItemSelector: modelMenuItem,
+      subMenuSelector: modelSubMenuTrigger,
+      subMenuTriggers: ["选择模型", "模型", "model"],
       checkInterval: 1000,
       maxAttempts: 10,
       menuRenderDelay: 200,

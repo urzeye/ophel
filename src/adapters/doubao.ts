@@ -414,8 +414,12 @@ export class DoubaoAdapter extends SiteAdapter {
     const marqueeViewport = link.querySelector(
       this.config.sitePrivateSelectors.conversationMarqueeTitle,
     )
-    const marqueeTitle = marqueeViewport?.getAttribute("title")?.trim()
-    if (marqueeTitle) return marqueeTitle
+    const marqueeAttrTitle = marqueeViewport?.getAttribute("title")?.trim()
+    if (marqueeAttrTitle) return marqueeAttrTitle
+    if (marqueeViewport && !marqueeViewport.querySelector('[aria-hidden="true"]')) {
+      const marqueeTextTitle = marqueeViewport.textContent?.trim()
+      if (marqueeTextTitle) return marqueeTextTitle
+    }
 
     return this.findConversationTitleElement(link)?.textContent?.trim() || ""
   }

@@ -1809,8 +1809,9 @@ export class YuanbaoAdapter extends SiteAdapter {
     if (button.querySelector(this.config.sitePrivateSelectors.sendIcon)) return false
     if (button.querySelector(this.config.sitePrivateSelectors.stopIcon)) return true
 
+    const ariaLabel = button.getAttribute("aria-label")?.trim() || ""
     const text = button.innerText?.trim() || button.textContent?.trim() || ""
-    return /停止|stop/i.test(text)
+    return /停止|stop/i.test(ariaLabel) || /停止|stop/i.test(text)
   }
 
   private isVisibleElement(element: HTMLElement | null): element is HTMLElement {

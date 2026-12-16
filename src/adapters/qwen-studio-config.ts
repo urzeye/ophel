@@ -108,11 +108,11 @@ export interface QwenStudioSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const QWEN_STUDIO_CONFIG_VERSION = 6
+export const QWEN_STUDIO_CONFIG_VERSION = 7
 
 const createQwenStudioConfig = (): QwenStudioSiteConfig => {
   const sidebarRoot = "#sidebar"
-  const sidebarScroll = ".session-list-wrapper"
+  const sidebarScroll = ".sidebar__list"
   const conversationItem = ".chat-item-drag"
   const conversationTitle = ".chat-item-drag-link-content-tip-text"
   const layoutScope =
@@ -143,20 +143,14 @@ const createQwenStudioConfig = (): QwenStudioSiteConfig => {
     ".qwen-chat-thinking-and-sources-share",
   ].join(", ")
   const responseToolbar = ".response-message-footer, .copy-response-button, .message-hoc-container"
-  const modelPopup = '[class*="model-selector-popup"]'
-  const modelTrigger =
-    '#qwen-chat-header-left .ant-dropdown-trigger:has([class*="model-selector-text"])'
-  const modelText = '#qwen-chat-header-left [class*="model-selector-text"]'
-  const modelItemClass = '[class*="model-item___"]'
-  const modelItemSelectedClass = '[class*="model-item-selected___"]'
-  const modelItem = `[class*="model-list"] > ${modelItemClass}`
-  const modelMoreTrigger = [
-    `${modelPopup} .ant-dropdown-trigger:has([class*="view-more-text"])`,
-    `${modelPopup} .ant-dropdown-trigger:has([class*="view-more-icon"])`,
-  ].join(", ")
+  const modelPopup = ".wms-popup"
+  const modelTrigger = "#qwen-chat-header-left .wms-trigger"
+  const modelText = "#qwen-chat-header-left .wms-trigger__text"
+  const modelItem = ".wms-list > .wms-list__item"
+  const modelMoreTrigger = `${modelPopup} .ant-dropdown-trigger:has(.wms-more-entry)`
   const modelMenuItem = [
-    `${modelPopup} [class*="model-list"] > :is(${modelItemClass}, ${modelItemSelectedClass})`,
-    `${modelPopup} .ant-dropdown-trigger:has(:is([class*="view-more-text"], [class*="view-more-icon"]))`,
+    `${modelPopup} ${modelItem}`,
+    modelMoreTrigger,
     '.ant-dropdown :is([role="menuitem"], .ant-dropdown-menu-item, .ant-dropdown-menu-title-content)',
     '.ant-select-dropdown :is([role="option"], .ant-select-item-option)',
   ].join(", ")
@@ -303,18 +297,15 @@ const createQwenStudioConfig = (): QwenStudioSiteConfig => {
       modelTrigger,
       modelText,
       primaryModelPopup:
-        '.ant-dropdown:not(.ant-dropdown-hidden) [class*="model-selector-popup"]:not([class*="secondary"])',
+        ".ant-dropdown:not(.ant-dropdown-hidden) .wms-popup:not(.wms-popup--secondary)",
       secondaryModelPopup:
-        '.ant-dropdown:not(.ant-dropdown-hidden) [class*="model-selector-popup"][class*="secondary"]',
+        ".ant-dropdown:not(.ant-dropdown-hidden) .wms-popup.wms-popup--secondary",
       modelItem,
-      modelItemName: ['[class*="model-item-name"] > span', '[class*="model-item-name"]'],
+      modelItemName: [".wms-list__name-text"],
       modelMoreTrigger,
-      modelMoreInner: [
-        '[class*="view-more___"]',
-        '[class*="view-more-text"]',
-        '[class*="view-more-icon"]',
-      ],
-      modelTriggerFallback: ".ant-dropdown-trigger, [role='button'], button, [tabindex]",
+      modelMoreInner: [".wms-more-entry", ".wms-more-entry__text", ".wms-more-entry__icon"],
+      modelTriggerFallback:
+        ".wms-trigger, .ant-dropdown-trigger, [role='button'], button, [tabindex]",
       markdownParagraph: ".qwen-markdown-paragraph",
       userQueryWidth: [
         ".chat-user-message-container .chat-user-message-wrapper .chat-user-message",

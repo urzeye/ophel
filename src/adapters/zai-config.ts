@@ -66,17 +66,18 @@ const EXPORT_USER_QUERY_SELECTOR = `[${ZAI_EXPORT_ROLE_ATTR}="user"]`
 const EXPORT_ASSISTANT_SELECTOR = `[${ZAI_EXPORT_ROLE_ATTR}="assistant"]`
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const ZAI_CONFIG_VERSION = 5
+export const ZAI_CONFIG_VERSION = 6
 
 const createZaiConfig = (): ZaiSiteConfig => {
   const chatContainer = "#chat-container"
+  const paneRoot = "[data-panel-id]"
   const chatMessagesContainer = `${chatContainer} #messages-container`
   const chatScrollContainer = [
     chatMessagesContainer,
     `${chatContainer} .flex.overflow-y-scroll.flex-col.w-full.h-full`,
     `${chatContainer} .scrollbar-none.flex.flex-col`,
-    `${chatContainer} [data-pane-id] .overflow-y-scroll`,
-    `${chatContainer} [data-pane-id] .scrollbar-none`,
+    `${chatContainer} ${paneRoot} .overflow-y-scroll`,
+    `${chatContainer} ${paneRoot} .scrollbar-none`,
   ].join(", ")
   const chatMessageWidth = [
     `${chatContainer} [class*="max-w-[808px]"]`,
@@ -87,6 +88,7 @@ const createZaiConfig = (): ZaiSiteConfig => {
   const chatInputWidth = [
     `${chatContainer} .messageInputContainer [class*="max-w-[768px]"]`,
     `${chatContainer} .messageInputContainer [class*="max-w-[854px]"]`,
+    `${chatContainer} [class*="max-w-[712px]"]:has(.messageInputContainer)`,
   ].join(", ")
   const userQuery = [
     '[id^="message-"].user-message',
@@ -144,7 +146,6 @@ const createZaiConfig = (): ZaiSiteConfig => {
       selectorButtonSelectors: [
         "button.modelSelectorButton",
         'button[id^="model-selector-"][id$="-button"]',
-        "#model-selector-glm-5-button",
         "button[data-melt-dropdown-menu-trigger][data-menu-trigger].modelSelectorButton",
       ],
       menuItemSelector: 'button[aria-label="model-item"], button[data-melt-collapsible-trigger]',
@@ -163,7 +164,7 @@ const createZaiConfig = (): ZaiSiteConfig => {
     zenMode: { hide: ["#sidebar"] },
     cleanMode: {
       preserveFlow: [
-        '#chat-container > div:first-child > div:not(:has(#messages-container, textarea, [data-pane-id])):has(a[href*="beian.miit.gov.cn"])',
+        '#main[data-panel-id] > div:not(:has(#messages-container, textarea, #chat-container)):has(a[href*="beian.miit.gov.cn"])',
       ],
     },
     widthSelectors: [
@@ -176,8 +177,8 @@ const createZaiConfig = (): ZaiSiteConfig => {
       chatMessageWidth,
       // 新对话页与对话页的区分依据：是否存在 #messages-container（站内 .placeholder-input 类已被移除）
       chatInputSafeArea: `${chatContainer}:has(#messages-container) .messageInputContainer`,
-      newChatContentSafeArea: `${chatContainer} [data-pane-id]:has(.messageInputContainer):not(:has(#messages-container))`,
-      userQueryWidth: `${chatContainer} .chat-user [class*="max-w-[90%]"]`,
+      newChatContentSafeArea: `${chatContainer} ${paneRoot}:has(.messageInputContainer):not(:has(#messages-container))`,
+      userQueryWidth: `${chatContainer} .chat-user [class*="max-w-[85%]"], ${chatContainer} .chat-user [class*="max-w-[90%]"]`,
       submitButton: "#send-message-button",
       assistantMarkdown,
       assistantBody,
@@ -210,10 +211,11 @@ const createZaiConfig = (): ZaiSiteConfig => {
         "style",
         "script",
       ].join(", "),
-      sidebarItem: "#sidebar .w-full.mb-1.relative.group",
-      sidebarTitle: 'div[dir="auto"]',
-      sidebarScrollContainer: "#sidebar .overflow-y-auto",
-      paneRoot: "[data-pane-id]",
+      sidebarItem:
+        '.AgentChatList li[data-slot="sidebar-menu-item"], #sidebar li[data-slot="sidebar-menu-item"]',
+      sidebarTitle: 'span[data-slot="sidebar-label"], div[dir="auto"]',
+      sidebarScrollContainer: '#sidebar .overflow-y-auto, #sidebar [data-slot="sidebar-content"]',
+      paneRoot,
       inputWithinScrollContainer: "textarea, #chat-input",
       horizontalScrollContainer: ".scrollbar-none",
       themeMeta: 'meta[name="theme-color"]',

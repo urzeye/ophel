@@ -200,11 +200,7 @@ export const SUPPORTED_AI_PLATFORMS: SupportedAiPlatform[] = [
   createSupportedAiPlatform({
     id: SITE_IDS.CHATGPT,
     name: "ChatGPT",
-    matchPatterns: [
-      "https://chatgpt.com/*",
-      "https://*.chatgpt.com/*",
-      "https://chat.openai.com/*",
-    ],
+    matchPatterns: ["https://chatgpt.com/*", "https://*.chatgpt.com/*"],
     entryUrls: ["https://chatgpt.com"],
     icon: "💬",
   }),
@@ -218,12 +214,7 @@ export const SUPPORTED_AI_PLATFORMS: SupportedAiPlatform[] = [
   createSupportedAiPlatform({
     id: SITE_IDS.CLAUDE,
     name: "Claude",
-    matchPatterns: [
-      "https://claude.ai/*",
-      "https://*.claude.ai/*",
-      "https://claude.com/*",
-      "https://*.claude.com/*",
-    ],
+    matchPatterns: ["https://claude.ai/*", "https://*.claude.ai/*"],
     entryUrls: ["https://claude.ai"],
     icon: "🎭",
   }),
@@ -288,7 +279,7 @@ export const SUPPORTED_AI_PLATFORMS: SupportedAiPlatform[] = [
     id: SITE_IDS.CHATGLM,
     name: "ChatGLM",
     matchPatterns: ["https://chatglm.cn/*"],
-    entryUrls: ["https://chatglm.cn/main/alltoolsdetail?lang=zh"],
+    entryUrls: ["https://chatglm.cn/"],
     icon: "🧠",
   }),
   createSupportedAiPlatform({
