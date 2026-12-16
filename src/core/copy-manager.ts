@@ -465,14 +465,17 @@ export class CopyManager {
 
     try {
       const target = isInMarkdownPreview ? null : this.siteAdapter?.getTableCopyTarget(table)
-      // 尝试找到原生表格容器
+      // 仅对专用单表包装器（target / table-block / ucs-markdown-table）按容器判重并解析替换表，
+      // 避免多张并列表格共用普通父容器时后续表格漏注按钮或复制错表。
       let container: HTMLElement
+      let isDedicatedWrapper = false
       if (isInMarkdownPreview) {
         // Markdown 预览区域：直接用表格作为容器
         container = table
         table.style.position = "relative"
       } else if (target) {
         container = target.container
+        isDedicatedWrapper = true
         if (container.querySelector(":scope > .gh-table-copy-btn")) {
           table.dataset[TABLE_COPY_PROCESSED_ATTR] = "true"
           return
@@ -480,15 +483,20 @@ export class CopyManager {
         container.classList.add("gh-table-container")
         container.style.position = "relative"
       } else {
-        container = table.closest("table-block, ucs-markdown-table") as HTMLElement
-        if (!container) {
+        const dedicatedContainer = table.closest(
+          "table-block, ucs-markdown-table",
+        ) as HTMLElement | null
+        if (dedicatedContainer) {
+          container = dedicatedContainer
+          isDedicatedWrapper = true
+          if (container.querySelector(":scope > .gh-table-copy-btn")) {
+            table.dataset[TABLE_COPY_PROCESSED_ATTR] = "true"
+            return
+          }
+        } else {
           container = table.parentNode as HTMLElement
           if (!container) return
           container.classList.add("gh-table-container")
-        }
-        if (container.querySelector(":scope > .gh-table-copy-btn")) {
-          table.dataset[TABLE_COPY_PROCESSED_ATTR] = "true"
-          return
         }
         container.style.position = "relative"
       }
@@ -543,10 +551,11 @@ export class CopyManager {
         e.preventDefault()
         e.stopPropagation()
 
-        // 流式增量替换 <table> 时保留首个按钮，点击时优先读取容器内当前已连接的最新表格
-        const activeTable = table.isConnected
-          ? table
-          : (container.querySelector("table") as HTMLTableElement | null) || table
+        // 仅在专用单表包装器内流式替换 <table> 时解析当前已连接的最新表格，普通共享父容器保持绑定原表
+        const activeTable =
+          table.isConnected || !isDedicatedWrapper
+            ? table
+            : (container.querySelector("table") as HTMLTableElement | null) || table
         const activeTarget =
           activeTable === table
             ? target
