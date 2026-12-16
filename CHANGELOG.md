@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### ✨ Improvements
+
+- **Long-conversation and streaming performance** — Reduced redundant layout and update work during panel dragging, theme switching, streaming replies, and long-list scrolling, easing frame drops and lag in long ChatGPT and Gemini chats.
+
 ### 🐛 Bug Fixes
 
 - **ChatGPT Zen Mode and disclaimer hiding** — Fixed an issue where Zen Mode failed to collapse the sidebar and Clean Mode no longer hid the bottom disclaimer after ChatGPT's interface update. (#1136)
