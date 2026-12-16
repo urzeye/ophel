@@ -3665,6 +3665,42 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
     />
   )
 
+  const handleMainPanelClose = useCallback(() => {
+    if (isPanelDrawer) {
+      closeDrawer()
+      return
+    }
+    hideLauncherPeek()
+    hideEdgePeek()
+    persistPanelExpanded(false)
+  }, [closeDrawer, hideEdgePeek, hideLauncherPeek, isPanelDrawer, persistPanelExpanded])
+
+  const handleMainPanelUnsnap = useCallback(() => {
+    setEdgeSnapState(null)
+    hideEdgePeek()
+  }, [hideEdgePeek])
+
+  const handleQuickButtonsToolsSettings = useCallback(() => {
+    // 打开 SettingsModal 并跳转到工具箱设置 Tab
+    openSettingsModal()
+    // 延迟发送导航事件，确保 Modal 已挂载
+    setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent("ophel:navigateSettingsPage", {
+          detail: { page: "general", subTab: "toolsMenu" },
+        }),
+      )
+    }, 50)
+  }, [openSettingsModal])
+
+  const handleQuickButtonsCleanup = useCallback(() => {
+    if (ghostBookmarkCount === 0) {
+      showToast(t("floatingToolbarClearGhostEmpty"))
+      return
+    }
+    setIsFloatingToolbarClearOpen(true)
+  }, [ghostBookmarkCount])
+
   if (!adapter || !promptManager || !conversationManager || !outlineManager) {
     return null
   }
@@ -3711,15 +3747,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         onNavigate={handlePanelNavigate}
         isLauncherPeeking={!isPanelDrawer && isLauncherPeeking}
         launcherPeekAnchorRect={launcherPeekAnchorRect}
-        onClose={
-          isPanelDrawer
-            ? closeDrawer
-            : () => {
-                hideLauncherPeek()
-                hideEdgePeek()
-                persistPanelExpanded(false)
-              }
-        }
+        onClose={handleMainPanelClose}
         promptManager={promptManager}
         conversationManager={conversationManager}
         outlineManager={outlineManager}
@@ -3730,17 +3758,12 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         onPromptSelect={handlePromptSelect}
         edgeSnapState={isPanelDrawer ? null : edgeSnapState}
         isEdgePeeking={!isPanelDrawer && isEdgePeeking}
-        onEdgeSnap={(side) => setEdgeSnapState(side)}
-        onUnsnap={() => {
-          setEdgeSnapState(null)
-          hideEdgePeek()
-        }}
+        onEdgeSnap={setEdgeSnapState}
+        onUnsnap={handleMainPanelUnsnap}
         onInteractionStateChange={handlePanelInteractionChange}
         isHoverWidthSettingsPreviewActive={isHoverWidthSettingsPreviewActive}
         hoverWidthReleaseToken={hoverWidthReleaseToken}
-        onOpenSettings={() => {
-          openSettingsModal()
-        }}
+        onOpenSettings={openSettingsModal}
         hasUnseenReleaseNotes={
           canShowCurrentReleaseNotes &&
           Boolean(releaseNotesMarkdown.trim()) &&
@@ -3768,27 +3791,10 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         onExport={handleFloatingToolbarExport}
         onMove={handleFloatingToolbarMoveToFolder}
         onSetTag={handleFloatingToolbarSetTag}
-        onScrollLock={() => handleToggleScrollLock()}
-        onSettings={() => {
-          // 打开 SettingsModal 并跳转到工具箱设置 Tab
-          openSettingsModal()
-          // 延迟发送导航事件，确保 Modal 已挂载
-          setTimeout(() => {
-            window.dispatchEvent(
-              new CustomEvent("ophel:navigateSettingsPage", {
-                detail: { page: "general", subTab: "toolsMenu" },
-              }),
-            )
-          }, 50)
-        }}
+        onScrollLock={handleToggleScrollLock}
+        onSettings={handleQuickButtonsToolsSettings}
         scrollLocked={isScrollLockActive}
-        onCleanup={() => {
-          if (ghostBookmarkCount === 0) {
-            showToast(t("floatingToolbarClearGhostEmpty"))
-            return
-          }
-          setIsFloatingToolbarClearOpen(true)
-        }}
+        onCleanup={handleQuickButtonsCleanup}
         onGlobalSearch={openGlobalSettingsSearch}
         onModelLockToggle={handleModelLockToggle}
         isModelLocked={isModelLocked}

@@ -15,7 +15,9 @@ import {
   themeVariablesToCSS,
   type ThemeVariables,
 } from "~utils/themes"
+import { OPHEL_PORTAL_SELECTOR } from "~utils/portal"
 import {
+  THEME_ROOT_TRANSITION_ATTR,
   THEME_TRANSITION_ATTR,
   THEME_TRANSITION_END_EVENT,
   clearDeferredThemeTransitionTasks,
@@ -91,7 +93,24 @@ type Listener = () => void
 const DEFAULT_LIGHT_PRESET_ID = "google-gradient"
 const DEFAULT_DARK_PRESET_ID = "classic-dark"
 const HOST_THEME_OVERRIDE_STYLE_ID = "ophel-native-adaptive-style"
+const PORTAL_THEME_VARS_STYLE_ID = "gh-portal-theme-vars"
+const VT_TRANSITION_FREEZE_STYLE_ID = "gh-vt-transition-freeze"
 const SHADOW_HOST_SELECTOR = "plasmo-csui, #ophel-userscript-root"
+const PORTAL_THEME_VARS_SELECTOR = [
+  OPHEL_PORTAL_SELECTOR,
+  ".gh-toast",
+  ".ophel-tooltip",
+  ".gh-quick-quote-popover",
+  ".gh-quick-quote-chip-row",
+  ".gh-usage-monitor-host",
+  ".gh-assistant-mermaid",
+  ".gh-inline-bookmark",
+].join(", ")
+const VT_NAMED_CANDIDATE_SELECTOR =
+  'header, nav, main, aside, footer, [data-app-shell-main-surface], [style*="view-transition-name"]'
+const VT_SKIP_SUBTREE_SELECTOR =
+  "article, [data-message-author-role], infinite-scroller, model-response, user-query, plasmo-csui, #ophel-userscript-root"
+const NATIVE_THEME_GH_VAR_REGEX = /var\(\s*(--gh-[a-z0-9-]+)/gi
 const HTML_THEME_OBSERVER_ATTRIBUTES = [
   "class",
   "data-theme",
@@ -156,11 +175,22 @@ export class ThemeManager {
   private nativeThemeOverrideEnabled: boolean
   private customStyles: CustomStyle[] = [] // 存储自定义样式列表
   private rootVariableKeys: string[] = [] // 上一次写到 :root 的预置变量名，换预置时据此清掉新预置没有的
+  private rootVariableValues = new Map<string, string>() // 缓存已写入 <html> 的变量值，跳过未变写入
+  private nativeThemeVarCache: { css: string; keys: string[] } | null = null
   private lastSyncedUiSignature = "" // 上一次同步到插件 UI（:root + Shadow DOM）的签名，用于无变化早退
   private lastCachedThemeCss = "" // 上一次写入 localStorage 预注入缓存的 CSS，避免重复写盘
   private pendingThemeCacheCss: string | null = null // 过渡窗口内延后落盘的缓存 CSS
   private themeCacheFlushHandle: { type: "idle" | "timeout"; id: number } | null = null
-  private pendingModeChange: { mode: ThemeMode; preference: ThemePreference } | null = null
+  private suppressedViewTransitionElements: Array<{
+    element: HTMLElement
+    value: string
+    priority: string
+  }> = []
+  private pendingModeChange: {
+    mode: ThemeMode
+    preference: ThemePreference
+    emitChange?: boolean
+  } | null = null
   private modeChangeTimer: number | null = null
   private skipNextDetection = false // 标志：跳过下一次主题检测，避免 toggle 后被 observer 立即反写
   private transitionId = 0 // 递增过渡序号，管 View Transition DOM 生命周期（防止旧过渡清理干扰新过渡）
@@ -575,7 +605,8 @@ export class ThemeManager {
   /**
    * 注入全局样式到主文档 head
    * 主要是 View Transitions 相关的样式，因为它们必须在 document context 下才生效。
-   * 通过 html[data-gh-vt] 限定在 Ophel 主题过渡期间生效，避免干扰宿主页自身的 View Transitions：
+   * 通过 html[data-gh-vt-root] 限定在 Ophel 主题过渡期间生效，避免干扰宿主页自身的 View Transitions，
+   * 且与 Shadow Host 的 data-gh-vt 隔离，防止 ShadowRoot 内 `:host([data-gh-vt]) *` 触发主文档全树失效：
    * - 冻结宿主页 CSS transition 与暂停背景动画（使用 paused 而非 none，防止重置加载态与保留动效）
    * - 将宿主页子元素 view-transition-name 归零并锁定 html 为唯一 root 视口槽位，
    *   根治 ChatGPT 等站点局部命名槽位导致的动画穿帮，避免超长 body 快照重绘
@@ -589,48 +620,124 @@ export class ThemeManager {
       style.id = "gh-global-styles"
       document.head.appendChild(style)
     }
+    // 仅作用于 root 伪元素，不写 html[data-gh-vt-root] { view-transition-name: root !important }：
+    // Blink UA 默认已是 root，且在 html 属性规则上重复声明会在 startViewTransition 旧快照前触发全树重算；
+    // 若个别站点覆写了 html 的 view-transition-name，由 suppressHostViewTransitionNames() 按需补回。
     style.textContent = `
-      html[data-gh-vt] {
-        view-transition-name: root !important;
+      html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-group(root) {
+        animation: none;
       }
 
-      html[data-gh-vt],
-      html[data-gh-vt] *,
-      html[data-gh-vt] *::before,
-      html[data-gh-vt] *::after {
-        transition: none !important;
-        animation-play-state: paused !important;
-      }
-
-      html[data-gh-vt] *,
-      html[data-gh-vt] *::before,
-      html[data-gh-vt] *::after {
-        view-transition-name: none !important;
-      }
-
-      html[data-gh-vt]::view-transition-old(root),
-      html[data-gh-vt]::view-transition-new(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-old(root),
+      html[${THEME_ROOT_TRANSITION_ATTR}]::view-transition-new(root) {
         animation: none;
         mix-blend-mode: normal;
       }
 
-      html[data-gh-vt="expand"]::view-transition-old(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="expand"]::view-transition-old(root) {
         z-index: 1;
       }
 
-      html[data-gh-vt="expand"]::view-transition-new(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="expand"]::view-transition-new(root) {
         z-index: 2;
-        clip-path: circle(0px at var(--theme-x, 50%) var(--theme-y, 50%));
+        clip-path: circle(0px at 0px 0px);
       }
 
-      html[data-gh-vt="shrink"]::view-transition-new(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="shrink"]::view-transition-new(root) {
         z-index: 1;
       }
 
-      html[data-gh-vt="shrink"]::view-transition-old(root) {
+      html[${THEME_ROOT_TRANSITION_ATTR}="shrink"]::view-transition-old(root) {
         z-index: 2;
       }
     `
+  }
+
+  private getNativeThemeReferencedVarKeys(): string[] {
+    if (!this.adapter || !this.isNativeThemeOverrideActive()) return []
+    const css = this.adapter.getNativeThemeCss() || ""
+    if (!css) return []
+    if (this.nativeThemeVarCache?.css === css) {
+      return this.nativeThemeVarCache.keys
+    }
+    const keys = new Set<string>()
+    NATIVE_THEME_GH_VAR_REGEX.lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = NATIVE_THEME_GH_VAR_REGEX.exec(css)) !== null) {
+      keys.add(match[1])
+    }
+    const result = Array.from(keys)
+    this.nativeThemeVarCache = { css, keys: result }
+    return result
+  }
+
+  private syncRootThemeVariables(root: HTMLElement, vars: ThemeVariables | null) {
+    if (!vars) return
+    // 第三方 Shadow DOM 站点（如 Gemini Enterprise）无法被主文档作用域样式穿透，保留全量 :root 变量继承；
+    // 其余站点仅向 <html> 写入原生主题适配器实际引用的 9–11 个变量及其 var(--gh-*) 传递依赖（关闭原生主题同步时零写入）。
+    const usesShadowDOM = Boolean(this.adapter?.usesShadowDOM())
+    const baseRequiredKeys = usesShadowDOM
+      ? Object.keys(vars)
+      : this.getNativeThemeReferencedVarKeys()
+    const requiredSet = new Set<string>(baseRequiredKeys)
+
+    if (!usesShadowDOM) {
+      // 递归保留自定义主题中的 var(--gh-*) 传递依赖（如 --gh-primary: var(--gh-secondary)），
+      // 内置字面量预置不命中 var(，零额外开销与写入。
+      const queue = [...baseRequiredKeys]
+      for (let i = 0; i < queue.length; i++) {
+        const value = vars[queue[i] as keyof ThemeVariables]
+        if (typeof value !== "string" || !value.includes("var(")) continue
+        NATIVE_THEME_GH_VAR_REGEX.lastIndex = 0
+        let match: RegExpExecArray | null
+        while ((match = NATIVE_THEME_GH_VAR_REGEX.exec(value)) !== null) {
+          const dep = match[1]
+          if (dep in vars && !requiredSet.has(dep)) {
+            requiredSet.add(dep)
+            queue.push(dep)
+          }
+        }
+      }
+    }
+
+    for (const key of this.rootVariableKeys) {
+      if (!requiredSet.has(key) || !(key in vars)) {
+        root.style.removeProperty(key)
+        this.rootVariableValues.delete(key)
+      }
+    }
+
+    const nextKeys: string[] = []
+    for (const key of requiredSet) {
+      const value = vars[key as keyof ThemeVariables]
+      if (typeof value !== "string") continue
+      nextKeys.push(key)
+      if (this.rootVariableValues.get(key) !== value) {
+        root.style.setProperty(key, value)
+        this.rootVariableValues.set(key, value)
+      }
+    }
+    this.rootVariableKeys = nextKeys
+  }
+
+  private syncPortalThemeVariables(
+    vars: ThemeVariables | null,
+    currentMode: ThemeMode,
+    uiSignature: string,
+  ) {
+    if (!vars || !document.head) return
+    const cssVars = themeVariablesToCSS(vars)
+    const portalCss = `${PORTAL_THEME_VARS_SELECTOR} {\n${cssVars}\ncolor-scheme: ${currentMode};\n}\n`
+    let styleEl = document.getElementById(PORTAL_THEME_VARS_STYLE_ID) as HTMLStyleElement | null
+    if (!styleEl) {
+      styleEl = document.createElement("style")
+      styleEl.id = PORTAL_THEME_VARS_STYLE_ID
+      document.head.appendChild(styleEl)
+    }
+    if (styleEl.textContent !== portalCss) {
+      styleEl.textContent = portalCss
+    }
+    styleEl.dataset.ghThemeSig = uiSignature
   }
 
   /**
@@ -708,6 +815,7 @@ export class ThemeManager {
 
     this.nativeThemeOverrideEnabled = nextEnabled
     this.syncNativeThemeOverrideCssState()
+    this.syncPluginUiTheme()
   }
 
   /**
@@ -987,6 +1095,13 @@ export class ThemeManager {
       currentMode === "dark" ? body.dataset.ghMode === "dark" : body.dataset.ghMode === undefined
     if (!bodyAligned) return false
 
+    const portalStyleEl = document.getElementById(
+      PORTAL_THEME_VARS_STYLE_ID,
+    ) as HTMLStyleElement | null
+    if (!portalStyleEl || portalStyleEl.dataset.ghThemeSig !== uiSignature) {
+      return false
+    }
+
     for (const host of Array.from(shadowHosts)) {
       const shadowRoot = host.shadowRoot
       if (!shadowRoot) continue
@@ -1018,8 +1133,13 @@ export class ThemeManager {
     // 尝试在自定义样式中查找
     const customStyle = this.customStyles.find((s) => s.id === presetId)
 
-    // 轻量无变化早退守卫：模式/预置/自定义样式内容与 DOM/ShadowHost 均已对齐时直接跳过重绘
-    const uiSignature = `${currentMode}|${presetId}|${customStyle ? `custom:${customStyle.css}` : "preset"}`
+    // 轻量无变化早退守卫：模式/预置/自定义样式/原生覆盖开关与 DOM/ShadowHost 均已对齐时直接跳过重绘
+    const nativeScopeKey = this.adapter?.usesShadowDOM()
+      ? "shadow"
+      : this.isNativeThemeOverrideActive()
+        ? `native:${this.adapter?.getSiteId() ?? "default"}`
+        : "none"
+    const uiSignature = `${currentMode}|${presetId}|${nativeScopeKey}|${customStyle ? `custom:${customStyle.css}` : "preset"}`
     const shadowHosts = document.querySelectorAll(SHADOW_HOST_SELECTOR)
     if (
       this.lastSyncedUiSignature === uiSignature &&
@@ -1068,19 +1188,11 @@ export class ThemeManager {
       }
     }
 
-    // 在 :root 上设置变量（仅对预置主题有效）
-    // 自定义样式通常包含选择器，可能直接覆盖 :root 这里的变量，或者通过 CSS 规则生效
-    // 可选变量（如 --gh-primary-text）只有部分预置定义：先清掉上一套写过、这一套没有的，
-    // 否则 portal 到 body 的弹窗会沿用上一套主题的值，直到刷新页面
-    if (vars) {
-      for (const key of this.rootVariableKeys) {
-        if (!(key in vars)) root.style.removeProperty(key)
-      }
-      for (const [key, value] of Object.entries(vars)) {
-        root.style.setProperty(key, value)
-      }
-      this.rootVariableKeys = Object.keys(vars)
-    }
+    // 拆分 --gh-* 变量作用域：
+    // 1. <html> 仅保留当前站点原生主题适配器实际引用的 9–11 个变量（关闭原生主题同步时零写入）
+    // 2. 全量 67 个变量写入 #gh-portal-theme-vars 作用域样式（覆盖 body Portal 弹窗与主文档浮层）与 Shadow DOM :host
+    this.syncRootThemeVariables(root, vars)
+    this.syncPortalThemeVariables(vars, currentMode, uiSignature)
 
     // 提前构建主题 CSS 字符串（供注入和缓存复用）
     let themeCSS = ""
@@ -1226,8 +1338,12 @@ ${cssVars}
   private flushPendingModeChange() {
     const pending = this.pendingModeChange
     this.clearPendingModeChange()
-    if (pending && this.onModeChange) {
+    if (!pending) return
+    if (this.onModeChange) {
       this.onModeChange(pending.mode, pending.preference)
+    }
+    if (pending.emitChange) {
+      this.emitChange()
     }
   }
 
@@ -1235,15 +1351,25 @@ ${cssVars}
     mode: ThemeMode,
     preference: ThemePreference,
     defer: boolean,
+    emitChangeWithNotification = false,
   ) {
     this.clearPendingModeChange()
-    if (!this.onModeChange) return
-    if (!defer) {
-      this.onModeChange(mode, preference)
+    if (!this.onModeChange) {
+      if (emitChangeWithNotification) {
+        this.emitChange()
+      }
       return
     }
-    // 动画尾帧与解除冻结、emitChange 错峰：把 settings 持久化推迟到下一个宏任务
-    this.pendingModeChange = { mode, preference }
+    if (!defer) {
+      this.onModeChange(mode, preference)
+      if (emitChangeWithNotification) {
+        this.emitChange()
+      }
+      return
+    }
+    // 动画尾帧与解除冻结错峰，并把 emitChange() 与 onModeChange(setSettings) 合并在同一宏任务内，
+    // 避免尾帧连续触发两次整棵 <App> React 重渲染
+    this.pendingModeChange = { mode, preference, emitChange: emitChangeWithNotification }
     this.modeChangeTimer = window.setTimeout(() => {
       this.flushPendingModeChange()
     }, 0)
@@ -1351,7 +1477,9 @@ ${cssVars}
     if (!this.cookieStoreListener && themeCookieName && cookieStore) {
       this.observedThemeCookieName = themeCookieName
       this.cookieStoreListener = (event: CookieStoreChangeEventLike) => {
-        if (this.inFlightTargetMode !== null || this.isTransitioning()) return
+        if (this.inFlightTargetMode !== null || this.isTransitioning()) {
+          return
+        }
         const matched =
           event.changed?.some((item) => item.name === themeCookieName) ||
           event.deleted?.some((item) => item.name === themeCookieName)
@@ -1495,6 +1623,97 @@ ${cssVars}
     }
   }
 
+  private enableHostTransitionFreeze() {
+    if (!document.head || document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)) return
+    const style = document.createElement("style")
+    style.id = VT_TRANSITION_FREEZE_STYLE_ID
+    // 动态插入于回调内（避免旧快照前全树 Recalc），同时限定在 html[data-gh-vt-root] 下确保卸载标记后绝不残留锁死动画
+    style.textContent = `html[${THEME_ROOT_TRANSITION_ATTR}] *, html[${THEME_ROOT_TRANSITION_ATTR}] *::before, html[${THEME_ROOT_TRANSITION_ATTR}] *::after { transition: none !important; animation-play-state: paused !important; }`
+    document.head.appendChild(style)
+  }
+
+  private removeHostTransitionFreezeNow() {
+    document.getElementById(VT_TRANSITION_FREEZE_STYLE_ID)?.remove()
+  }
+
+  private suppressHostViewTransitionNames() {
+    this.restoreHostViewTransitionNames()
+    if (!document.body || typeof window.getComputedStyle !== "function") return
+
+    const candidates = new Set<HTMLElement>()
+    candidates.add(document.body)
+
+    try {
+      for (const el of Array.from(document.querySelectorAll(VT_NAMED_CANDIDATE_SELECTOR))) {
+        if (el instanceof HTMLElement) candidates.add(el)
+      }
+    } catch {
+      // 忽略异常选择器环境
+    }
+
+    // 浅层 BFS 扫描应用壳层节点（depth <= 5、上限 120 节点，跳过对话正文子树），
+    // 精准捕获 ChatGPT 等站点的 page-shell / page-header 命名槽位而无需全树通配 *
+    const queue: Array<{ el: HTMLElement; depth: number }> = [{ el: document.body, depth: 0 }]
+    let visited = 0
+    while (queue.length > 0 && visited < 120) {
+      const current = queue.shift()!
+      if (current.depth >= 5) continue
+      for (
+        let child = current.el.firstElementChild;
+        child && visited < 120;
+        child = child.nextElementSibling
+      ) {
+        if (!(child instanceof HTMLElement)) continue
+        if (child.matches(VT_SKIP_SUBTREE_SELECTOR)) continue
+        visited++
+        candidates.add(child)
+        queue.push({ el: child, depth: current.depth + 1 })
+      }
+    }
+
+    // 仅当宿主页显式覆盖了 html 默认的 view-transition-name: root 时才按需补回，
+    // 避免常规站点在 startViewTransition 旧快照前触发整页重算
+    const rootVtName = window
+      .getComputedStyle(document.documentElement)
+      .getPropertyValue("view-transition-name")
+      .trim()
+    if (rootVtName !== "root") {
+      this.suppressedViewTransitionElements.push({
+        element: document.documentElement,
+        value: document.documentElement.style.getPropertyValue("view-transition-name"),
+        priority: document.documentElement.style.getPropertyPriority("view-transition-name"),
+      })
+      document.documentElement.style.setProperty("view-transition-name", "root", "important")
+    }
+
+    for (const el of candidates) {
+      const vtName = window.getComputedStyle(el).getPropertyValue("view-transition-name").trim()
+      if (!vtName || vtName === "none") continue
+      this.suppressedViewTransitionElements.push({
+        element: el,
+        value: el.style.getPropertyValue("view-transition-name"),
+        priority: el.style.getPropertyPriority("view-transition-name"),
+      })
+      el.style.setProperty("view-transition-name", "none", "important")
+    }
+  }
+
+  private restoreHostViewTransitionNames() {
+    if (this.suppressedViewTransitionElements.length === 0) return
+    const items = this.suppressedViewTransitionElements.splice(
+      0,
+      this.suppressedViewTransitionElements.length,
+    )
+    for (const { element, value, priority } of items) {
+      if (!element.isConnected) continue
+      if (value) {
+        element.style.setProperty("view-transition-name", value, priority)
+      } else {
+        element.style.removeProperty("view-transition-name")
+      }
+    }
+  }
+
   private cleanupTransitionSnapshotTarget(options?: {
     discardDeferredTasks?: boolean
     skipActiveTransition?: boolean
@@ -1503,17 +1722,20 @@ ${cssVars}
       this.skipActiveViewTransition()
     }
     this.cancelTransitionAnimations()
-    const hadTransitionAttr = document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
-    document.documentElement.removeAttribute(THEME_TRANSITION_ATTR)
+    // 先卸载冻结样式再移除 data-gh-vt-root，确保移除属性时文档内已不存在关联通配规则；
+    // 主题颜色已在 ViewTransition 回调内提交完毕，此时卸载不会补播过渡动画。
+    this.removeHostTransitionFreezeNow()
+    const hadTransitionAttr = document.documentElement.hasAttribute(THEME_ROOT_TRANSITION_ATTR)
+    document.documentElement.removeAttribute(THEME_ROOT_TRANSITION_ATTR)
+    this.restoreHostViewTransitionNames()
     this.setShadowHostsTransitionActive(false)
     if (options?.discardDeferredTasks) {
-      // 被中止的过渡不得将其过期中间态通知（StorageEvent 等）或缓存冲刷到宿主页
+      // 被中止的过渡不得将其过期中间态通知（Cookie / StorageEvent 等）或缓存冲刷到宿主页
       clearDeferredThemeTransitionTasks()
       this.cancelScheduledThemeCacheFlush()
       this.pendingThemeCacheCss = null
     } else {
-      // 解除过渡标记后立即冲刷被延后的非视觉宿主通知（StorageEvent 等），
-      // 此时 hostThemeObserver 尚未恢复，既不卡顿动画也避免触发误判回写。
+      // 动画已结束且位于 startThemeMonitoring() 之前：同步落盘 Cookie / StorageEvent，消除恢复监听前后的闪回窗口
       flushDeferredThemeTransitionTasks()
     }
     if (hadTransitionAttr && typeof window !== "undefined") {
@@ -1525,17 +1747,17 @@ ${cssVars}
   }
 
   /**
-   * 准备 View Transition 的目标伪元素与根/Shadow Host 冻结标记。
-   * - 通过 html[data-gh-vt] 将宿主页所有子元素 view-transition-name 归零并锁定 root 唯一视口槽位
-   * - 同步标记 Shadow Host[data-gh-vt="1"]，冻结面板与设置弹窗内的 CSS transition 及循环动画
+   * 准备 View Transition 的目标伪元素与根节点标记。
+   * - 精准将宿主页壳层命名槽位 view-transition-name 归零，仅在 html 被覆写时补回 root 视口槽位
+   * - Shadow Host[data-gh-vt="1"] 冻结延后至 startViewTransition 回调内与换肤同帧合并，消除旧快照前重算
    * - expand（浅 -> 深）裁剪 ::view-transition-new(root)；shrink（深 -> 浅）裁剪 ::view-transition-old(root)
    */
   private prepareTransitionSnapshotTarget(direction: ThemeTransitionDirection): {
     pseudoElement: string
   } {
     const phase = direction === "shrink" ? "old" : "new"
-    document.documentElement.setAttribute(THEME_TRANSITION_ATTR, direction)
-    this.setShadowHostsTransitionActive(true)
+    this.suppressHostViewTransitionNames()
+    document.documentElement.setAttribute(THEME_ROOT_TRANSITION_ATTR, direction)
 
     return {
       pseudoElement: `::view-transition-${phase}(root)`,
@@ -1690,9 +1912,6 @@ ${cssVars}
     this.cancelTransitionAnimations()
     const { x, y } = this.getTransitionOrigin(event)
 
-    document.documentElement.style.setProperty("--theme-x", `${x}px`)
-    document.documentElement.style.setProperty("--theme-y", `${y}px`)
-
     // 暂停 MutationObserver，防止在 View Transition / 异步切换期间触发误判回写
     this.stopThemeMonitoring()
 
@@ -1706,7 +1925,7 @@ ${cssVars}
         // 若此前中断了带快照的过渡，进入无快照分支前跳过旧原生过渡并丢弃过期延迟通知
         if (
           this.activeViewTransition ||
-          document.documentElement.hasAttribute(THEME_TRANSITION_ATTR)
+          document.documentElement.hasAttribute(THEME_ROOT_TRANSITION_ATTR)
         ) {
           this.cleanupTransitionSnapshotTarget({
             discardDeferredTasks: true,
@@ -1731,10 +1950,17 @@ ${cssVars}
           transition = document.startViewTransition(
             transitionMode === "event"
               ? async () => {
+                  if (currentTransitionId !== this.transitionId) return
+                  // 在回调内与宿主页主题切换同帧冻结宿主与 Shadow Host，彻底消除旧快照前的 Recalc #1
+                  this.enableHostTransitionFreeze()
+                  this.setShadowHostsTransitionActive(true)
                   void action()
                   await this.waitForHostThemeMode(targetMode, EVENT_THEME_SYNC_TIMEOUT_MS)
                 }
               : () => {
+                  if (currentTransitionId !== this.transitionId) return
+                  this.enableHostTransitionFreeze()
+                  this.setShadowHostsTransitionActive(true)
                   void action()
                 },
           )
@@ -1829,17 +2055,17 @@ ${cssVars}
       return { mode: this.mode, animated, superseded: true }
     }
 
-    // 物理过渡正常收尾（即便期间发生了不打断动画的同模式预置更新），仍需通知 UI 刷新 mode
-    this.emitChange()
-
     if (requestId !== this.modeRequestId) {
+      this.emitChange()
       return { mode: this.mode, animated, superseded: true }
     }
 
     if (options?.skipOnModeChange) {
       this.clearPendingModeChange()
+      this.emitChange()
     } else {
-      this.scheduleModeChangeNotification(nextMode, this.preference, animated)
+      // 动画场景下将 emitChange() 与 onModeChange(setSettings) 合并到同一宏任务，消除尾帧两次整树重渲染
+      this.scheduleModeChangeNotification(nextMode, this.preference, animated, true)
     }
     return { mode: nextMode, animated, superseded: false }
   }
@@ -1899,13 +2125,23 @@ ${cssVars}
         if (result.superseded) {
           return { mode: this.mode, animated, superseded: true }
         }
-        if (modeChanged) {
-          this.mode = resolved
-          this.emitChange()
-        }
         if (requestId !== this.modeRequestId) {
+          if (modeChanged) {
+            this.mode = resolved
+            this.emitChange()
+          }
           return { mode: this.mode, animated, superseded: true }
         }
+        if (modeChanged) {
+          this.mode = resolved
+        }
+        if (options?.skipOnModeChange) {
+          this.clearPendingModeChange()
+          if (modeChanged) this.emitChange()
+        } else {
+          this.scheduleModeChangeNotification(resolved, this.preference, animated, modeChanged)
+        }
+        return { mode: resolved, animated, superseded: false }
       } else {
         const abortedConflictingTransition =
           this.inFlightTargetMode !== null && this.inFlightTargetMode !== resolved
@@ -2035,6 +2271,7 @@ ${cssVars}
     if (!hadInFlightTransition) {
       this.flushPendingThemeCache()
     }
+    this.removeHostTransitionFreezeNow()
     this.cleanupTransitionSnapshotTarget({
       discardDeferredTasks: hadInFlightTransition,
       skipActiveTransition: true,

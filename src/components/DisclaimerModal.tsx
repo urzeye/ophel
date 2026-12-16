@@ -1,3 +1,5 @@
+import React from "react"
+
 import { ShieldCheckIcon } from "~components/icons"
 import { useSettingsHydrated, useSettingsStore } from "~stores/settings-store"
 import { getAppIconUrl } from "~utils/config"
@@ -5,12 +7,16 @@ import { GITHUB_REPO_URL } from "~utils/donate-channels"
 import { OPHEL_FONT_FAMILY_CSS_VAR } from "~utils/font"
 import { t } from "~utils/i18n"
 
-export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) => {
-  const { settings, setSettings } = useSettingsStore()
+const DisclaimerModalComponent: React.FC<{ onAgree: () => void }> = ({ onAgree }) => {
+  const hasSettings = useSettingsStore((s) => Boolean(s.settings))
+  const hasAgreedToTerms = useSettingsStore((s) => Boolean(s.settings?.hasAgreedToTerms))
+  const language = useSettingsStore((s) => s.settings?.language)
+  const setSettings = useSettingsStore((s) => s.setSettings)
   const isHydrated = useSettingsHydrated()
+  void language
 
   // 等待 settings hydration 完成，避免默认值短暂覆盖时误弹免责声明。
-  if (!isHydrated || !settings || settings.hasAgreedToTerms) {
+  if (!isHydrated || !hasSettings || hasAgreedToTerms) {
     return null
   }
 
@@ -356,3 +362,5 @@ export const DisclaimerModal: React.FC<{ onAgree: () => void }> = ({ onAgree }) 
     </div>
   )
 }
+
+export const DisclaimerModal = React.memo(DisclaimerModalComponent)

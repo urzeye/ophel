@@ -193,8 +193,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
   const canvasSidePanel =
     "immersive-panel code-immersive-panel, code-immersive-panel, immersive-panel extended-response-panel:has(.code-editor), immersive-panel extended-response-panel:has(canvas-create-button)"
   const canvasCodePanel = `${canvasInlinePreview}, immersive-entry-chip inline-preview, ${canvasSidePanel}`
-  const canvasDocumentPanel =
-    "immersive-panel extended-response-panel:has(canvas-create-button), extended-response-panel:has(canvas-create-button)"
+  const canvasDocumentPanel = "extended-response-panel:has(canvas-create-button)"
   const canvasPrevVersionButton =
     'gem-icon-button[arialabel*="上一版本" i] button, gem-icon-button[arialabel*="Previous version" i] button, button[aria-label*="上一版本" i], button[aria-label*="Previous version" i], gem-icon-button[fonticonname="undo"] button'
   const canvasNextVersionButton =

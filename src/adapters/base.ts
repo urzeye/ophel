@@ -185,6 +185,11 @@ export interface FormulaCopySource {
   isBlock?: boolean
 }
 
+export interface GeneratingCheckOptions {
+  /** 跳过短时 TTL 缓存与 networkGenerationActive 短路，直接探测真实 DOM 生成态 */
+  bypassCache?: boolean
+}
+
 export interface TableCopyTarget {
   container: HTMLElement
   getRows: () => HTMLTableRowElement[]
@@ -476,6 +481,13 @@ export abstract class SiteAdapter {
    */
   protected config?: BuiltinSiteConfig
   private networkGenerationActive = false
+  private generatingCache: {
+    value: boolean
+    expiresAt: number
+    matchedElement?: Element | null
+    matchedSelector?: string
+  } | null = null
+  protected readonly generatingCacheTtlMs = 220
 
   // ==================== 必须实现的方法 ====================
 
@@ -787,11 +799,81 @@ export abstract class SiteAdapter {
 
   /** 由网络监控状态机同步当前已确认的生成状态。 */
   setNetworkGenerationState(active: boolean): void {
-    this.networkGenerationActive = active
+    if (this.networkGenerationActive !== active) {
+      this.networkGenerationActive = active
+      this.invalidateGeneratingCache()
+    }
+  }
+
+  /** 立即清除 isGenerating() 短时缓存（在网络开始/完成沿或停止按钮移除时消除延迟） */
+  invalidateGeneratingCache(): void {
+    this.generatingCache = null
+  }
+
+  /**
+   * 双向短时 TTL 缓存包装（true / false 均缓存约 220ms），
+   * 不再以 networkGenerationActive 短路覆写 DOM 状态（避免 3000ms 网络静默期盖住已消失的停止按钮）；
+   * 若缓存命中 true 且附带 matchedElement，使用零回流 O(1) 连接性与选择器复核，
+   * 在停止按钮被移除或切回发送按钮类名的瞬间即时失效，不引入 220ms 结束沿延迟。
+   */
+  protected checkGeneratingWithCache(
+    probe: () => boolean | { active: boolean; element?: Element | null; selector?: string },
+    options?: GeneratingCheckOptions,
+  ): boolean {
+    const bypassCache = options?.bypassCache === true
+    if (!bypassCache) {
+      const now = performance.now()
+      const cached = this.generatingCache
+      if (cached && now < cached.expiresAt) {
+        if (cached.value && cached.matchedElement) {
+          const el = cached.matchedElement
+          const stillVisibleAndConnected =
+            el.isConnected !== false &&
+            !el.hasAttribute?.("hidden") &&
+            (el as HTMLElement).style?.display !== "none" &&
+            el.getAttribute?.("aria-hidden") !== "true"
+          let stillMatches = stillVisibleAndConnected
+          if (stillVisibleAndConnected && cached.matchedSelector) {
+            try {
+              stillMatches = el.matches(cached.matchedSelector)
+            } catch {
+              stillMatches = false
+            }
+          }
+          if (stillMatches) {
+            return true
+          }
+          this.generatingCache = null
+        } else {
+          return cached.value
+        }
+      }
+    }
+
+    const rawResult = probe()
+    const isActive = typeof rawResult === "boolean" ? rawResult : rawResult.active
+    const matchedElement = typeof rawResult === "boolean" ? undefined : rawResult.element
+    let matchedSelector = typeof rawResult === "boolean" ? undefined : rawResult.selector
+    if (isActive && matchedElement && matchedSelector) {
+      try {
+        if (!matchedElement.matches(matchedSelector)) {
+          matchedSelector = undefined
+        }
+      } catch {
+        matchedSelector = undefined
+      }
+    }
+    this.generatingCache = {
+      value: isActive,
+      expiresAt: performance.now() + this.generatingCacheTtlMs,
+      matchedElement: isActive ? matchedElement : null,
+      matchedSelector: isActive ? matchedSelector : undefined,
+    }
+    return isActive
   }
 
   /** 检测 AI 是否正在生成响应 */
-  isGenerating(): boolean {
+  isGenerating(_options?: GeneratingCheckOptions): boolean {
     return this.networkGenerationActive
   }
 

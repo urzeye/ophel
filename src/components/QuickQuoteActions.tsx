@@ -1,4 +1,9 @@
 import { collectChangedElements } from "~utils/dom-mutations"
+import {
+  EVENT_MONITOR_COMPLETE,
+  EVENT_MONITOR_START,
+  EVENT_PAGE_URL_CHANGE,
+} from "~utils/messaging"
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import type { QuickQuoteSupportMode, SiteAdapter } from "~adapters/base"
@@ -672,7 +677,7 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
 
     const usesShadowDOM = adapter.usesShadowDOM()
     const responseSelector = adapter.getResponseContainerSelector()
-    const target =
+    const resolveObserveTarget = (): Node =>
       adapter.getObserveTarget() ||
       (responseSelector
         ? (DOMToolkit.query(responseSelector, { shadow: usesShadowDOM }) as Element | null)
@@ -682,6 +687,8 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
     const userQuerySelector = adapter.getUserQuerySelector()
     if (!userQuerySelector) return
 
+    let observedTarget: Node | null = null
+    const rebindTimers = new Set<number>()
     const observer = new MutationObserver((mutations) => {
       // 等待期内：非 Shadow DOM 站点仅失效受影响快照后早退，Shadow DOM 站点不使用快照快路径直接早退
       if (renderTimeoutRef.current !== null) {
@@ -707,16 +714,60 @@ export const QuickQuoteRenderer: React.FC<{ adapter: SiteAdapter; enabled: boole
       }
     })
 
-    // 引用标记只出现在文本、子节点或 a[href][title]，不监听高频的 class/style 属性变更
-    observer.observe(target, {
-      attributes: true,
-      attributeFilter: ["href", "title"],
-      characterData: true,
-      childList: true,
-      subtree: true,
-    })
+    const bindObserver = () => {
+      const nextTarget = resolveObserveTarget()
+      if (observedTarget === nextTarget && observedTarget.isConnected) return
+      observer.disconnect()
+      observedTarget = nextTarget
+      // 引用标记只出现在文本、子节点或 a[href][title]，不监听高频的 class/style 属性变更
+      observer.observe(nextTarget, {
+        attributes: true,
+        attributeFilter: ["href", "title"],
+        characterData: true,
+        childList: true,
+        subtree: true,
+      })
+    }
+
+    bindObserver()
+
+    const handleUrlChange = () => {
+      bindObserver()
+      debouncedRender()
+      for (const timer of rebindTimers) {
+        window.clearTimeout(timer)
+      }
+      rebindTimers.clear()
+      for (const delay of [150, 500, 1200]) {
+        const timer = window.setTimeout(() => {
+          rebindTimers.delete(timer)
+          bindObserver()
+          debouncedRender()
+        }, delay)
+        rebindTimers.add(timer)
+      }
+    }
+    window.addEventListener(EVENT_PAGE_URL_CHANGE, handleUrlChange)
+
+    const handleMonitorMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      const type = event.data?.type
+      if (type === EVENT_MONITOR_START) {
+        bindObserver()
+      } else if (type === EVENT_MONITOR_COMPLETE) {
+        bindObserver()
+        debouncedRender()
+      }
+    }
+    window.addEventListener("message", handleMonitorMessage)
 
     return () => {
+      window.removeEventListener(EVENT_PAGE_URL_CHANGE, handleUrlChange)
+      window.removeEventListener("message", handleMonitorMessage)
+      for (const timer of rebindTimers) {
+        window.clearTimeout(timer)
+      }
+      rebindTimers.clear()
       observer.disconnect()
       if (renderTimeoutRef.current !== null) {
         window.clearTimeout(renderTimeoutRef.current)

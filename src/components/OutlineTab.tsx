@@ -139,7 +139,6 @@ export interface OutlineScrollSyncTimerSlot {
 export interface OutlineScrollSyncObserverOptions {
   isPanelVisible: () => boolean
   isSiteGenerating: () => boolean
-  markScrollPositionsStale: () => void
   onSync: () => void
   ignoredSelector?: string
   sharedTimer?: OutlineScrollSyncTimerSlot
@@ -148,7 +147,7 @@ export interface OutlineScrollSyncObserverOptions {
 /**
  * 构建大纲滚动同步 MutationObserver：
  * 监听 childList / subtree / characterData 以感知纯文本流式撑高带来的坐标漂移，
- * 在后台或面板折叠时仅标脏并早退，前台恢复为 300ms（生成中）/ 120ms（空闲）节流同步。
+ * 在后台或面板折叠时早退，前台恢复为 300ms（生成中）/ 120ms（空闲）节流同步。
  */
 export function createOutlineScrollSyncObserver(
   root: Node,
@@ -157,7 +156,6 @@ export function createOutlineScrollSyncObserver(
   const {
     isPanelVisible,
     isSiteGenerating,
-    markScrollPositionsStale,
     onSync,
     ignoredSelector = ".gh-inline-bookmark",
     sharedTimer,
@@ -166,9 +164,8 @@ export function createOutlineScrollSyncObserver(
   const timerSlot: OutlineScrollSyncTimerSlot = sharedTimer ?? { timer: null }
 
   const observer = new MutationObserver((mutations) => {
-    // 面板折叠在边缘或页面不可见时直接标脏并早退，跳过每批 mutation 的 isIgnoredMutation 遍历
+    // 面板折叠在边缘或页面不可见时直接早退，跳过每批 mutation 的 isIgnoredMutation 遍历
     if (!isPanelVisible() || document.hidden) {
-      markScrollPositionsStale()
       return
     }
     if (timerSlot.timer !== null) return
@@ -181,7 +178,6 @@ export function createOutlineScrollSyncObserver(
       : OUTLINE_SCROLL_SYNC_IDLE_DELAY_MS
     timerSlot.timer = setTimeout(() => {
       timerSlot.timer = null
-      markScrollPositionsStale()
       if (!isPanelVisible() || document.hidden) return
       onSync()
     }, syncDelay)
@@ -606,6 +602,12 @@ const OutlineNodeView: React.FC<{
 
   // ===== 状态控制：鼠标悬停在操作按钮时不显示主 Tooltip =====
   const [isHoveringAction, setIsHoveringAction] = useState(false)
+  const handleItemRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      setItemRef(node.index, el)
+    },
+    [setItemRef, node.index],
+  )
 
   // ===== CSS 类名 =====
   const itemClassName = [
@@ -680,7 +682,7 @@ const OutlineNodeView: React.FC<{
         aria-setsize={setSize}
         data-index={node.index}
         data-level={node.relativeLevel}
-        ref={(el) => setItemRef(node.index, el)}
+        ref={handleItemRef}
         onClick={() => onClick(node)}
         onFocus={() => onFocusNode(node.index)}
         onKeyDown={(e) => {
@@ -918,7 +920,7 @@ const VirtualizedOutlineTree: React.FC<{
   )
 }
 
-export const OutlineTab: React.FC<OutlineTabProps> = ({
+const OutlineTabComponent: React.FC<OutlineTabProps> = ({
   manager,
   conversationManager,
   onJumpBefore,
@@ -932,10 +934,19 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   isPanelVisibleRef.current = isPanelVisible
   const hasMountedVisibilityRef = useRef(false)
   const triggerScrollSyncRef = useRef<(() => void) | null>(null)
+  const ensureScrollContainerBoundRef = useRef<((forceCheck?: boolean) => void) | null>(null)
   const triggerLocateCurrentRef = useRef<(() => void) | null>(null)
-  // 获取设置 - 使用 Zustand Store
-  const { settings } = useSettingsStore()
-  const currentSettings = settings
+  // 细粒度订阅所需设置，避免无关设置变更（如面板宽度/主题/其他功能开关）触发整个大纲重渲染
+  const outlineFollowMode = useSettingsStore(
+    (s) => s.settings?.features?.outline?.followMode || "current",
+  )
+  const panelBookmarkMode = useSettingsStore(
+    (s) => s.settings?.features?.outline?.panelBookmarkMode || "always",
+  )
+  const language = useSettingsStore((s) => s.settings?.language)
+  const keybindingsSignature = useSettingsStore((s) =>
+    JSON.stringify(s.settings?.shortcuts?.keybindings ?? null),
+  )
   const isMac = React.useMemo(() => isMacOS(), [])
   const shortcutNotSetLabel = t("shortcutNotSet")
 
@@ -950,19 +961,14 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
   }, [])
 
   const isTouchInput = useMediaQuery(TOUCH_INPUT_MEDIA_QUERY)
-  const structuredTips = React.useMemo(
-    () =>
-      buildStructuredTips(currentSettings.shortcuts?.keybindings, isMac, shortcutNotSetLabel, {
-        includeKeyboardTips: !isTouchInput,
-      }),
-    [
-      currentSettings.shortcuts?.keybindings,
-      currentSettings.language,
-      isMac,
-      isTouchInput,
-      shortcutNotSetLabel,
-    ],
-  )
+  const structuredTips = React.useMemo(() => {
+    void language
+    void keybindingsSignature
+    const keybindings = useSettingsStore.getState().settings?.shortcuts?.keybindings
+    return buildStructuredTips(keybindings, isMac, shortcutNotSetLabel, {
+      includeKeyboardTips: !isTouchInput,
+    })
+  }, [keybindingsSignature, language, isMac, isTouchInput, shortcutNotSetLabel])
 
   // Initialize state from manager to prevent flicker
   const initialState = manager.getState()
@@ -1096,7 +1102,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       // 根据 followMode 决定是否自动滚动
       // followMode === 'latest'：自动滚动到最新消息
       // followMode === 'current' 或 'manual'：不自动滚动
-      const followMode = settings?.features?.outline?.followMode || "current"
+      const followMode = outlineFollowMode
 
       if (followMode === "latest" && newTotalNodes > prevTotalNodes) {
         // 跟随最新消息模式：有新节点就滚动
@@ -1120,11 +1126,16 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       setActiveSourceId(state.activeSourceId)
 
       // 更新 ref 以供下次比较（现在是总节点数）
+      const treeCountChanged = newTotalNodes !== prevTotalNodes
       prevTreeLengthRef.current = newTotalNodes
+      // 仅在条目数变化时复核容器更换，避免搜索输入、展开/折叠节点等纯面板交互触发全页容器查询
+      if (treeCountChanged) {
+        ensureScrollContainerBoundRef.current?.(true)
+      }
     }
     update() // 初始加载
     return manager.subscribe(update)
-  }, [manager, settings?.features?.outline?.followMode]) // 添加 followMode 依赖
+  }, [manager, outlineFollowMode]) // 添加 followMode 依赖
 
   // 智能滚动：在 tree 渲染完成后执行滚动
   useEffect(() => {
@@ -1505,7 +1516,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
   useEffect(() => {
     syncOutlineVisibilityHighlight({
-      followMode: settings?.features?.outline?.followMode || "current",
+      followMode: outlineFollowMode,
       isPanelVisible,
       isDocumentHidden: document.hidden,
       activeNode: activeNodeRef.current,
@@ -1531,7 +1542,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     visibleMap,
     tree.length,
     manager,
-    settings?.features?.outline?.followMode,
+    outlineFollowMode,
     isCurrentVisibilityNode,
     getVisibleHeadingHighlightIndex,
     getVisibleHighlightIndex,
@@ -1542,11 +1553,12 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
   // Scroll sync highlight (data-driven)
   // Falls back to nearest visible ancestor when the target is hidden
+  const hasOutlineItems = tree.length > 0
   useEffect(() => {
-    const followMode = settings?.features?.outline?.followMode || "current"
+    const followMode = outlineFollowMode
     // 大纲为空（新对话页、非对话页）时没有可高亮的条目，不轮询查找滚动容器；
-    // 有条目后 tree.length 变化会重新进入这里绑定监听
-    if (followMode !== "current" || tree.length === 0) {
+    // 仅在空/非空状态切换（hasOutlineItems）时重建监听，避免流式期每新增标题就拆装全部 Observer/scroll 监听
+    if (followMode !== "current" || !hasOutlineItems) {
       updateActiveIndex(null)
       updateVisibleHighlightIndex(null)
       return
@@ -1554,7 +1566,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
 
     let scrollContainer: HTMLElement | null = null
     let retryCount = 0
-    let retryTimer: ReturnType<typeof setTimeout>
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
     let resizeObserver: ResizeObserver | null = null
     let scrollSyncFrame: number | null = null
     let outlineAutoScrollFrame: number | null = null
@@ -1562,8 +1574,8 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     const mutationObservers = new Map<Node, { disconnect: () => void }>()
 
     const handleResize = () => {
-      manager.markScrollPositionsStale()
       if (!isPanelVisibleRef.current || document.hidden) return
+      ensureBound(false)
       handleScroll()
     }
 
@@ -1573,7 +1585,6 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       const observerHandle = createOutlineScrollSyncObserver(root, {
         isPanelVisible: () => isPanelVisibleRef.current,
         isSiteGenerating: () => manager.isSiteGenerating(),
-        markScrollPositionsStale: () => manager.markScrollPositionsStale(),
         onSync: () => handleScroll(),
         sharedTimer: contentSyncTimerSlot,
       })
@@ -1620,19 +1631,9 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       })
     }
 
-    let lastScrollHeight = -1
-
     const runScrollSync = () => {
       if (!scrollContainer || !isPanelVisibleRef.current || document.hidden) return
       if (manager.isOutlineNavigationActive()) return
-
-      // 与 MutationObserver（含前台节流的 characterData 监听）配合：
-      // 若纯文本扩展/思考块撑高/编辑重生成导致容器总高度变化，补充标记位置缓存失效，避免坐标漂移。
-      const nextScrollHeight = scrollContainer.scrollHeight
-      if (lastScrollHeight !== -1 && nextScrollHeight !== lastScrollHeight) {
-        manager.markScrollPositionsStale()
-      }
-      lastScrollHeight = nextScrollHeight
 
       const activeNode = manager.findMountedActiveNode(scrollContainer)
       const idx = activeNode?.index ?? null
@@ -1695,57 +1696,22 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       })
     }
 
-    triggerScrollSyncRef.current = handleScroll
+    triggerScrollSyncRef.current = () => {
+      ensureBound(false)
+      handleScroll()
+    }
 
     const handleVisibilityChange = () => {
       if (!document.hidden && isPanelVisibleRef.current) {
+        ensureBound(false)
         handleScroll()
       }
     }
 
-    const initListener = () => {
-      const container = manager.getScrollContainer()
-      if (container) {
-        scrollContainer = container
-        scrollContainer.addEventListener("scroll", handleScroll, { passive: true })
-        window.addEventListener("resize", handleResize, { passive: true })
-        document.addEventListener("visibilitychange", handleVisibilityChange)
-        attachMutationObservers(container)
-        if (typeof ResizeObserver !== "undefined") {
-          resizeObserver = new ResizeObserver(() => {
-            manager.markScrollPositionsStale()
-            if (!isPanelVisibleRef.current || document.hidden) return
-            handleScroll()
-          })
-          resizeObserver.observe(scrollContainer)
-        }
-        // Initial check
-        runScrollSync()
-      } else if (retryCount < 20) {
-        retryCount++
-        retryTimer = setTimeout(initListener, 300)
-      } else {
-        // Fallback to window only if desperate, but typically window scroll won't help if container is internal
-        // But for safety let's leave valid container check
-        console.debug("[OutlineTab] Failed to find scroll container after retries")
-      }
-    }
-
-    initListener()
-
-    return () => {
-      triggerScrollSyncRef.current = null
+    const detachContainerListeners = () => {
       if (scrollContainer) {
         scrollContainer.removeEventListener("scroll", handleScroll)
-      }
-      window.removeEventListener("resize", handleResize)
-      document.removeEventListener("visibilitychange", handleVisibilityChange)
-      if (scrollSyncFrame !== null) {
-        cancelAnimationFrame(scrollSyncFrame)
-        scrollSyncFrame = null
-      }
-      if (outlineAutoScrollFrame !== null) {
-        cancelOutlineAutoScroll()
+        scrollContainer = null
       }
       mutationObservers.forEach((observer) => observer.disconnect())
       mutationObservers.clear()
@@ -1757,15 +1723,82 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
         resizeObserver.disconnect()
         resizeObserver = null
       }
-      if (retryTimer) {
+    }
+
+    const bindContainer = (container: HTMLElement) => {
+      if (retryTimer !== null) {
         clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      detachContainerListeners()
+      scrollContainer = container
+      scrollContainer.addEventListener("scroll", handleScroll, { passive: true })
+      attachMutationObservers(container)
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObserver = new ResizeObserver(() => {
+          if (!isPanelVisibleRef.current || document.hidden) return
+          handleScroll()
+        })
+        resizeObserver.observe(scrollContainer)
+      }
+      runScrollSync()
+    }
+
+    const ensureBound = (forceCheck = false) => {
+      if (!forceCheck && scrollContainer?.isConnected) return
+      const latest = manager.getScrollContainer()
+      if (!latest) {
+        if (scrollContainer && !scrollContainer.isConnected) {
+          detachContainerListeners()
+        }
+        return
+      }
+      if (scrollContainer === latest && scrollContainer.isConnected) return
+      bindContainer(latest)
+    }
+
+    ensureScrollContainerBoundRef.current = ensureBound
+    window.addEventListener("resize", handleResize, { passive: true })
+    document.addEventListener("visibilitychange", handleVisibilityChange)
+
+    const initListener = () => {
+      retryTimer = null
+      const container = manager.getScrollContainer()
+      if (container) {
+        bindContainer(container)
+      } else if (retryCount < 20) {
+        retryCount++
+        retryTimer = setTimeout(initListener, 300)
+      } else {
+        console.debug("[OutlineTab] Failed to find scroll container after retries")
+      }
+    }
+
+    initListener()
+
+    return () => {
+      triggerScrollSyncRef.current = null
+      ensureScrollContainerBoundRef.current = null
+      detachContainerListeners()
+      window.removeEventListener("resize", handleResize)
+      document.removeEventListener("visibilitychange", handleVisibilityChange)
+      if (scrollSyncFrame !== null) {
+        cancelAnimationFrame(scrollSyncFrame)
+        scrollSyncFrame = null
+      }
+      if (outlineAutoScrollFrame !== null) {
+        cancelOutlineAutoScroll()
+      }
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer)
+        retryTimer = null
       }
     }
   }, [
     manager,
-    tree.length,
+    hasOutlineItems,
     navigationScopeKey,
-    settings?.features?.outline?.followMode,
+    outlineFollowMode,
     isCurrentVisibilityNode,
     getVisibleHeadingHighlightIndex,
     scrollOutlineNodeIntoView,
@@ -2649,7 +2682,7 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
       {/* 大纲树 */}
       <div
         ref={listRef}
-        className={`gh-outline-tree-container gh-panel-bookmark-mode-${allowBookmarks ? settings?.features?.outline?.panelBookmarkMode || "always" : "hidden"}`}
+        className={`gh-outline-tree-container gh-panel-bookmark-mode-${allowBookmarks ? panelBookmarkMode : "hidden"}`}
         style={{
           flex: 1,
           overflowY: "auto",
@@ -2771,3 +2804,5 @@ export const OutlineTab: React.FC<OutlineTabProps> = ({
     </div>
   )
 }
+
+export const OutlineTab = React.memo(OutlineTabComponent)

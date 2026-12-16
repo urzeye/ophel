@@ -1,5 +1,5 @@
 import React from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { ClearIcon, CopyIcon, EditIcon } from "~components/icons"
 import { PromptPlatformSummary } from "~components/prompts/PromptPlatformSummary"
@@ -292,7 +292,7 @@ export const PromptPreviewModal = ({
 
   const categoryLabel = prompt.category || t("uncategorized")
 
-  return createPortal(
+  return createOphelPortal(
     <>
       <style>{PROMPT_PREVIEW_MODAL_STYLES}</style>
       <div

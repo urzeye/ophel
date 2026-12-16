@@ -62,7 +62,8 @@ html[yb-theme-mode='dark'] .gh-user-query-markdown:not(.gh-user-query-markdown-g
 }
 
 .gh-user-query-markdown.gh-user-query-markdown-qianwen {
-  color: #111827 !important;
+  --gh-user-query-qianwen-fg: #111827;
+  color: var(--gh-user-query-qianwen-fg) !important;
   background: #f3f6fb !important;
   border: 1px solid rgba(17, 24, 39, 0.06) !important;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04) !important;
@@ -78,17 +79,12 @@ html[yb-theme-mode='dark'] .gh-user-query-markdown:not(.gh-user-query-markdown-g
   --gh-user-query-code-variable: #c2410c;
 }
 
-.gh-user-query-markdown.gh-user-query-markdown-qianwen,
-.gh-user-query-markdown.gh-user-query-markdown-qianwen
-  *:not(pre):not(code):not(svg):not(path):not(.hljs):not([class*='hljs-']) {
-  color: #111827 !important;
-}
-
 html.dark .gh-user-query-markdown.gh-user-query-markdown-qianwen,
 body.dark .gh-user-query-markdown.gh-user-query-markdown-qianwen,
 html[data-theme='dark'] .gh-user-query-markdown.gh-user-query-markdown-qianwen,
 body[data-theme='dark'] .gh-user-query-markdown.gh-user-query-markdown-qianwen {
-  color: #f8fafc !important;
+  --gh-user-query-qianwen-fg: #f8fafc;
+  color: var(--gh-user-query-qianwen-fg) !important;
   background: #1f2937 !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18) !important;
@@ -97,23 +93,35 @@ body[data-theme='dark'] .gh-user-query-markdown.gh-user-query-markdown-qianwen {
   --gh-user-query-code-fg: #f8fafc;
 }
 
-html.dark .gh-user-query-markdown.gh-user-query-markdown-qianwen,
-html.dark
-  .gh-user-query-markdown.gh-user-query-markdown-qianwen
-  *:not(pre):not(code):not(svg):not(path):not(.hljs):not([class*='hljs-']),
-body.dark .gh-user-query-markdown.gh-user-query-markdown-qianwen,
-body.dark
-  .gh-user-query-markdown.gh-user-query-markdown-qianwen
-  *:not(pre):not(code):not(svg):not(path):not(.hljs):not([class*='hljs-']),
-html[data-theme='dark'] .gh-user-query-markdown.gh-user-query-markdown-qianwen,
-html[data-theme='dark']
-  .gh-user-query-markdown.gh-user-query-markdown-qianwen
-  *:not(pre):not(code):not(svg):not(path):not(.hljs):not([class*='hljs-']),
-body[data-theme='dark'] .gh-user-query-markdown.gh-user-query-markdown-qianwen,
-body[data-theme='dark']
-  .gh-user-query-markdown.gh-user-query-markdown-qianwen
-  *:not(pre):not(code):not(svg):not(path):not(.hljs):not([class*='hljs-']) {
-  color: #f8fafc !important;
+/* 使用 CSS 变量驱动子元素文字色，避免在 html.dark / body.dark 下挂载通配符 * 导致其他站点切主题全树失效 */
+.gh-user-query-markdown.gh-user-query-markdown-qianwen
+  :is(
+    p,
+    li,
+    ul,
+    ol,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+    blockquote,
+    strong,
+    em,
+    del,
+    a,
+    table,
+    th,
+    td,
+    label,
+    dt,
+    dd,
+    summary,
+    span,
+    div
+  ):not(.hljs):not([class*='hljs-']) {
+  color: var(--gh-user-query-qianwen-fg) !important;
 }
 
 .gh-user-query-markdown.gh-user-query-markdown-gemini {

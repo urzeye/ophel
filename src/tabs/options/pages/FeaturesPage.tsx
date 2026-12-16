@@ -4,7 +4,7 @@
  * 使用顶部 Tab 切换
  */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { FeaturesIcon } from "~components/icons"
 import {
@@ -650,7 +650,7 @@ const UsageHistoryChart: React.FC<{ siteId: string }> = ({ siteId }) => {
         {hoveredBucket &&
           hoveredAnchor &&
           portalContainer &&
-          createPortal(
+          createOphelPortal(
             <div
               ref={chartTooltipRef}
               style={{

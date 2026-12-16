@@ -1,5 +1,5 @@
 import React, { useEffect } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import { t } from "~utils/i18n"
 
@@ -142,6 +142,7 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({
   const overlay = (
     <div
       className={`gh-loading-mask ${isExportTone ? "gh-loading-mask--export" : ""}`}
+      data-ophel-portal="true"
       style={maskStyle}
       role="status"
       aria-live="polite"
@@ -178,5 +179,5 @@ export const LoadingOverlay: React.FC<LoadingOverlayProps> = ({
     return overlay
   }
 
-  return createPortal(overlay, document.body)
+  return createOphelPortal(overlay, document.body)
 }

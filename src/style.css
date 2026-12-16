@@ -435,6 +435,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  contain: layout style;
   border: 1px solid var(--gh-border, #e5e7eb);
   z-index: 9999;
   /* --gh-font-family 由本文件的 :host 规则保证存在，fallback 仅为防御 */
@@ -2908,6 +2909,13 @@
   user-select: none;
   touch-action: none;
   overflow: visible;
+}
+
+/* 隐藏态保留 0.3s opacity 淡出，但立即撤销昂贵的毛玻璃与多层阴影，避免面板展开与主题动画期空耗 GPU 合成 */
+.quick-btn-group.group-hidden {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
 }
 
 /* 内部动态微光反射层 */
@@ -5387,7 +5395,7 @@
   -ms-overflow-style: none;
 }
 
-/* 主题过渡窗口内冻结 Shadow DOM 过渡并暂停循环动画（使用 paused 保留 tools-spin 等动画进度不重置），
+/* 主题过渡窗口内冻结 Shadow DOM 过渡、暂停循环动画并关闭面板内毛玻璃（使用 paused 保留 tools-spin 等动画进度不重置），
    置于文件末尾并覆盖带 !important 的 animation 简写（简写会隐式设 play-state: running !important） */
 :host([data-gh-vt]),
 :host([data-gh-vt]) *,
@@ -5399,4 +5407,6 @@
 :host([data-gh-vt]) .quick-prompt-btn .anchor-tap-wrapper.is-tapping {
   transition: none !important;
   animation-play-state: paused !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }

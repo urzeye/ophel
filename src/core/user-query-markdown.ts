@@ -41,6 +41,9 @@ const INLINE_MATH_PATTERNS = [
 // 配置
 const RESCAN_INTERVAL = 2000 // Shadow DOM 站点重扫描间隔
 const INITIAL_DELAY = 1000 // 首次扫描延迟
+const FRAME_BUDGET_MS = 8 // 单帧 rAF 渲染预算，避免长对话首次渲染单帧卡死
+const MAX_HTML_CACHE_ENTRIES = 128 // 提问 Markdown -> HTML 缓存上限（消除乐观节点替换重复解析）
+const MAX_CACHED_MARKDOWN_LENGTH = 50_000
 const STYLE_ID = "gh-user-query-markdown-style"
 const MATH_STYLE_ID = "gh-user-query-markdown-math-style"
 
@@ -99,6 +102,12 @@ interface ProcessedQueryState {
   needsCodeCopy: boolean
 }
 
+interface CachedMarkdownRender {
+  html: string
+  needsMath: boolean
+  needsCodeCopy: boolean
+}
+
 export class UserQueryMarkdownRenderer {
   private adapter: SiteAdapter
   private enabled: boolean
@@ -106,6 +115,12 @@ export class UserQueryMarkdownRenderer {
   // 缓存最近一次检查时的轻量文本快照（包含已判定为非 Markdown 的普通提问），
   // 避免定时重扫对未变化的历史提问重复执行 cloneNode/htmlToMarkdown 和正则匹配
   private checkedTextSnapshots = new WeakMap<Element, string>()
+  // 按原始 Markdown 文本做有界 LRU 缓存：Gemini 发送提问时先挂载乐观 <user-query>、
+  // 流式首包到达再替换为正式节点，命中缓存可直接复用 HTML，避免重复执行 markdown-it/hljs/KaTeX
+  private renderedHtmlCache = new Map<string, CachedMarkdownRender>()
+  private pendingElements = new Set<Element>()
+  private flushRafId: number | null = null
+  private flushFallbackTimer: number | null = null
   private stopWatch: (() => void) | null = null
   private initialRescanTimer: number | null = null
   private rescanTimer: number | null = null
@@ -138,9 +153,10 @@ export class UserQueryMarkdownRenderer {
       // Shadow DOM 站点：使用定时扫描，样式和事件通过 ensureStyles 按需注入到各 ShadowRoot 中
       this.startRescanTimer()
     } else {
-      // 普通站点：样式与代码复制事件延迟到首次真正命中 Markdown 提问时按需注入
+      // 普通站点：样式与代码复制事件延迟到首次真正命中 Markdown 提问时按需注入；
+      // 渲染本身移出 MutationObserver 微任务至 rAF 分批调度，避免流式首包/历史加载同步阻塞。
       this.stopWatch = DOMToolkit.each(selector, (el) => {
-        this.processQueryElement(el)
+        this.enqueueElement(el)
       })
 
       // 兜底重扫：豆包 / Qwen Studio / 通义千问 可能先插入空节点，再异步填充文本
@@ -150,6 +166,104 @@ export class UserQueryMarkdownRenderer {
         this.startRescanTimer()
       }
     }
+  }
+
+  private enqueueElement(element: Element) {
+    if (this.destroyed || !this.enabled) return
+    if (element.classList?.contains("gh-user-query-markdown")) return
+    this.pendingElements.add(element)
+    this.scheduleFlush()
+  }
+
+  private scheduleFlush() {
+    if (
+      this.flushRafId !== null ||
+      this.flushFallbackTimer !== null ||
+      this.pendingElements.size === 0
+    ) {
+      return
+    }
+
+    if (typeof window.requestAnimationFrame === "function" && !document.hidden) {
+      this.flushRafId = window.requestAnimationFrame(() => {
+        this.flushRafId = null
+        this.flushPendingElements()
+      })
+      return
+    }
+
+    this.flushFallbackTimer = window.setTimeout(() => {
+      this.flushFallbackTimer = null
+      this.flushPendingElements()
+    }, 16)
+  }
+
+  private cancelScheduledFlush() {
+    if (this.flushRafId !== null && typeof window.cancelAnimationFrame === "function") {
+      window.cancelAnimationFrame(this.flushRafId)
+      this.flushRafId = null
+    }
+    if (this.flushFallbackTimer !== null) {
+      clearTimeout(this.flushFallbackTimer)
+      this.flushFallbackTimer = null
+    }
+    this.pendingElements.clear()
+  }
+
+  private flushPendingElements() {
+    if (this.destroyed || !this.enabled) {
+      this.pendingElements.clear()
+      return
+    }
+
+    const startTime = performance.now()
+    let processed = 0
+    for (const element of this.pendingElements) {
+      this.pendingElements.delete(element)
+      if (!element.isConnected) continue
+      this.processQueryElement(element)
+      processed += 1
+      if (
+        this.pendingElements.size > 0 &&
+        processed >= 1 &&
+        performance.now() - startTime >= FRAME_BUDGET_MS
+      ) {
+        break
+      }
+    }
+
+    if (this.pendingElements.size > 0) {
+      this.scheduleFlush()
+    }
+  }
+
+  private renderMarkdownCached(rawMarkdown: string): CachedMarkdownRender {
+    const cached = this.renderedHtmlCache.get(rawMarkdown)
+    if (cached) {
+      // LRU 刷新热度
+      this.renderedHtmlCache.delete(rawMarkdown)
+      this.renderedHtmlCache.set(rawMarkdown, cached)
+      return cached
+    }
+
+    const html = renderMarkdown(rawMarkdown, false, { enableMath: true })
+    const entry: CachedMarkdownRender = {
+      html,
+      needsMath: html.includes("katex"),
+      needsCodeCopy: html.includes("gh-code-wrapper"),
+    }
+
+    if (rawMarkdown.length <= MAX_CACHED_MARKDOWN_LENGTH) {
+      if (this.renderedHtmlCache.size >= MAX_HTML_CACHE_ENTRIES) {
+        const oldestKey = this.renderedHtmlCache.keys().next().value
+        if (oldestKey !== undefined) {
+          this.renderedHtmlCache.delete(oldestKey)
+        }
+      }
+      this.renderedHtmlCache.set(rawMarkdown, entry)
+    }
+
+    return entry
   }
 
   /**
@@ -337,7 +451,7 @@ export class UserQueryMarkdownRenderer {
       shadow: this.adapter.usesShadowDOM(),
     }) as Element[]
     for (const el of elements) {
-      this.processQueryElement(el)
+      this.enqueueElement(el)
     }
   }
 
@@ -559,9 +673,9 @@ export class UserQueryMarkdownRenderer {
       return
     }
 
-    // 3. 渲染成 HTML 并替换内容
-    const html = renderMarkdown(rawMarkdown, false, { enableMath: true })
-    const replaced = this.adapter.replaceUserQueryContent(element, html)
+    // 3. 渲染成 HTML 并替换内容（按原始 Markdown 缓存，消除乐观节点替换导致的重复解析）
+    const rendered = this.renderMarkdownCached(rawMarkdown)
+    const replaced = this.adapter.replaceUserQueryContent(element, rendered.html)
 
     // 4. 基于实际渲染出的全部容器初始化样式、复制按钮与事件委托
     const activeShadowRoot = usesShadowDOM
@@ -571,10 +685,10 @@ export class UserQueryMarkdownRenderer {
     if (!replaced && containers.length === 0) return
 
     const needsMath =
-      html.includes("katex") ||
+      rendered.needsMath ||
       containers.some((container) => container.querySelector(".katex") !== null)
     const needsCodeCopy =
-      html.includes("gh-code-wrapper") ||
+      rendered.needsCodeCopy ||
       containers.some((container) => container.querySelector(".gh-code-copy-btn") !== null)
 
     this.applyRenderedEnhancements(
@@ -615,6 +729,7 @@ export class UserQueryMarkdownRenderer {
    * 停止监听
    */
   stop() {
+    this.cancelScheduledFlush()
     if (this.stopWatch) {
       this.stopWatch()
       this.stopWatch = null
@@ -641,6 +756,7 @@ export class UserQueryMarkdownRenderer {
     this.stop()
     this.processedElements = new WeakMap()
     this.checkedTextSnapshots = new WeakMap()
+    this.renderedHtmlCache.clear()
     this.pendingMathRoots = new WeakSet()
     this.mathStylesPromise = null
 

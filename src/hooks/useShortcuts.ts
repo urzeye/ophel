@@ -25,7 +25,7 @@ import {
 } from "~utils/scroll-helper"
 import { DEFAULT_SETTINGS, getSiteZenMode, type Settings } from "~utils/storage"
 import { showToast } from "~utils/toast"
-import { useOutlineNavigation } from "~hooks/useOutlineNavigation"
+import { navigateOutlineContext } from "~utils/outline-navigation"
 
 /**
  * 辅助函数：导航到上/下一个对话
@@ -123,12 +123,16 @@ export function useShortcuts({
       ),
     [adapter, featureCapabilities, settings?.features],
   )
-  const { isSourceNavigation, navigate: navigateSource } = useOutlineNavigation(outlineManager)
+  // 按需读取当前导航上下文，避免订阅 anchorStore / outlineManager 导致每次点击大纲重渲染整棵 <App>
+  const getNavigationContext = useCallback(
+    () => outlineManager?.getNavigationContext() ?? null,
+    [outlineManager],
+  )
 
   // 去顶部
   const scrollToTop = useCallback(async () => {
-    if (isSourceNavigation) {
-      await navigateSource("top")
+    if (getNavigationContext() !== null) {
+      await navigateOutlineContext(getNavigationContext, "top")
       return
     }
     if (!adapter) return
@@ -163,12 +167,12 @@ export function useShortcuts({
 
       showToast(t("scrolledToTop"))
     })
-  }, [adapter, isSourceNavigation, navigateSource])
+  }, [adapter, getNavigationContext])
 
   // 去底部
   const scrollToBottom = useCallback(async () => {
-    if (isSourceNavigation) {
-      await navigateSource("bottom")
+    if (getNavigationContext() !== null) {
+      await navigateOutlineContext(getNavigationContext, "bottom")
       return
     }
     if (!adapter) return
@@ -190,12 +194,12 @@ export function useShortcuts({
 
       showToast(t("scrolledToBottom"))
     })
-  }, [adapter, isSourceNavigation, navigateSource])
+  }, [adapter, getNavigationContext])
 
   // 返回锚点
   const goToAnchor = useCallback(async () => {
-    if (isSourceNavigation) {
-      await navigateSource("anchor")
+    if (getNavigationContext() !== null) {
+      await navigateOutlineContext(getNavigationContext, "anchor")
       return
     }
     if (!adapter) return
@@ -217,7 +221,7 @@ export function useShortcuts({
       // 交换位置（双向跳转）
       anchorStore.set(currentPos)
     })
-  }, [adapter, isSourceNavigation, navigateSource])
+  }, [adapter, getNavigationContext])
 
   // 刷新大纲
   const refreshOutline = useCallback(() => {

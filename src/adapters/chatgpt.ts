@@ -33,6 +33,7 @@ import {
   type BranchMergeEntry,
 } from "~utils/outline-api-source"
 import { signalReadingHistoryUserNavigation } from "~utils/reading-history-navigation"
+import { runAfterThemeTransition } from "~utils/theme-transition"
 import { hashTextForCache } from "~utils/text-hash"
 import type {
   VirtualOutlinePositionSnapshot,
@@ -49,6 +50,7 @@ import {
   type ExportCollectionReport,
   type ExportConfig,
   type ExportLifecycleContext,
+  type GeneratingCheckOptions,
   type MarkdownFixerConfig,
   type ModelSwitcherConfig,
   type NetworkMonitorConfig,
@@ -1770,6 +1772,7 @@ export class ChatGPTAdapter extends SiteAdapter {
     const matches = Array.from(
       document.querySelectorAll(this.getResponseContainerSelector()),
     ).filter((el): el is HTMLElement => el instanceof HTMLElement)
+    if (matches.length <= 1) return matches[0] ?? null
     return matches.find((el) => this.isResponseContainerVisible(el)) ?? matches[0] ?? null
   }
 
@@ -1786,11 +1789,12 @@ export class ChatGPTAdapter extends SiteAdapter {
   }
 
   /**
-   * 新版界面切换对话会隐藏/替换整个 main surface：观察固定容器会在切换后失效，
-   * 改为观察 body（mutation 回调本身有防抖），保证任何容器替换都能触发大纲刷新。
+   * 收窄观察目标至当前可见的消息容器，避免 OutlineManager / InlineBookmarkManager / QuickQuoteRenderer
+   * 全部挂在 document.body 上响应无关的侧边栏、顶栏、输入框变动。
+   * 对话切换导致 main surface 替换时，由各模块的 EVENT_PAGE_URL_CHANGE 与重绑检查自动切换至新容器。
    */
   getObserveTarget(): Element | null {
-    return document.body
+    return this.findCurrentResponseContainer() || document.querySelector("main") || document.body
   }
 
   private getOutlineExtractionContainer(): Element | null {
@@ -6755,8 +6759,16 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   // ==================== 生成状态检测 ====================
 
-  isGenerating(): boolean {
-    return this.findVisibleElementBySelectors([...this.config.generating.existsSelectors]) !== null
+  isGenerating(options?: GeneratingCheckOptions): boolean {
+    return this.checkGeneratingWithCache(() => {
+      for (const selector of this.config.generating.existsSelectors) {
+        const matched = this.findVisibleElementBySelectors([selector])
+        if (matched) {
+          return { active: true, element: matched, selector }
+        }
+      }
+      return { active: false }
+    }, options)
   }
 
   getStopButtonSelectors(): string[] {
@@ -7103,8 +7115,10 @@ export class ChatGPTAdapter extends SiteAdapter {
       const resolvedMode: "light" | "dark" =
         targetMode === "system" ? this.resolveSystemThemeMode() : targetMode
 
-      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（"system" / "dark" / "light"）
-      this.writeThemeCookie(targetMode)
+      // 1. 写入 codex_appearance_theme Cookie 持久化主题偏好（过渡窗口内延后至动画结束后再同步写 Cookie IPC）
+      runAfterThemeTransition(() => {
+        this.writeThemeCookie(targetMode)
+      }, "cookie:codex_appearance_theme")
 
       // 2. 即时视觉变化
       applyChatGPTThemeMode(resolvedMode)

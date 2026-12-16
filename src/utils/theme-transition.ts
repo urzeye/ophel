@@ -1,12 +1,20 @@
 /**
  * 主题过渡窗口协同工具
  *
- * 用于在 Ophel View Transition 窗口（html[data-gh-vt]）期间协调：
+ * 用于在 Ophel View Transition 窗口（html[data-gh-vt-root]）期间协调：
  * 1. 各模块判断当前是否正在播放主题切换动画（避免 Mermaid / Layout 避让中途插队）
  * 2. 同步 DOM 换肤站点将非视觉后续通知（如 StorageEvent / 框架事件）延后至过渡结束后统一派发，
  *    避免宿主页框架在 380ms 动画播放期内触发整页重渲染
  */
 
+/**
+ * 根节点（<html>）View Transition 标记属性。
+ * 必须与 Shadow Host（data-gh-vt）使用不同属性名：Blink 会将 ShadowRoot 内的
+ * `:host([data-gh-vt]) *` 按属性名汇总到文档级 RuleFeatureSet，若 <html> 复用同名属性，
+ * 在 <html> 上读写该属性会触发整页 WholeSubtreeInvalid 全树样式重算。
+ */
+export const THEME_ROOT_TRANSITION_ATTR = "data-gh-vt-root"
+/** Shadow Host（plasmo-csui / #ophel-userscript-root）冻结标记属性 */
 export const THEME_TRANSITION_ATTR = "data-gh-vt"
 export const THEME_TRANSITION_END_EVENT = "ophel:themeTransitionEnd"
 
@@ -39,7 +47,7 @@ function getDeferredTasksStore(): DeferredTaskEntry[] {
 export function isThemeTransitionActive(): boolean {
   return (
     typeof document !== "undefined" &&
-    Boolean(document.documentElement?.hasAttribute(THEME_TRANSITION_ATTR))
+    Boolean(document.documentElement?.hasAttribute(THEME_ROOT_TRANSITION_ATTR))
   )
 }
 
@@ -69,7 +77,7 @@ export function runAfterThemeTransition(task: () => void, dedupeKey?: string): v
 }
 
 /**
- * 冲刷并执行所有延后到过渡结束后的通知任务（由 ThemeManager 在移除 data-gh-vt 后调用）。
+ * 冲刷并执行所有延后到过渡结束后的通知任务（由 ThemeManager 在移除 data-gh-vt-root 后调用）。
  */
 export function flushDeferredThemeTransitionTasks(): void {
   const deferredTasks = getDeferredTasksStore()

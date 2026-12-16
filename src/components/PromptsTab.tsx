@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createOphelPortal } from "~utils/portal"
 
 import type { SiteAdapter } from "~adapters/base"
 import {
@@ -55,7 +55,7 @@ import { enqueuePrompt, sendOrQueuePrompt } from "~core/prompt-actions"
 import type { PromptManager } from "~core/prompt-manager"
 import { useSupportedAiPlatforms } from "~hooks/useSupportedAiPlatforms"
 import { usePromptChainsStore } from "~stores/prompt-chains-store"
-import { matchesPromptPlatform } from "~stores/prompts-store"
+import { matchesPromptPlatform, usePromptsStore } from "~stores/prompts-store"
 import { useSettingsStore } from "~stores/settings-store"
 import { APP_NAME } from "~utils/config"
 import { t } from "~utils/i18n"
@@ -1075,12 +1075,14 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   )
   const updatePromptQueueSetting = useSettingsStore((state) => state.updateDeepSetting)
 
-  const [prompts, setPrompts] = useState<Prompt[]>([])
+  // 直接订阅提示词 store 作为单一真相源，确保 updateLastUsed 等更新立即驱动「最近使用」重排
+  const prompts = usePromptsStore((state) => state.prompts)
   const [categories, setCategories] = useState<string[]>([])
   const [selectedCategory, setSelectedCategory] = useState<string>(VIRTUAL_CATEGORY.ALL)
   const [searchQuery, setSearchQuery] = useState("")
   const [platformFilterOpen, setPlatformFilterOpen] = useState(false)
   const platformFilterButtonRef = useRef<HTMLButtonElement>(null)
+  const platformFilterAnchorRef = useRef<HTMLDivElement>(null)
   const [activeLibraryView, setActiveLibraryView] = useState<PromptLibraryView>("prompts")
   useEffect(() => {
     if (!supportsPromptSubmit) setActiveLibraryView("prompts")
@@ -1153,6 +1155,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   // 导入导出菜单状态
   const [importExportMenuOpen, setImportExportMenuOpen] = useState(false)
   const importExportButtonRef = useRef<HTMLButtonElement>(null)
+  const importExportAnchorRef = useRef<HTMLDivElement>(null)
 
   // Markdown 预览开关
   const [showPreview, setShowPreview] = useState(false)
@@ -1165,8 +1168,14 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
 
   const clickTimerRef = useRef<number | null>(null)
   const locateHighlightTimerRef = useRef<number | null>(null)
+  const locatedScrolledIdRef = useRef<string | null>(null)
   const promptListRef = useRef<HTMLDivElement | null>(null)
   const [locatedPromptId, setLocatedPromptId] = useState<string | null>(null)
+  const promptCardHeightsRef = useRef<Map<string, number>>(new Map())
+  const [promptHeightVersion, setPromptHeightVersion] = useState(0)
+  const [promptListScrollTop, setPromptListScrollTop] = useState(0)
+  const [promptListViewportHeight, setPromptListViewportHeight] = useState(0)
+  const promptScrollRafRef = useRef<number | null>(null)
   const [promptActionMenu, setPromptActionMenu] = useState<{
     prompt: Prompt
     anchorEl: HTMLElement
@@ -1179,7 +1188,6 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const loadData = useCallback(() => {
     const allPrompts = manager.getPrompts()
     const allCategories = manager.getCategories()
-    setPrompts(allPrompts)
     setCategories(allCategories)
 
     // 分类有效性检查：如果当前选中的分类不再存在或变空，回退到「全部」（虚拟分类始终有效）
@@ -1250,6 +1258,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       setSelectedPlatforms([])
       setSearchQuery("")
       onPromptSelect?.(null)
+      locatedScrolledIdRef.current = null
       setLocatedPromptId(targetPrompt.id)
       return true
     },
@@ -1323,21 +1332,51 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     loadData()
   }, [loadData])
 
+  // 兼容 .gh-main-panel 含 contain: layout style / transform 时的外部点击关闭：
+  // 捕获阶段通过 composedPath() 判断点击是否落在面板菜单锚点之外，同时支持 Escape 归还焦点
   useEffect(() => {
-    if (!platformFilterOpen) return
+    if (!platformFilterOpen && !importExportMenuOpen) return
 
-    const handlePlatformFilterEscape = (event: KeyboardEvent) => {
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const path = typeof event.composedPath === "function" ? event.composedPath() : []
+      if (
+        importExportMenuOpen &&
+        importExportAnchorRef.current &&
+        !path.includes(importExportAnchorRef.current)
+      ) {
+        setImportExportMenuOpen(false)
+      }
+      if (
+        platformFilterOpen &&
+        platformFilterAnchorRef.current &&
+        !path.includes(platformFilterAnchorRef.current)
+      ) {
+        setPlatformFilterOpen(false)
+      }
+    }
+
+    const handleMenuEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return
 
       event.preventDefault()
       event.stopPropagation()
-      setPlatformFilterOpen(false)
-      platformFilterButtonRef.current?.focus()
+      if (platformFilterOpen) {
+        setPlatformFilterOpen(false)
+        platformFilterButtonRef.current?.focus()
+      }
+      if (importExportMenuOpen) {
+        setImportExportMenuOpen(false)
+        importExportButtonRef.current?.focus()
+      }
     }
 
-    document.addEventListener("keydown", handlePlatformFilterEscape, true)
-    return () => document.removeEventListener("keydown", handlePlatformFilterEscape, true)
-  }, [platformFilterOpen])
+    document.addEventListener("pointerdown", handleOutsidePointerDown, true)
+    document.addEventListener("keydown", handleMenuEscape, true)
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePointerDown, true)
+      document.removeEventListener("keydown", handleMenuEscape, true)
+    }
+  }, [importExportMenuOpen, platformFilterOpen])
 
   useEffect(() => {
     return () => {
@@ -1364,47 +1403,46 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
   }, [previewModal.show, previewModal.prompt])
 
-  const getFilteredPrompts = () => {
-    let filtered: Prompt[]
+  const filtered = useMemo(() => {
+    let result: Prompt[]
 
     // 最近使用筛选：显示有 lastUsedAt 的，按时间倒序
     if (selectedCategory === VIRTUAL_CATEGORY.RECENT) {
-      filtered = manager
-        .getPrompts()
+      result = prompts
         .filter((p) => p.lastUsedAt)
         .sort((a, b) => (b.lastUsedAt || 0) - (a.lastUsedAt || 0))
 
       // 搜索过滤
       if (searchQuery) {
         const lower = searchQuery.toLowerCase()
-        filtered = filtered.filter(
+        result = result.filter(
           (p) => p.title.toLowerCase().includes(lower) || p.content.toLowerCase().includes(lower),
         )
       }
     } else {
-      filtered = manager.filterPrompts(searchQuery, selectedCategory)
+      result = manager.filterPrompts(searchQuery, selectedCategory)
     }
 
     // 平台筛选：叠加在分类/搜索之上的正交维度
     if (selectedPlatforms.length > 0) {
-      filtered = filtered.filter((p) => matchesPromptPlatform(p, selectedPlatforms))
+      result = result.filter((p) => matchesPromptPlatform(p, selectedPlatforms))
     }
 
     if (selectedCategory === VIRTUAL_CATEGORY.RECENT) {
-      filtered = filtered.slice(0, 10)
+      result = result.slice(0, 10)
     }
 
-    // 置顶的提示词优先显示（最近使用模式下不重排）
+    // 置顶的提示词优先显示（最近使用模式下不重排；复制数组避免原地 sort 污染 store 快照）
     if (selectedCategory !== VIRTUAL_CATEGORY.RECENT) {
-      filtered = filtered.sort((a, b) => {
+      result = [...result].sort((a, b) => {
         if (a.pinned && !b.pinned) return -1
         if (!a.pinned && b.pinned) return 1
         return 0
       })
     }
 
-    return filtered
-  }
+    return result
+  }, [manager, prompts, searchQuery, selectedCategory, selectedPlatforms])
 
   // 显示确认对话框
   const showConfirm = (title: string, message: string, onConfirm: () => void) => {
@@ -2011,12 +2049,32 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         }
       }
 
-      await manager.updatePrompt(editingPrompt.id, {
+      const editedPromptId = editingPrompt.id
+      await manager.updatePrompt(editedPromptId, {
         title: editingPrompt.title,
         content: editingPrompt.content,
         category: newCategory,
         platforms: editingPrompt.platforms?.length ? editingPrompt.platforms : undefined,
       })
+      if (promptCardHeightsRef.current.has(editedPromptId)) {
+        promptCardHeightsRef.current.delete(editedPromptId)
+        window.requestAnimationFrame(() => {
+          const container = promptListRef.current
+          if (container) {
+            const cards = container.querySelectorAll<HTMLDivElement>(".prompt-item[data-prompt-id]")
+            for (const card of Array.from(cards)) {
+              if (card.dataset.promptId !== editedPromptId || card.dataset.offWindowDragged === "1")
+                continue
+              const measured = card.offsetHeight + 8
+              if (measured > 0) {
+                promptCardHeightsRef.current.set(editedPromptId, measured)
+              }
+              break
+            }
+          }
+          setPromptHeightVersion((v) => v + 1)
+        })
+      }
       showToast(t("promptUpdated"))
 
       // 切换到新分类
@@ -2153,7 +2211,185 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     )
   }
 
-  const filtered = getFilteredPrompts()
+  const PROMPT_VIRTUAL_THRESHOLD = 30
+  const PROMPT_ESTIMATED_CARD_HEIGHT = 96
+  const PROMPT_VIRTUAL_OVERSCAN = 6
+  const shouldVirtualizePrompts =
+    activeLibraryView === "prompts" && filtered.length >= PROMPT_VIRTUAL_THRESHOLD
+
+  useEffect(() => {
+    if (!shouldVirtualizePrompts) return
+    const container = promptListRef.current
+    if (!container) return
+
+    const syncViewport = () => {
+      setPromptListScrollTop(container.scrollTop)
+      setPromptListViewportHeight(container.clientHeight)
+    }
+
+    const handleScroll = () => {
+      if (promptScrollRafRef.current !== null) return
+      promptScrollRafRef.current = window.requestAnimationFrame(() => {
+        promptScrollRafRef.current = null
+        setPromptListScrollTop(container.scrollTop)
+      })
+    }
+
+    syncViewport()
+    container.addEventListener("scroll", handleScroll, { passive: true })
+
+    let lastWidth = container.clientWidth
+    let resizeObserver: ResizeObserver | null = null
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(() => {
+        setPromptListViewportHeight(container.clientHeight)
+        const nextWidth = container.clientWidth
+        if (nextWidth > 0 && nextWidth !== lastWidth) {
+          lastWidth = nextWidth
+          // 面板宽度变化（拖拽改宽或悬停展宽）可能改变 1↔2 行换行数：
+          // 清空离屏旧缓存并同步重测当前可见窗口内的已挂载卡片，避免给每卡单独建 ResizeObserver。
+          promptCardHeightsRef.current.clear()
+          const cards = container.querySelectorAll<HTMLDivElement>(".prompt-item[data-prompt-id]")
+          for (const card of Array.from(cards)) {
+            if (card.dataset.offWindowDragged === "1") continue
+            const id = card.dataset.promptId
+            const measured = card.offsetHeight + 8
+            if (id && measured > 0) {
+              promptCardHeightsRef.current.set(id, measured)
+            }
+          }
+          setPromptHeightVersion((v) => v + 1)
+        }
+      })
+      resizeObserver.observe(container)
+    }
+
+    return () => {
+      container.removeEventListener("scroll", handleScroll)
+      resizeObserver?.disconnect()
+      if (promptScrollRafRef.current !== null) {
+        window.cancelAnimationFrame(promptScrollRafRef.current)
+        promptScrollRafRef.current = null
+      }
+    }
+  }, [shouldVirtualizePrompts])
+
+  const promptVirtualOffsets = useMemo(() => {
+    void promptHeightVersion
+    const count = filtered.length
+    if (!shouldVirtualizePrompts || count === 0) {
+      return null as number[] | null
+    }
+
+    const heightsMap = promptCardHeightsRef.current
+    const offsets = new Array<number>(count + 1)
+    offsets[0] = 0
+    for (let i = 0; i < count; i += 1) {
+      const h = heightsMap.get(filtered[i].id) ?? PROMPT_ESTIMATED_CARD_HEIGHT
+      offsets[i + 1] = offsets[i] + h
+    }
+    return offsets
+  }, [filtered, shouldVirtualizePrompts, promptHeightVersion])
+
+  const promptVirtualWindow = useMemo(() => {
+    const count = filtered.length
+    const offsets = promptVirtualOffsets
+    if (!shouldVirtualizePrompts || count === 0 || !offsets) {
+      return {
+        startIndex: 0,
+        endIndex: count,
+        topSpacerHeight: 0,
+        bottomSpacerHeight: 0,
+        offsets: null as number[] | null,
+      }
+    }
+
+    const totalHeight = offsets[count]
+    const viewportHeight = promptListViewportHeight > 0 ? promptListViewportHeight : 560
+    const visibleTop = Math.max(0, promptListScrollTop)
+    const visibleBottom = visibleTop + viewportHeight
+
+    let lo = 0
+    let hi = count - 1
+    let firstVisible = 0
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1
+      if (offsets[mid + 1] > visibleTop) {
+        firstVisible = mid
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+
+    let lastVisible = firstVisible
+    while (lastVisible + 1 < count && offsets[lastVisible + 1] < visibleBottom) {
+      lastVisible += 1
+    }
+
+    const startIndex = Math.max(0, firstVisible - PROMPT_VIRTUAL_OVERSCAN)
+    const endIndex = Math.min(count, lastVisible + 1 + PROMPT_VIRTUAL_OVERSCAN)
+
+    return {
+      startIndex,
+      endIndex,
+      topSpacerHeight: offsets[startIndex],
+      bottomSpacerHeight: Math.max(0, totalHeight - offsets[endIndex]),
+      offsets,
+    }
+  }, [
+    filtered.length,
+    promptListScrollTop,
+    promptListViewportHeight,
+    promptVirtualOffsets,
+    shouldVirtualizePrompts,
+  ])
+
+  // 虚拟化滚动期间若正在拖拽某张卡片且滚出了可见窗口，仍在同一 keyed 列表中以脱流方式保留其 DOM 节点，
+  // 防止原生 HTML5 拖拽源卸载导致 dragend 丢失或拖拽会话中断。
+  const { renderedPrompts, offWindowDraggedId } = useMemo(() => {
+    if (!shouldVirtualizePrompts) {
+      return { renderedPrompts: filtered, offWindowDraggedId: null as string | null }
+    }
+    const slice = filtered.slice(promptVirtualWindow.startIndex, promptVirtualWindow.endIndex)
+    if (!draggedId) {
+      return { renderedPrompts: slice, offWindowDraggedId: null as string | null }
+    }
+    const draggedIndex = filtered.findIndex((p) => p.id === draggedId)
+    if (draggedIndex < 0) {
+      return { renderedPrompts: slice, offWindowDraggedId: null as string | null }
+    }
+    if (draggedIndex < promptVirtualWindow.startIndex) {
+      return {
+        renderedPrompts: [filtered[draggedIndex], ...slice],
+        offWindowDraggedId: draggedId,
+      }
+    }
+    if (draggedIndex >= promptVirtualWindow.endIndex) {
+      return {
+        renderedPrompts: [...slice, filtered[draggedIndex]],
+        offWindowDraggedId: draggedId,
+      }
+    }
+    return { renderedPrompts: slice, offWindowDraggedId: null as string | null }
+  }, [
+    draggedId,
+    filtered,
+    promptVirtualWindow.endIndex,
+    promptVirtualWindow.startIndex,
+    shouldVirtualizePrompts,
+  ])
+
+  const promptCardMeasureRef = useCallback((el: HTMLDivElement | null) => {
+    if (!el || el.dataset.offWindowDragged === "1") return
+    const id = el.dataset.promptId
+    if (!id) return
+    const measured = el.offsetHeight + 8
+    if (measured > 0 && promptCardHeightsRef.current.get(id) !== measured) {
+      promptCardHeightsRef.current.set(id, measured)
+      setPromptHeightVersion((v) => v + 1)
+    }
+  }, [])
   const isCurrentPlatformFilter =
     currentPlatform !== null &&
     selectedPlatforms.length === 1 &&
@@ -2298,6 +2534,11 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
 
   useEffect(() => {
     if (!locatedPromptId) {
+      locatedScrolledIdRef.current = null
+      return
+    }
+    // 同一 locatedPromptId 已经定位并启动高亮倒计时后，不再随用户手动滚动或列表重渲染拉回视图
+    if (locatedScrolledIdRef.current === locatedPromptId) {
       return
     }
 
@@ -2315,9 +2556,22 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       `.prompt-item[data-prompt-id="${escapedPromptId}"]`,
     )
     if (!target) {
+      if (shouldVirtualizePrompts && promptVirtualWindow.offsets) {
+        const locatedIndex = filtered.findIndex((prompt) => prompt.id === locatedPromptId)
+        if (locatedIndex >= 0) {
+          const estimatedTop = promptVirtualWindow.offsets[locatedIndex] ?? 0
+          const targetTop = Math.max(
+            0,
+            estimatedTop - Math.max(0, container.clientHeight - PROMPT_ESTIMATED_CARD_HEIGHT) / 2,
+          )
+          container.scrollTop = targetTop
+          setPromptListScrollTop(targetTop)
+        }
+      }
       return
     }
 
+    locatedScrolledIdRef.current = locatedPromptId
     target.scrollIntoView({ behavior: "smooth", block: "center" })
 
     if (locateHighlightTimerRef.current !== null) {
@@ -2325,10 +2579,18 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     }
 
     locateHighlightTimerRef.current = window.setTimeout(() => {
+      locatedScrolledIdRef.current = null
       setLocatedPromptId((current) => (current === locatedPromptId ? null : current))
       locateHighlightTimerRef.current = null
     }, 2200)
-  }, [activeLibraryView, locatedPromptId, prompts, searchQuery, selectedCategory])
+  }, [
+    activeLibraryView,
+    filtered,
+    locatedPromptId,
+    promptListScrollTop,
+    promptVirtualWindow.offsets,
+    shouldVirtualizePrompts,
+  ])
 
   const renderChainIcon = (iconSvg?: string) => {
     return (
@@ -2939,7 +3201,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
   const renderCategoryModal = () => {
     if (!isCategoryModalOpen) return null
 
-    return createPortal(
+    return createOphelPortal(
       <>
         <style>{CATEGORY_MODAL_PORTAL_STYLES}</style>
         <div
@@ -3143,7 +3405,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             )}
           </div>
           {activeLibraryView === "prompts" && (
-            <div className="gh-panel-menu-anchor">
+            <div ref={importExportAnchorRef} className="gh-panel-menu-anchor">
               <Tooltip
                 content={t("promptImport") + " / " + t("promptExport")}
                 disabled={importExportMenuOpen}>
@@ -3252,7 +3514,9 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
               borderLeft: "1px solid var(--gh-border, #e5e7eb)",
             }}>
             {/* 平台筛选（当前平台默认；自定义筛选显示角标计数） */}
-            <div style={{ position: "relative", display: "inline-flex" }}>
+            <div
+              ref={platformFilterAnchorRef}
+              style={{ position: "relative", display: "inline-flex" }}>
               <Tooltip content={platformFilterAccessibleLabel} disabled={platformFilterOpen}>
                 <button
                   type="button"
@@ -3480,192 +3744,219 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
             {t("promptsEmpty")}
           </div>
         ) : (
-          filtered.map((p) => {
-            const isSelected = selectedPromptId === p.id
-            const isLocated = locatedPromptId === p.id
-            const isHighlighted = isSelected || isLocated
-            const cardVariables = extractVariables(p.content)
+          <>
+            {shouldVirtualizePrompts && (
+              <div style={{ height: `${promptVirtualWindow.topSpacerHeight}px` }} aria-hidden />
+            )}
+            {renderedPrompts.map((p) => {
+              const isSelected = selectedPromptId === p.id
+              const isLocated = locatedPromptId === p.id
+              const isHighlighted = isSelected || isLocated
+              const isOffWindowDragged = offWindowDraggedId === p.id
+              const cardVariables = extractVariables(p.content)
 
-            return (
-              <div
-                key={p.id}
-                data-prompt-id={p.id}
-                className={`prompt-item ${isHighlighted ? "selected" : ""} ${isLocated ? "located" : ""} ${draggedId === p.id ? "dragging" : ""}`}
-                onClick={() => handlePromptClick(p)}
-                onDoubleClick={() => handlePromptDoubleClick(p)}
-                draggable={isPromptReorderingEnabled}
-                onDragStart={(e) => handleDragStart(e, p.id, e.currentTarget as HTMLDivElement)}
-                onDragOver={(e) => handleDragOver(e, p.id)}
-                onDragEnd={handleDragEnd}
-                onDrop={(e) => handleDrop(e, p.id)}
-                style={{
-                  background: isHighlighted
-                    ? "color-mix(in srgb, var(--gh-primary, #4285f4) 10%, var(--gh-card-bg, var(--gh-bg, #ffffff)))"
-                    : "var(--gh-card-bg, var(--gh-bg, #ffffff))",
-                  border: isHighlighted
-                    ? "1px solid var(--gh-primary, #4285f4)"
-                    : "1px solid var(--gh-border, #e5e7eb)",
-                  borderRadius: "8px",
-                  padding: "12px",
-                  marginBottom: "8px",
-                  cursor: "pointer",
-                  transition: "all 0.2s",
-                  position: "relative",
-                  userSelect: "none",
-                }}>
-                {/* 头部 */}
+              return (
                 <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "flex-start",
-                    marginBottom: "8px",
-                  }}>
+                  key={p.id}
+                  ref={shouldVirtualizePrompts ? promptCardMeasureRef : undefined}
+                  data-prompt-id={p.id}
+                  data-off-window-dragged={isOffWindowDragged ? "1" : undefined}
+                  className={`prompt-item ${isHighlighted ? "selected" : ""} ${isLocated ? "located" : ""} ${draggedId === p.id ? "dragging" : ""}`}
+                  onClick={() => handlePromptClick(p)}
+                  onDoubleClick={() => handlePromptDoubleClick(p)}
+                  draggable={isPromptReorderingEnabled}
+                  onDragStart={(e) => handleDragStart(e, p.id, e.currentTarget as HTMLDivElement)}
+                  onDragOver={(e) => handleDragOver(e, p.id)}
+                  onDragEnd={handleDragEnd}
+                  onDrop={(e) => handleDrop(e, p.id)}
+                  style={
+                    isOffWindowDragged
+                      ? {
+                          position: "fixed",
+                          left: "-99999px",
+                          top: 0,
+                          width: "1px",
+                          height: "1px",
+                          overflow: "hidden",
+                          opacity: 0,
+                          pointerEvents: "none",
+                          margin: 0,
+                          padding: 0,
+                          border: 0,
+                        }
+                      : {
+                          background: isHighlighted
+                            ? "color-mix(in srgb, var(--gh-primary, #4285f4) 10%, var(--gh-card-bg, var(--gh-bg, #ffffff)))"
+                            : "var(--gh-card-bg, var(--gh-bg, #ffffff))",
+                          border: isHighlighted
+                            ? "1px solid var(--gh-primary, #4285f4)"
+                            : "1px solid var(--gh-border, #e5e7eb)",
+                          borderRadius: "8px",
+                          padding: "12px",
+                          marginBottom: "8px",
+                          cursor: "pointer",
+                          transition: "background-color 0.15s ease, border-color 0.15s ease",
+                          position: "relative",
+                          userSelect: "none",
+                        }
+                  }>
+                  {/* 头部 */}
                   <div
                     style={{
-                      flex: 1,
                       display: "flex",
-                      alignItems: "center",
-                      minWidth: 0,
-                      overflow: "hidden",
-                      paddingRight: "8px",
+                      justifyContent: "space-between",
+                      alignItems: "flex-start",
+                      marginBottom: "8px",
                     }}>
-                    <span
+                    <div
                       style={{
-                        fontWeight: 600,
-                        fontSize: "14px",
-                        color: "var(--gh-text, #1f2937)",
+                        flex: 1,
+                        display: "flex",
+                        alignItems: "center",
                         minWidth: 0,
                         overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
+                        paddingRight: "8px",
                       }}>
-                      {p.title}
-                    </span>
-                    {cardVariables.length > 0 && (
-                      <Tooltip
-                        content={cardVariables.map((v) => `{{${v.raw}}}`).join(", ")}
-                        triggerStyle={{ flexShrink: 0, marginLeft: "6px" }}>
-                        <span className="gh-prompt-variable-badge">
-                          <VariableIcon size={11} />
-                          {cardVariables.length}
-                        </span>
-                      </Tooltip>
-                    )}
-                  </div>
-                  <div
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      flexShrink: 0,
-                    }}>
-                    <PromptPlatformSummary
-                      platforms={p.platforms}
-                      maxVisible={3}
-                      iconSize={14}
-                      currentPlatformId={currentPlatform?.id}
-                    />
-                    <span
+                      <span
+                        style={{
+                          fontWeight: 600,
+                          fontSize: "14px",
+                          color: "var(--gh-text, #1f2937)",
+                          minWidth: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}>
+                        {p.title}
+                      </span>
+                      {cardVariables.length > 0 && (
+                        <Tooltip
+                          content={cardVariables.map((v) => `{{${v.raw}}}`).join(", ")}
+                          triggerStyle={{ flexShrink: 0, marginLeft: "6px" }}>
+                          <span className="gh-prompt-variable-badge">
+                            <VariableIcon size={11} />
+                            {cardVariables.length}
+                          </span>
+                        </Tooltip>
+                      )}
+                    </div>
+                    <div
                       style={{
-                        fontSize: "12px",
-                        padding: "2px 7px",
-                        background: "var(--gh-bg-secondary, #f3f4f6)",
-                        borderRadius: "4px",
-                        color: "var(--gh-text-secondary, #6b7280)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
                         flexShrink: 0,
                       }}>
-                      {p.category || t("uncategorized")}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 内容预览 */}
-                <div
-                  style={{
-                    fontSize: "13px",
-                    color: "var(--gh-text-secondary, #6b7280)",
-                    lineHeight: 1.55,
-                    display: "-webkit-box",
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                  }}>
-                  {p.content}
-                </div>
-
-                {/* 悬浮操作按钮 */}
-                {(() => {
-                  const isPromptMenuOpen = promptActionMenu?.prompt.id === p.id
-                  return (
-                    <div
-                      className="prompt-item-actions"
-                      style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
-                      {/* ⭐ 置顶按钮 */}
-                      <Tooltip
-                        content={p.pinned ? t("promptUnpin") : t("promptPin")}
-                        disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => handleTogglePin(p.id, e)}
-                          className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
-                          <PinIcon size={16} filled={p.pinned} />
-                        </button>
-                      </Tooltip>
-                      {/* ⭐ 预览按钮 */}
-                      <Tooltip content={t("promptMarkdownPreview")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            e.preventDefault()
-                            setPreviewModal({ show: true, prompt: p })
-                          }}
-                          className="prompt-action-btn">
-                          <EyeIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("copy")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => handleCopy(p.content, e)}
-                          className="prompt-action-btn">
-                          <CopyIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("more")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            e.preventDefault()
-                            setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
-                          }}
-                          className="prompt-action-btn"
-                          aria-label={t("more")}>
-                          <MoreHorizontalIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("edit")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            e.preventDefault()
-                            openEditModal(p)
-                          }}
-                          className="prompt-action-btn">
-                          <EditIcon size={16} />
-                        </button>
-                      </Tooltip>
-                      <Tooltip content={t("delete")} disabled={isPromptMenuOpen}>
-                        <button
-                          onClick={(e) => handleDelete(p.id, e)}
-                          className="prompt-action-btn danger">
-                          <DeleteIcon size={16} />
-                        </button>
-                      </Tooltip>
+                      <PromptPlatformSummary
+                        platforms={p.platforms}
+                        maxVisible={3}
+                        iconSize={14}
+                        currentPlatformId={currentPlatform?.id}
+                      />
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          padding: "2px 7px",
+                          background: "var(--gh-bg-secondary, #f3f4f6)",
+                          borderRadius: "4px",
+                          color: "var(--gh-text-secondary, #6b7280)",
+                          flexShrink: 0,
+                        }}>
+                        {p.category || t("uncategorized")}
+                      </span>
                     </div>
-                  )
-                })()}
-              </div>
-            )
-          })
+                  </div>
+
+                  {/* 内容预览 */}
+                  <div
+                    style={{
+                      fontSize: "13px",
+                      color: "var(--gh-text-secondary, #6b7280)",
+                      lineHeight: 1.55,
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                    }}>
+                    {p.content}
+                  </div>
+
+                  {/* 悬浮操作按钮 */}
+                  {(() => {
+                    const isPromptMenuOpen = promptActionMenu?.prompt.id === p.id
+                    return (
+                      <div
+                        className="prompt-item-actions"
+                        style={{ position: "absolute", top: "8px", right: "8px", gap: "2px" }}>
+                        {/* ⭐ 置顶按钮 */}
+                        <Tooltip
+                          content={p.pinned ? t("promptUnpin") : t("promptPin")}
+                          disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => handleTogglePin(p.id, e)}
+                            className={`prompt-action-btn${p.pinned ? " active" : ""}`}>
+                            <PinIcon size={16} filled={p.pinned} />
+                          </button>
+                        </Tooltip>
+                        {/* ⭐ 预览按钮 */}
+                        <Tooltip content={t("promptMarkdownPreview")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.preventDefault()
+                              setPreviewModal({ show: true, prompt: p })
+                            }}
+                            className="prompt-action-btn">
+                            <EyeIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("copy")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => handleCopy(p.content, e)}
+                            className="prompt-action-btn">
+                            <CopyIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("more")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.preventDefault()
+                              setPromptActionMenu({ prompt: p, anchorEl: e.currentTarget })
+                            }}
+                            className="prompt-action-btn"
+                            aria-label={t("more")}>
+                            <MoreHorizontalIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("edit")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              e.preventDefault()
+                              openEditModal(p)
+                            }}
+                            className="prompt-action-btn">
+                            <EditIcon size={16} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={t("delete")} disabled={isPromptMenuOpen}>
+                          <button
+                            onClick={(e) => handleDelete(p.id, e)}
+                            className="prompt-action-btn danger">
+                            <DeleteIcon size={16} />
+                          </button>
+                        </Tooltip>
+                      </div>
+                    )
+                  })()}
+                </div>
+              )
+            })}
+            {shouldVirtualizePrompts && (
+              <div style={{ height: `${promptVirtualWindow.bottomSpacerHeight}px` }} aria-hidden />
+            )}
+          </>
         )}
       </div>
 
@@ -3795,7 +4086,7 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
       {/* 图标选择器弹窗 */}
       {showChainIconPicker &&
         chainEditorState.draft &&
-        createPortal(
+        createOphelPortal(
           <div
             className="prompt-modal gh-interactive"
             {...OPHEL_HOVER_WIDTH_RETAIN_LAYER_PROPS}

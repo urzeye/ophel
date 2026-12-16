@@ -70,7 +70,7 @@ interface SettingsModalProps {
   onPanelHoverWidthPreviewChange?: (isActive: boolean) => void
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({
+const SettingsModalComponent: React.FC<SettingsModalProps> = ({
   isOpen,
   onClose,
   adapter,
@@ -90,7 +90,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   )
   const [isMaximized, setIsMaximized] = useState(false)
   const { isCompact, pane: compactPane, showPage, showNav } = useSettingsCompactNav()
-  const { settings } = useSettingsStore()
+  const hasSettings = useSettingsStore((s) => Boolean(s.settings))
+  const language = useSettingsStore((s) => s.settings?.language)
   const isHydrated = useSettingsHydrated()
   const contentRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null) // 容器引用
@@ -103,10 +104,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // 初始化语言
   useEffect(() => {
-    if (isHydrated && settings?.language) {
-      setLanguage(settings.language)
+    if (isHydrated && language) {
+      setLanguage(language)
     }
-  }, [isHydrated, settings?.language])
+  }, [isHydrated, language])
 
   // 切换 Tab 时重置滚动条
   useEffect(() => {
@@ -356,7 +357,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // 渲染当前页面
   const renderPage = () => {
-    if (!settings || !isHydrated) {
+    if (!hasSettings || !isHydrated) {
       return <div style={{ padding: 40, textAlign: "center" }}>{t("loading")}</div>
     }
 
@@ -466,5 +467,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     </div>
   )
 }
+
+export const SettingsModal = React.memo(SettingsModalComponent)
 
 export default SettingsModal

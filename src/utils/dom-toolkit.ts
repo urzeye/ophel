@@ -422,8 +422,13 @@ interface ObserverEntry {
   refCount: number
 }
 
+const MERMAID_SANDBOX_ATTR = "data-ophel-mermaid-sandbox"
+const MERMAID_SANDBOX_SELECTOR = `[${MERMAID_SANDBOX_ATTR}="1"]`
+const MERMAID_RUNNER_ROOT_ATTR = "data-ophel-assistant-mermaid-runner"
+
 class SharedObserverManager {
   private observers = new Map<Node, ObserverEntry>()
+  private seenMermaidSandbox = false
 
   getSharedObserver(rootNode: Node) {
     if (!this.observers.has(rootNode)) {
@@ -434,16 +439,33 @@ class SharedObserverManager {
         // 1) 同批新增元素通过 seenNodes 去重，避免多条 MutationRecord 重复触发回调；
         // 2) 仅当 rootNode 已挂载到文档（rootNode.isConnected === true）时，剪枝已被同帧移除的
         //    瞬态游离节点（addedNode.isConnected === false）；
-        // 3) 对游离容器（rootNode.isConnected === false）或缺少 isConnected 的测试桩保持全量分发。
+        // 3) 对游离容器（rootNode.isConnected === false）或缺少 isConnected 的测试桩保持全量分发；
+        // 4) 忽略 Mermaid 离屏渲染沙箱及其子树内的临时 SVG 变更，避免唤醒业务 observer。
         const pruneDisconnectedNodes = rootNode.isConnected === true
+        const checkMermaidSandbox =
+          this.seenMermaidSandbox ||
+          Boolean(document.documentElement?.hasAttribute(MERMAID_RUNNER_ROOT_ATTR))
         const seenNodes = new Set<Node>()
         for (const mutation of mutations) {
+          if (mutation.target instanceof Element) {
+            if (mutation.target.hasAttribute(MERMAID_SANDBOX_ATTR)) {
+              this.seenMermaidSandbox = true
+              continue
+            }
+            if (checkMermaidSandbox && mutation.target.closest(MERMAID_SANDBOX_SELECTOR)) {
+              continue
+            }
+          }
           for (const addedNode of mutation.addedNodes) {
             if (
               addedNode.nodeType !== NODE_TYPES.ELEMENT ||
               (pruneDisconnectedNodes && addedNode.isConnected === false) ||
               seenNodes.has(addedNode)
             ) {
+              continue
+            }
+            if (addedNode instanceof Element && addedNode.hasAttribute(MERMAID_SANDBOX_ATTR)) {
+              this.seenMermaidSandbox = true
               continue
             }
             seenNodes.add(addedNode)

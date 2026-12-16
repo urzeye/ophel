@@ -12,7 +12,7 @@ import { useBookmarkStore } from "~stores/bookmarks-store"
 import { DOMToolkit } from "~utils/dom-toolkit"
 import { isIgnoredMutation } from "~utils/dom-mutations"
 import { createSVGElement } from "~utils/icons"
-import { EVENT_MONITOR_COMPLETE } from "~utils/messaging"
+import { EVENT_MONITOR_COMPLETE, EVENT_MONITOR_START } from "~utils/messaging"
 
 // 显示模式
 export type InlineBookmarkDisplayMode = "always" | "hover" | "hidden"
@@ -40,9 +40,9 @@ const GLOBAL_STYLE_ID = "gh-inline-bookmark-global-styles"
 const SCOPED_STYLE_ID = "gh-inline-bookmark-scoped-styles"
 
 const IDLE_INJECT_DELAY_MS = 120
-// AI 流式生成期间等待标题稳定再刷新星标，避免逐字吐出标题时高频全量抽大纲
-const GENERATING_DEBOUNCE_DELAY_MS = 450
-const GENERATING_MAX_WAIT_MS = 1200
+// AI 流式生成期间采用固定节流（配合 EVENT_MONITOR_COMPLETE 结束沿补扫），
+// 避免逐 token 重置定时器与重复扫描 mutation / 调用 isGenerating()
+const GENERATING_THROTTLE_DELAY_MS = 1200
 // SPA 路由切换后错峰探测新对话容器与异步渲染内容，与 OutlineManager 保持一致节奏
 const ROUTE_REFRESH_DELAYS = [80, 250, 600, 1200]
 
@@ -62,8 +62,6 @@ export class InlineBookmarkManager {
   private observedTarget: Element | null = null
   private injectDebounceTimer: ReturnType<typeof setTimeout> | null = null
   private routeRefreshTimers = new Set<ReturnType<typeof setTimeout>>()
-  private injectScheduledDuringGeneration = false
-  private lastInjectTimestamp = 0
   private injectedSignatures = new WeakMap<Element, string>()
   private iconPayloads = new WeakMap<HTMLElement, InlineBookmarkIconPayload>()
   private activeIcons = new Set<HTMLElement>()
@@ -328,12 +326,8 @@ export class InlineBookmarkManager {
     this.startDomObserver()
 
     const requestedAdapterScan = options.includeAdapterScan ?? true
-    // 仅在包含完整适配器扫描时刷新兜底时间戳，避免大纲局部订阅触发持续重置 1200ms 生成期上限
-    if (requestedAdapterScan) {
-      this.lastInjectTimestamp = Date.now()
-      if (this.adapter.supportsDynamicOutlineSources()) {
-        this.lastDynamicSourcesSignature = this.adapter.getOutlineSourcesSignature?.() ?? ""
-      }
+    if (requestedAdapterScan && this.adapter.supportsDynamicOutlineSources()) {
+      this.lastDynamicSourcesSignature = this.adapter.getOutlineSourcesSignature?.() ?? ""
     }
     const isLanding = this.adapter.isNewConversationLanding()
     // 切到新对话落地页时升格为全量对账，确保多源动态场景下所有旧星标均被清理
@@ -521,8 +515,8 @@ export class InlineBookmarkManager {
     }
 
     this.observer = new MutationObserver((mutations) => {
-      // 非生成态且已有待执行定时器时直接短路，避免等待期内对每批 mutation 重复执行 DOM 选择器扫描
-      if (this.injectDebounceTimer !== null && !this.injectScheduledDuringGeneration) {
+      // 已有待执行定时器时直接固定节流短路，流式期不再每 token 扫描 DOM 选择器或重置定时器
+      if (this.injectDebounceTimer !== null) {
         return
       }
       if (this.hasRelevantMutation(mutations)) {
@@ -552,7 +546,6 @@ export class InlineBookmarkManager {
       clearTimeout(this.injectDebounceTimer)
       this.injectDebounceTimer = null
     }
-    this.injectScheduledDuringGeneration = false
   }
 
   private handleUrlChange() {
@@ -566,7 +559,6 @@ export class InlineBookmarkManager {
       clearTimeout(this.injectDebounceTimer)
       this.injectDebounceTimer = null
     }
-    this.injectScheduledDuringGeneration = false
 
     const isOutlineActive = this.outlineManager.getIsActive?.() ?? false
     if (isOutlineActive) {
@@ -598,37 +590,14 @@ export class InlineBookmarkManager {
   }
 
   private scheduleInjectBookmarkIcons() {
-    if (this.displayMode === "hidden") return
+    if (this.displayMode === "hidden" || this.injectDebounceTimer !== null) return
 
     const isGenerating = this.adapter.isGenerating?.() ?? false
-    if (!isGenerating) {
-      if (this.injectDebounceTimer !== null && !this.injectScheduledDuringGeneration) return
-      if (this.injectDebounceTimer !== null) {
-        clearTimeout(this.injectDebounceTimer)
-      }
-      this.injectScheduledDuringGeneration = false
-      this.injectDebounceTimer = setTimeout(() => {
-        this.injectDebounceTimer = null
-        this.injectBookmarkIcons()
-      }, IDLE_INJECT_DELAY_MS)
-      return
-    }
-
-    // 生成中采用防抖等待标题文本稳定（~450ms），同时以 1200ms 上限兜底长流式响应
-    const elapsedSinceLastInject = Date.now() - this.lastInjectTimestamp
-    if (this.injectDebounceTimer !== null) {
-      if (elapsedSinceLastInject >= GENERATING_MAX_WAIT_MS) {
-        return
-      }
-      clearTimeout(this.injectDebounceTimer)
-    }
-
-    this.injectScheduledDuringGeneration = true
+    const delay = isGenerating ? GENERATING_THROTTLE_DELAY_MS : IDLE_INJECT_DELAY_MS
     this.injectDebounceTimer = setTimeout(() => {
       this.injectDebounceTimer = null
-      this.injectScheduledDuringGeneration = false
       this.injectBookmarkIcons()
-    }, GENERATING_DEBOUNCE_DELAY_MS)
+    }, delay)
   }
 
   private ensureSelectorCache() {
@@ -644,14 +613,23 @@ export class InlineBookmarkManager {
     // 与 TabManager 对齐：移除 event.source === window 检查（油猴沙箱中 source 可能不一致），
     // 统一校验 origin 防止跨域 iframe 干扰。
     if (event.origin !== window.location.origin) return
-    if (event.data?.type !== EVENT_MONITOR_COMPLETE) return
+    const type = event.data?.type
+    if (type === EVENT_MONITOR_START) {
+      this.adapter.invalidateGeneratingCache?.()
+      if (this.displayMode !== "hidden") {
+        // 同 URL 换 surface（如 ChatGPT 首页发起首轮对话）时立刻重绑至当前可见容器
+        this.startDomObserver()
+      }
+      return
+    }
+    if (type !== EVENT_MONITOR_COMPLETE) return
+    this.adapter.invalidateGeneratingCache?.()
     if (this.displayMode === "hidden") return
 
     if (this.injectDebounceTimer !== null) {
       clearTimeout(this.injectDebounceTimer)
       this.injectDebounceTimer = null
     }
-    this.injectScheduledDuringGeneration = false
     this.injectDebounceTimer = setTimeout(() => {
       this.injectDebounceTimer = null
       this.injectBookmarkIcons()

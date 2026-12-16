@@ -77,7 +77,7 @@ export const sendOrQueuePrompt = async ({
   const promptQueueEnabled =
     useSettingsStore.getState().settings.features?.prompts?.promptQueue ?? false
 
-  if (adapter?.isGenerating() && promptQueueEnabled) {
+  if (promptQueueEnabled && adapter?.isGenerating({ bypassCache: true })) {
     useQueueStore.getState().enqueue(contentWithMarker, buildQueueMetadata(context))
     return { status: "queued", count: 1 }
   }

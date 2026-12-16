@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 import type { ReactNode } from "react"
 
 import {
@@ -196,6 +196,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
           triggerOriginRef.current = null
           return
         }
+        const container = resolveTooltipPortalContainer(currentTrigger)
+        if (container) {
+          ensureGlobalTooltipStyles(container)
+          setPortalContainer((prev) => (prev === container ? prev : container))
+        }
         claimActiveTooltip(activeTokenRef.current)
         isVisibleRef.current = true
         setPosition(null)
@@ -284,13 +289,15 @@ export const Tooltip: React.FC<TooltipProps> = ({
     )
   }, [dismissImmediately, placement])
 
-  useEffect(() => {
-    if (triggerRef.current) {
-      const container = resolveTooltipPortalContainer(triggerRef.current)
-      setPortalContainer(container)
+  // 延迟到首次真正展示时才解析 Portal 容器并注入样式，消除每个 Tooltip 挂载时的二次渲染
+  useLayoutEffect(() => {
+    if (!isVisible || !hasContent || portalContainer || !triggerRef.current) return
+    const container = resolveTooltipPortalContainer(triggerRef.current)
+    if (container) {
       ensureGlobalTooltipStyles(container)
+      setPortalContainer(container)
     }
-  }, [])
+  }, [hasContent, isVisible, portalContainer])
 
   const isTooltipRendered = isVisible && hasContent && Boolean(portalContainer)
 
@@ -422,7 +429,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
       {children}
       {isTooltipRendered &&
         portalContainer &&
-        createPortal(
+        createOphelPortal(
           <div
             ref={tooltipRef}
             id={tooltipId}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useShallow } from "zustand/react/shallow"
 
 import type { SiteAdapter } from "~adapters/base"
 import {
@@ -29,7 +30,7 @@ import type { OutlineManager } from "~core/outline-manager"
 import type { PromptManager } from "~core/prompt-manager"
 import type { ThemeTransitionOrigin } from "~core/theme-manager"
 import { useDraggable } from "~hooks/useDraggable"
-import { useOutlineNavigation } from "~hooks/useOutlineNavigation"
+import { useHasOutlineAnchor, useOutlineNavigationContext } from "~hooks/useOutlineNavigation"
 import { useSupportedAiPlatforms } from "~hooks/useSupportedAiPlatforms"
 import { useSettingsStore } from "~stores/settings-store"
 import {
@@ -40,6 +41,7 @@ import {
 } from "~utils/dom-toolkit"
 import { loadHistoryUntil } from "~utils/history-loader"
 import { t } from "~utils/i18n"
+import type { OutlineNavigationAction } from "~utils/outline-navigation"
 import { getScrollInfo, smartScrollTo, smartScrollToBottom } from "~utils/scroll-helper"
 import { DEFAULT_SETTINGS, getSiteTheme, type Prompt } from "~utils/storage"
 import { showToast } from "~utils/toast"
@@ -139,7 +141,87 @@ const HEADER_PRESS_HINT_MOVE_TOLERANCE = 6
 const clampPanelWidth = (value: number) =>
   Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(value)))
 
-export const MainPanel: React.FC<MainPanelProps> = ({
+interface PanelAnchorButtonProps {
+  outlineManager?: OutlineManager | null
+  adapter?: SiteAdapter | null
+  isSourceNavigation: boolean
+  canNavigate: boolean
+  navigateSource: (action: OutlineNavigationAction) => Promise<boolean>
+  onNavigate?: () => void
+}
+
+/**
+ * 独立 Footer 锚点叶子组件：仅订阅 boolean 态 hasAnchor 与局部点击回弹动画，
+ * 避免大纲跳转更新 anchorPosition 数值时触发整个 MainPanel 及激活标签重渲染。
+ */
+const PanelAnchorButton: React.FC<PanelAnchorButtonProps> = React.memo(
+  ({ outlineManager, adapter, isSourceNavigation, canNavigate, navigateSource, onNavigate }) => {
+    const hasAnchor = useHasOutlineAnchor(outlineManager)
+    // 订阅语言变更，避免 React.memo 阻断切换界面语言后的 Tooltip 文案更新
+    const language = useSettingsStore((s) => s.settings?.language)
+    void language
+    // 使用递增 id 而非 boolean，确保快速连续点击时每次都能重播动画
+    const [anchorTapId, setAnchorTapId] = useState(0)
+
+    // prefers-reduced-motion 下 animation 为 none，不会触发 animationend；用 timeout 充当兜底重置
+    useEffect(() => {
+      if (anchorTapId === 0) return
+      const timer = setTimeout(() => setAnchorTapId(0), 400)
+      return () => clearTimeout(timer)
+    }, [anchorTapId])
+
+    const handleAnchorClick = useCallback(async () => {
+      if (isSourceNavigation) {
+        if (await navigateSource("anchor")) setAnchorTapId((id) => id + 1)
+        onNavigate?.()
+        return
+      }
+      await withAnchorOp(async () => {
+        const savedAnchor = anchorStore.get()
+        if (savedAnchor === null) return
+
+        // 触发按钮弹性动画
+        setAnchorTapId((id) => id + 1)
+
+        // 获取当前位置
+        const scrollInfo = await getScrollInfo(adapter || null)
+        const currentPos = scrollInfo.scrollTop
+
+        // 跳转到锚点
+        await smartScrollTo(adapter || null, savedAnchor)
+
+        // 交换位置
+        anchorStore.set(currentPos)
+      })
+      onNavigate?.()
+    }, [adapter, isSourceNavigation, navigateSource, onNavigate])
+
+    return (
+      <Tooltip
+        content={hasAnchor ? t("jumpToAnchor") : t("noAnchor")}
+        placement="top"
+        triggerStyle={{ flex: "0 0 32px" }}>
+        <button
+          type="button"
+          className="gh-interactive scroll-nav-btn anchor-btn gh-panel-footer-anchor"
+          onClick={handleAnchorClick}
+          disabled={!hasAnchor || !canNavigate}>
+          {/* 动画目标：独立于按钮的 inline transform，key 变化强制重新挂载以重播动画 */}
+          <span
+            key={anchorTapId}
+            className={`anchor-tap-wrapper${anchorTapId > 0 ? " is-tapping" : ""}`}
+            onAnimationEnd={() => setAnchorTapId(0)}>
+            <div className="gh-panel-footer-anchor-icon">
+              <AnchorIcon size={14} />
+            </div>
+          </span>
+        </button>
+      </Tooltip>
+    )
+  },
+)
+
+const MainPanelComponent: React.FC<MainPanelProps> = ({
   onClose,
   isOpen,
   isDrawer = false,
@@ -176,11 +258,66 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     }
   }, [])
 
-  const { settings, updateNestedSetting } = useSettingsStore()
-  const currentSettings = settings || DEFAULT_SETTINGS
-  const tabOrder = currentSettings.features?.order || DEFAULT_SETTINGS.features.order
   const siteId = adapter?.getSiteId() || "_default"
   const siteSettingsKey = adapter?.getSiteSettingsKey() || "_default"
+  const updateNestedSetting = useSettingsStore((s) => s.updateNestedSetting)
+  const {
+    hasSettings,
+    language: _language,
+    tabOrderKey,
+    promptsEnabled,
+    conversationsEnabled,
+    outlineEnabled,
+    panelMode,
+    edgeSnapThreshold,
+    resizeOnHover,
+    defaultPositionSetting,
+    defaultEdgeDistanceSetting,
+    edgeTriggerModeSetting,
+    panelWidthSetting,
+    hoverWidthSetting,
+    panelHeightSetting,
+    openInNewTab,
+    currentCustomStyleCss,
+  } = useSettingsStore(
+    useShallow((state) => {
+      const s = state.settings || DEFAULT_SETTINGS
+      const siteTheme = getSiteTheme(s, siteSettingsKey)
+      const resolvedMode = themeMode || (siteTheme.mode === "dark" ? "dark" : "light")
+      const styleId =
+        resolvedMode === "light"
+          ? siteTheme.lightStyleId || "google-gradient"
+          : siteTheme.darkStyleId || "classic-dark"
+      const customStyle = Array.isArray(s.theme?.customStyles)
+        ? s.theme.customStyles.find((style) => style.id === styleId)
+        : null
+
+      return {
+        hasSettings: Boolean(state.settings),
+        language: s.language,
+        tabOrderKey: (s.features?.order || DEFAULT_SETTINGS.features.order).join(","),
+        promptsEnabled: s.features?.prompts?.enabled ?? true,
+        conversationsEnabled: s.features?.conversations?.enabled ?? true,
+        outlineEnabled: s.features?.outline?.enabled ?? true,
+        panelMode: s.panel?.panelMode,
+        edgeSnapThreshold: s.panel?.edgeSnapThreshold ?? 30,
+        resizeOnHover: s.panel?.resizeOnHover ?? false,
+        defaultPositionSetting: s.panel?.defaultPosition,
+        defaultEdgeDistanceSetting: s.panel?.defaultEdgeDistance,
+        edgeTriggerModeSetting: s.panel?.edgeTriggerMode,
+        panelWidthSetting: s.panel?.width,
+        hoverWidthSetting: s.panel?.hoverWidth,
+        panelHeightSetting: s.panel?.height,
+        openInNewTab: Boolean(s.tab?.openInNewTab),
+        currentCustomStyleCss: customStyle?.css ?? null,
+      }
+    }),
+  )
+  void _language
+  const tabOrder = useMemo(
+    () => (tabOrderKey ? tabOrderKey.split(",") : DEFAULT_SETTINGS.features.order),
+    [tabOrderKey],
+  )
   const featureCapabilitiesSignature = getFeatureCapabilitiesSignature(
     adapter?.getFeatureCapabilities() ?? [],
   )
@@ -193,11 +330,22 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     () =>
       getVisiblePanelTabIds(
         tabOrder,
-        currentSettings.features,
+        {
+          prompts: { enabled: promptsEnabled },
+          conversations: { enabled: conversationsEnabled },
+          outline: { enabled: outlineEnabled },
+        },
         featureCapabilities,
         enforceFeatureCapabilities,
       ),
-    [currentSettings.features, enforceFeatureCapabilities, featureCapabilities, tabOrder],
+    [
+      conversationsEnabled,
+      enforceFeatureCapabilities,
+      featureCapabilities,
+      outlineEnabled,
+      promptsEnabled,
+      tabOrder,
+    ],
   )
   const canOpenNewTab = !enforceFeatureCapabilities || featureCapabilities.has("new-chat")
   const canShowOutlineUserQueries =
@@ -225,17 +373,8 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     },
     [defaultPromptPlatformFilter, siteId],
   )
-  const siteTheme = getSiteTheme(currentSettings, siteSettingsKey)
-  const resolvedThemeMode = themeMode || (siteTheme.mode === "dark" ? "dark" : "light")
-  const currentThemeStyleId =
-    resolvedThemeMode === "light"
-      ? siteTheme.lightStyleId || "google-gradient"
-      : siteTheme.darkStyleId || "classic-dark"
   // 面板顶栏采用 macOS 同调微染表面，品牌色彩集中体现在左侧星芒徽标上
   const panelSparkleColor = "brand"
-  const currentCustomStyle = Array.isArray(currentSettings.theme?.customStyles)
-    ? currentSettings.theme.customStyles.find((style) => style.id === currentThemeStyleId)
-    : null
   const [isPanelHovered, setIsPanelHovered] = useState(false)
   const [isPanelFocusWithin, setIsPanelFocusWithin] = useState(false)
   const [isHoverWidthRetained, setIsHoverWidthRetained] = useState(false)
@@ -264,9 +403,9 @@ export const MainPanel: React.FC<MainPanelProps> = ({
   // 拖拽功能（高性能版本：直接 DOM 操作，不触发 React 渲染）；抽屉形态固定贴边，不可拖动
   const { panelRef, headerRef } = useDraggable({
     disabled: isDrawer,
-    edgeSnapHide: !isLauncherPeeking && currentSettings.panel?.panelMode === "edge-snap",
+    edgeSnapHide: !isLauncherPeeking && panelMode === "edge-snap",
     edgeSnapState: isLauncherPeeking ? null : edgeSnapState, // 传递当前吸附状态
-    snapThreshold: currentSettings.panel?.edgeSnapThreshold ?? 30,
+    snapThreshold: edgeSnapThreshold,
     onEdgeSnap,
     onUnsnap,
   })
@@ -409,7 +548,25 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     releaseHoverWidthForExternalLayer()
   }, [hoverWidthReleaseToken, releaseHoverWidthForExternalLayer])
 
+  const isEdgeSnapMode = (panelMode ?? "floating") === "edge-snap"
+  const supportsHoverResize =
+    typeof window !== "undefined" && window.matchMedia?.(HOVER_WIDTH_POINTER_QUERY).matches
+  const isHoverResizeSettingEnabled = resizeOnHover && supportsHoverResize
+  const canResizeOnHover = isHoverResizeSettingEnabled && !isLauncherPeeking && !isEdgeSnapMode
+
   useEffect(() => {
+    if (canResizeOnHover) return
+    clearHoverWidthReleaseTimer()
+    hoverWidthActivityRef.current.isHovered = false
+    hoverWidthActivityRef.current.isFocused = false
+    setIsPanelHovered(false)
+    setIsPanelFocusWithin(false)
+    setIsHoverWidthRetained(false)
+  }, [canResizeOnHover, clearHoverWidthReleaseTimer])
+
+  useEffect(() => {
+    if (!isHoverResizeSettingEnabled) return
+
     const handlePointerPosition = (event: PointerEvent) => {
       updatePanelPointerPosition(event)
     }
@@ -421,10 +578,10 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       window.removeEventListener("pointermove", handlePointerPosition, true)
       window.removeEventListener("pointerdown", handlePointerPosition, true)
     }
-  }, [updatePanelPointerPosition])
+  }, [isHoverResizeSettingEnabled, updatePanelPointerPosition])
 
   useEffect(() => {
-    if (!isHoverWidthRetained || isPanelResizing) {
+    if (!canResizeOnHover || !isHoverWidthRetained || isPanelResizing) {
       return
     }
 
@@ -451,6 +608,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
 
     return () => observer.disconnect()
   }, [
+    canResizeOnHover,
     getPanelInteractionRoots,
     hasOpenHoverWidthRetainLayer,
     isHoverWidthRetained,
@@ -462,14 +620,14 @@ export const MainPanel: React.FC<MainPanelProps> = ({
   // 模式切换时重置面板 DOM 位置
   // useDraggable 通过直接 DOM 操作设置了 left/top/right/transform，React 无法感知这些变化，
   // 所以需要在模式切换时手动重置
-  const prevPanelModeRef = useRef(currentSettings.panel?.panelMode)
+  const prevPanelModeRef = useRef(panelMode)
   // 保存面板可见位置，用于 edge peek 固定到悬浮时保留垂直位置
   const savedPeekingRectRef = useRef<DOMRect | null>(null)
   // (Generic tips have moved to MagicCodex)
   const pointerEventsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // 使用 useLayoutEffect 保证在浏览器绘制前完成定位，避免模式切换时闪烁
   useLayoutEffect(() => {
-    const currentMode = currentSettings.panel?.panelMode
+    const currentMode = panelMode
     const prevMode = prevPanelModeRef.current
     prevPanelModeRef.current = currentMode
 
@@ -512,7 +670,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
 
       if (isVisible) {
         // 面板可见（peeking 展开）：按吸附侧贴边固定，避免 hover 宽度回收后留下边缘间距
-        const snappedSide = edgeSnapState ?? currentSettings.panel?.defaultPosition ?? "right"
+        const snappedSide = edgeSnapState ?? defaultPositionSetting ?? "right"
         panel.style.top = `${fixRect.top}px`
         panel.style.transform = "none"
         if (snappedSide === "left") {
@@ -524,8 +682,8 @@ export const MainPanel: React.FC<MainPanelProps> = ({
         }
       } else {
         // 面板不可见（吸附收缩态）：使用默认边距贴边展开，保留垂直位置（兜底）
-        const pos = currentSettings.panel?.defaultPosition ?? "right"
-        const edgeDist = currentSettings.panel?.defaultEdgeDistance ?? 0
+        const pos = defaultPositionSetting ?? "right"
+        const edgeDist = defaultEdgeDistanceSetting ?? 0
         const currentTop = fixRect ? fixRect.top : null
 
         if (currentTop !== null && currentTop >= 0 && currentTop < window.innerHeight) {
@@ -545,7 +703,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       }
     } else if (prevMode === "floating" && currentMode === "edge-snap") {
       // 悬浮 → 吸附：先添加 CSS 吸附类，确保 !important 定位在清除 inline style 前生效
-      const pos = currentSettings.panel?.defaultPosition ?? "right"
+      const pos = defaultPositionSetting ?? "right"
       panel.classList.add(`edge-snapped-${pos}`)
       panel.setAttribute("data-edge-snap-transitioning", "true")
       panel.style.top = "50%"
@@ -571,9 +729,9 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       panel.style.pointerEvents = ""
     }
   }, [
-    currentSettings.panel?.panelMode,
-    currentSettings.panel?.defaultEdgeDistance,
-    currentSettings.panel?.defaultPosition,
+    panelMode,
+    defaultEdgeDistanceSetting,
+    defaultPositionSetting,
     edgeSnapState,
     isHoverWidthModeSwitchSuppressed,
     isHoverWidthRetained,
@@ -581,15 +739,15 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     prepareEdgeSnapToFloatingSwitch,
   ])
 
-  const prevEdgeDistanceRef = useRef(currentSettings.panel?.defaultEdgeDistance)
-  const prevPositionRef = useRef(currentSettings.panel?.defaultPosition)
+  const prevEdgeDistanceRef = useRef(defaultEdgeDistanceSetting)
+  const prevPositionRef = useRef(defaultPositionSetting)
 
   useLayoutEffect(() => {
-    const currentDist = currentSettings.panel?.defaultEdgeDistance
+    const currentDist = defaultEdgeDistanceSetting
     const prevDist = prevEdgeDistanceRef.current
     prevEdgeDistanceRef.current = currentDist
 
-    const currentPos = currentSettings.panel?.defaultPosition
+    const currentPos = defaultPositionSetting
     const prevPos = prevPositionRef.current
     prevPositionRef.current = currentPos
 
@@ -597,11 +755,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     const isPosChanged = currentPos !== prevPos
 
     // 只有当默认边距或默认位置发生变化，且处于悬浮模式时，才重置 DOM 样式进行实时预览
-    if (
-      (isDistChanged || isPosChanged) &&
-      panelRef.current &&
-      currentSettings.panel?.panelMode === "floating"
-    ) {
+    if ((isDistChanged || isPosChanged) && panelRef.current && panelMode === "floating") {
       const panel = panelRef.current
       const pos = currentPos ?? "right"
       const dist = currentDist ?? 0
@@ -616,32 +770,17 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       panel.style.top = "50%"
       panel.style.transform = "translateY(-50%)"
     }
-  }, [
-    currentSettings.panel?.defaultEdgeDistance,
-    currentSettings.panel?.defaultPosition,
-    currentSettings.panel?.panelMode,
-    panelRef,
-  ])
+  }, [defaultEdgeDistanceSetting, defaultPositionSetting, panelMode, panelRef])
 
   // 计算默认位置样式
-  const defaultPosition = currentSettings.panel?.defaultPosition ?? "right"
-  const defaultEdgeDistance = currentSettings.panel?.defaultEdgeDistance ?? 40
-  const isEdgeSnapMode = (currentSettings.panel?.panelMode ?? "floating") === "edge-snap"
+  const defaultPosition = defaultPositionSetting ?? "right"
+  const defaultEdgeDistance = defaultEdgeDistanceSetting ?? 40
   const isEdgeTriggerHidden =
-    (currentSettings.panel?.edgeTriggerMode ?? DEFAULT_SETTINGS.panel.edgeTriggerMode) === "hidden"
-  const supportsHoverResize =
-    typeof window !== "undefined" && window.matchMedia?.(HOVER_WIDTH_POINTER_QUERY).matches
+    (edgeTriggerModeSetting ?? DEFAULT_SETTINGS.panel.edgeTriggerMode) === "hidden"
   const basePanelWidth = clampPanelWidth(
-    draftPanelWidth ?? currentSettings.panel?.width ?? PANEL_DEFAULT_WIDTH,
+    draftPanelWidth ?? panelWidthSetting ?? PANEL_DEFAULT_WIDTH,
   )
-  const hoverPanelWidth = clampPanelWidth(
-    currentSettings.panel?.hoverWidth ?? PANEL_DEFAULT_HOVER_WIDTH,
-  )
-  const canResizeOnHover =
-    (currentSettings.panel?.resizeOnHover ?? false) &&
-    supportsHoverResize &&
-    !isLauncherPeeking &&
-    !isEdgeSnapMode
+  const hoverPanelWidth = clampPanelWidth(hoverWidthSetting ?? PANEL_DEFAULT_HOVER_WIDTH)
   const isHoverWidthActive =
     canResizeOnHover &&
     (isHoverWidthSettingsPreviewActive ||
@@ -652,7 +791,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     isPanelResizing || !isHoverWidthActive
       ? basePanelWidth
       : Math.max(basePanelWidth, hoverPanelWidth)
-  const panelHeightVh = currentSettings.panel?.height ?? 85
+  const panelHeightVh = panelHeightSetting ?? 85
   const resizeHandleSide: "left" | "right" =
     (edgeSnapState ?? defaultPosition) === "left" ? "right" : "left"
   const previousPanelWidthRef = useRef(panelWidth)
@@ -829,20 +968,14 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       const target = e.target
       if (target instanceof Element && target.closest(".gh-panel-controls")) return
 
-      const current = currentSettings.panel?.panelMode ?? "floating"
+      const current = panelMode ?? "floating"
       if (current === "edge-snap" && panelRef.current) {
         savedPeekingRectRef.current = panelRef.current.getBoundingClientRect()
         prepareEdgeSnapToFloatingSwitch()
       }
       updateNestedSetting("panel", "panelMode", current === "edge-snap" ? "floating" : "edge-snap")
     },
-    [
-      currentSettings.panel?.panelMode,
-      isDrawer,
-      panelRef,
-      prepareEdgeSnapToFloatingSwitch,
-      updateNestedSetting,
-    ],
+    [panelMode, isDrawer, panelRef, prepareEdgeSnapToFloatingSwitch, updateNestedSetting],
   )
 
   useEffect(() => {
@@ -862,11 +995,11 @@ export const MainPanel: React.FC<MainPanelProps> = ({
 
   // settings 加载完成后，设置为用户设置的首个 tab
   useEffect(() => {
-    if (settings && !isInitialized) {
+    if (hasSettings && !isInitialized) {
       setActiveTab(visibleTabs[0] ?? "")
       setIsInitialized(true)
     }
-  }, [settings, isInitialized, visibleTabs])
+  }, [hasSettings, isInitialized, visibleTabs])
 
   // 当设置或能力变化时，如果当前 activeTab 不可见，则切换到首个可见 tab
   useEffect(() => {
@@ -942,22 +1075,12 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     return () => document.removeEventListener("keydown", handleKeyDown, true)
   }, [getPanelInteractionRoots, isDrawer, isOpen, onClose])
 
-  // === 锚点状态（使用全局存储） ===
+  // === 大纲导航上下文（不订阅 anchorPosition，锚点状态由 PanelAnchorButton 独立订阅） ===
   const {
-    anchorPosition,
     isSourceNavigation,
     canNavigate,
     navigate: navigateSource,
-  } = useOutlineNavigation(outlineManager)
-  const hasAnchor = anchorPosition !== null
-  // 使用递增 id 而非 boolean，确保快速连续点击时每次都能重播动画
-  const [anchorTapId, setAnchorTapId] = useState(0)
-  // prefers-reduced-motion 下 animation 为 none，不会触发 animationend；用 timeout 充当兜底重置
-  useEffect(() => {
-    if (anchorTapId === 0) return
-    const timer = setTimeout(() => setAnchorTapId(0), 400)
-    return () => clearTimeout(timer)
-  }, [anchorTapId])
+  } = useOutlineNavigationContext(outlineManager)
 
   // === 加载状态（遮罩） ===
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
@@ -1060,31 +1183,6 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     })
   }, [adapter, isSourceNavigation, navigateSource])
 
-  // 跳转到锚点（实现位置交换，支持来回跳转）
-  const goToAnchor = useCallback(async () => {
-    if (isSourceNavigation) {
-      if (await navigateSource("anchor")) setAnchorTapId((id) => id + 1)
-      return
-    }
-    await withAnchorOp(async () => {
-      const savedAnchor = anchorStore.get()
-      if (savedAnchor === null) return
-
-      // 触发按钮弹性动画
-      setAnchorTapId((id) => id + 1)
-
-      // 获取当前位置
-      const scrollInfo = await getScrollInfo(adapter || null)
-      const currentPos = scrollInfo.scrollTop
-
-      // 跳转到锚点
-      await smartScrollTo(adapter || null, savedAnchor)
-
-      // 交换位置
-      anchorStore.set(currentPos)
-    })
-  }, [adapter, isSourceNavigation, navigateSource])
-
   // 记录锚点位置（每次跳转大纲时调用）
   const saveAnchor = useCallback(async () => {
     if (isSourceNavigation) {
@@ -1106,37 +1204,61 @@ export const MainPanel: React.FC<MainPanelProps> = ({
 
   const handlePanelPointerDownCapture = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!isHoverResizeSettingEnabled) return
       updatePanelPointerPosition(event)
       lastPanelPointerDownAtRef.current = performance.now()
     },
-    [updatePanelPointerPosition],
+    [isHoverResizeSettingEnabled, updatePanelPointerPosition],
   )
 
   const handlePanelPointerEnter = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      updatePanelPointerPosition(event)
-      clearHoverWidthReleaseTimer()
-      setPanelHoveredState(true)
-      setIsHoverWidthRetained(true)
+      if (isHoverResizeSettingEnabled) {
+        updatePanelPointerPosition(event)
+      }
+      if (canResizeOnHover) {
+        clearHoverWidthReleaseTimer()
+        setPanelHoveredState(true)
+        setIsHoverWidthRetained(true)
+      }
       onMouseEnter?.(event)
     },
-    [clearHoverWidthReleaseTimer, onMouseEnter, setPanelHoveredState, updatePanelPointerPosition],
+    [
+      canResizeOnHover,
+      clearHoverWidthReleaseTimer,
+      isHoverResizeSettingEnabled,
+      onMouseEnter,
+      setPanelHoveredState,
+      updatePanelPointerPosition,
+    ],
   )
 
   const handlePanelPointerLeave = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      updatePanelPointerPosition(event)
-      setIsHoverWidthModeSwitchSuppressed(false)
-      setIsHoverWidthResizeSuppressed(false)
-      setPanelHoveredState(false)
-      scheduleHoverWidthRelease()
+      if (isHoverResizeSettingEnabled) {
+        updatePanelPointerPosition(event)
+      }
+      if (canResizeOnHover) {
+        setIsHoverWidthModeSwitchSuppressed(false)
+        setIsHoverWidthResizeSuppressed(false)
+        setPanelHoveredState(false)
+        scheduleHoverWidthRelease()
+      }
       onMouseLeave?.(event)
     },
-    [onMouseLeave, scheduleHoverWidthRelease, setPanelHoveredState, updatePanelPointerPosition],
+    [
+      canResizeOnHover,
+      isHoverResizeSettingEnabled,
+      onMouseLeave,
+      scheduleHoverWidthRelease,
+      setPanelHoveredState,
+      updatePanelPointerPosition,
+    ],
   )
 
   const handlePanelFocus = useCallback(
     (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!canResizeOnHover) return
       const target = event.target
       const isPointerFocus = performance.now() - lastPanelPointerDownAtRef.current < 600
       if (isPointerFocus || !(target instanceof HTMLElement) || !target.matches(":focus-visible")) {
@@ -1147,11 +1269,12 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       setPanelFocusWithinState(true)
       setIsHoverWidthRetained(true)
     },
-    [clearHoverWidthReleaseTimer, setPanelFocusWithinState],
+    [canResizeOnHover, clearHoverWidthReleaseTimer, setPanelFocusWithinState],
   )
 
   const handlePanelBlur = useCallback(
     (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!canResizeOnHover) return
       const relatedTarget = event.relatedTarget
       if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
         return
@@ -1160,7 +1283,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       setPanelFocusWithinState(false)
       scheduleHoverWidthRelease()
     },
-    [scheduleHoverWidthRelease, setPanelFocusWithinState],
+    [canResizeOnHover, scheduleHoverWidthRelease, setPanelFocusWithinState],
   )
 
   const handleResizePointerDown = useCallback(
@@ -1449,7 +1572,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
         data-panel-narrow={panelWidth < 280 ? "true" : undefined}
         style={panelStyle}>
         {/* 自定义 CSS 注入：根据当前站点的样式 ID 查找自定义样式 */}
-        {currentCustomStyle ? <style>{currentCustomStyle.css}</style> : null}
+        {currentCustomStyleCss ? <style>{currentCustomStyleCss}</style> : null}
 
         {!isDrawer && !isLauncherPeeking && !isEdgeSnapMode && (
           <button
@@ -1505,19 +1628,15 @@ export const MainPanel: React.FC<MainPanelProps> = ({
             {!isDrawer && (
               <Tooltip
                 content={
-                  (currentSettings.panel?.panelMode ?? "floating") === "edge-snap"
-                    ? t("pinPanel")
-                    : t("snapToEdge")
+                  (panelMode ?? "floating") === "edge-snap" ? t("pinPanel") : t("snapToEdge")
                 }>
                 <button
                   type="button"
                   aria-label={
-                    (currentSettings.panel?.panelMode ?? "floating") === "edge-snap"
-                      ? t("pinPanel")
-                      : t("snapToEdge")
+                    (panelMode ?? "floating") === "edge-snap" ? t("pinPanel") : t("snapToEdge")
                   }
                   onClick={() => {
-                    const current = currentSettings.panel?.panelMode ?? "floating"
+                    const current = panelMode ?? "floating"
                     // 从吸附切换到悬浮时，保存当前可见位置用于保留垂直位置
                     if (current === "edge-snap" && panelRef.current) {
                       savedPeekingRectRef.current = panelRef.current.getBoundingClientRect()
@@ -1530,7 +1649,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
                     )
                   }}
                   className="gh-header-icon-btn">
-                  {(currentSettings.panel?.panelMode ?? "floating") === "edge-snap" ? (
+                  {(panelMode ?? "floating") === "edge-snap" ? (
                     <FloatingModeIcon size={14} />
                   ) : (
                     <SnapToEdgeIcon size={14} />
@@ -1556,7 +1675,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
             )}
 
             {/* 新标签页按钮 - 受 openInNewTab 设置控制 */}
-            {currentSettings.tab?.openInNewTab && canOpenNewTab && (
+            {openInNewTab && canOpenNewTab && (
               <Tooltip content={t("newTabTooltip")}>
                 <button
                   type="button"
@@ -1721,26 +1840,14 @@ export const MainPanel: React.FC<MainPanelProps> = ({
           </Tooltip>
 
           {/* 锚点按钮（返回之前位置，双向跳转） */}
-          <Tooltip
-            content={hasAnchor ? t("jumpToAnchor") : t("noAnchor")}
-            placement="top"
-            triggerStyle={{ flex: "0 0 32px" }}>
-            <button
-              type="button"
-              className="gh-interactive scroll-nav-btn anchor-btn gh-panel-footer-anchor"
-              onClick={runPageJump(goToAnchor)}
-              disabled={!hasAnchor || !canNavigate}>
-              {/* 动画目标：独立于按钮的 inline transform，key 变化强制重新挂载以重播动画 */}
-              <span
-                key={anchorTapId}
-                className={`anchor-tap-wrapper${anchorTapId > 0 ? " is-tapping" : ""}`}
-                onAnimationEnd={() => setAnchorTapId(0)}>
-                <div className="gh-panel-footer-anchor-icon">
-                  <AnchorIcon size={14} />
-                </div>
-              </span>
-            </button>
-          </Tooltip>
+          <PanelAnchorButton
+            outlineManager={outlineManager}
+            adapter={adapter}
+            isSourceNavigation={isSourceNavigation}
+            canNavigate={canNavigate}
+            navigateSource={navigateSource}
+            onNavigate={onNavigate}
+          />
 
           {/* 底部按钮 */}
           <Tooltip
@@ -1762,3 +1869,5 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     </>
   )
 }
+
+export const MainPanel = React.memo(MainPanelComponent)

@@ -7,7 +7,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { createOphelPortal } from "~utils/portal"
 
 import type { SiteAdapter } from "~adapters/base"
 import {
@@ -554,7 +554,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     const hasQueuedItems = currentState.items.some(
       (item) => item.status === "pending" || item.status === "sending" || item.status === "failed",
     )
-    const generatingNow = adapter.isGenerating()
+    const generatingNow = adapter.isGenerating({ bypassCache: true })
     setIsGenerating(generatingNow)
 
     if (generatingNow || hasQueuedItems || dispatcher.isBusy() || currentState.isPaused) {
@@ -627,7 +627,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
 
   const handleForceSend = useCallback(
     async (item: QueueItem) => {
-      const generatingNow = adapter.isGenerating()
+      const generatingNow = adapter.isGenerating({ bypassCache: true })
       setIsGenerating(generatingNow)
       await dispatcher.forceSendItem(item.id, submitShortcut)
       setIsGenerating(adapter.isGenerating())
@@ -889,7 +889,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
     const capsuleLabel =
       activeCount > 0 ? t("queueInQueue", { count: String(activeCount) }) : t("queueQuickAsk")
 
-    return createPortal(
+    return createOphelPortal(
       <Tooltip
         content={shortcutText || t("queueQuickAsk")}
         placement="top"
@@ -921,7 +921,7 @@ export const QueueOverlay: React.FC<QueueOverlayProps> = ({ adapter, dispatcher 
   // 展开态：面板
   return (
     <>
-      {createPortal(
+      {createOphelPortal(
         <div className="gh-queue-panel gh-interactive" style={panelStyle} ref={panelRef}>
           {/* 头部 */}
           <div className="gh-queue-header">

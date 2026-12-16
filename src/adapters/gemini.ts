@@ -81,6 +81,7 @@ import {
   type ConversationObserverConfig,
   type ExportConfig,
   type ExportLifecycleContext,
+  type GeneratingCheckOptions,
   type MarkdownFixerConfig,
   type ModelSwitcherConfig,
   type NetworkMonitorConfig,
@@ -828,6 +829,30 @@ interface GeminiOutlineWordCountCacheEntry {
   count: number
 }
 
+const GEMINI_DEFAULT_DEEP_RESEARCH_PANEL_SELECTOR =
+  GEMINI_CONFIG.sitePrivateSelectors.deepResearchPanel
+const GEMINI_DEFAULT_CANVAS_PANEL_SELECTOR = [
+  GEMINI_CONFIG.sitePrivateSelectors.canvasCodePanel,
+  GEMINI_CONFIG.sitePrivateSelectors.canvasDocumentPanel,
+].join(", ")
+const GEMINI_PANEL_DISCOVERY_THROTTLE_MS = 200
+const GEMINI_TEXT_BLOCK_TAGS = new Set([
+  "div",
+  "p",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "pre",
+  "blockquote",
+  "tr",
+  "section",
+  "article",
+])
+
 export class GeminiAdapter extends SiteAdapter {
   protected config: GeminiSiteConfig = GEMINI_CONFIG
   private editorOperationId = 0
@@ -840,6 +865,11 @@ export class GeminiAdapter extends SiteAdapter {
   private canvasPanelWatchStop: (() => void) | null = null
   private canvasPanelObservers = new WeakMap<Element, () => void>()
   private canvasPanelTooltipBindings = new WeakMap<HTMLElement, DomTooltipBinding>()
+  private panelActionsObserver: MutationObserver | null = null
+  private panelActionsScanTimer: number | null = null
+  private panelActionsScanPending = false
+  private deepResearchPanelDiscoveryEnabled = false
+  private canvasPanelDiscoveryEnabled = false
   private exportOpenedCanvasPanels = new Set<HTMLElement>()
   private outlineWordCountCache = new WeakMap<Element, GeminiOutlineWordCountCacheEntry>()
   private deepResearchDocumentContentIds = new WeakMap<Element, string>()
@@ -901,23 +931,136 @@ export class GeminiAdapter extends SiteAdapter {
     return this.cachedAccountEmail
   }
 
+  private ensureGeminiPanelDiscoveryObserver(): void {
+    if (this.panelActionsObserver) return
+    const root = document.body || document.documentElement
+    if (!root) return
+
+    // 使用共享节流观察器 + O(1) 实时 HTMLCollection 检查，避免流式输出期间
+    // 每插入一个 DOM 节点就通过 SharedObserverManager 对整棵子树执行含 :has() 的 matches/querySelectorAll。
+    this.panelActionsObserver = new MutationObserver(() => {
+      this.scheduleGeminiPanelScan()
+    })
+    this.panelActionsObserver.observe(root, { childList: true, subtree: true })
+  }
+
+  private maybeStopGeminiPanelDiscoveryObserver(): void {
+    if (this.deepResearchPanelDiscoveryEnabled || this.canvasPanelDiscoveryEnabled) return
+    this.panelActionsObserver?.disconnect()
+    this.panelActionsObserver = null
+    if (this.panelActionsScanTimer !== null) {
+      window.clearTimeout(this.panelActionsScanTimer)
+      this.panelActionsScanTimer = null
+    }
+    this.panelActionsScanPending = false
+  }
+
+  private scheduleGeminiPanelScan(): void {
+    if (this.panelActionsScanTimer !== null) {
+      this.panelActionsScanPending = true
+      return
+    }
+    this.panelActionsScanTimer = window.setTimeout(() => {
+      this.panelActionsScanTimer = null
+      this.scanGeminiPanels()
+      if (this.panelActionsScanPending) {
+        this.panelActionsScanPending = false
+        this.scheduleGeminiPanelScan()
+      }
+    }, GEMINI_PANEL_DISCOVERY_THROTTLE_MS)
+  }
+
+  private scanGeminiPanels(): void {
+    if (this.deepResearchPanelDiscoveryEnabled) {
+      this.scanDeepResearchPanels()
+    }
+    if (this.canvasPanelDiscoveryEnabled) {
+      this.scanGeminiCanvasPanels()
+    }
+  }
+
+  private scanDeepResearchPanels(): void {
+    const selector = this.config.sitePrivateSelectors.deepResearchPanel
+    if (selector === GEMINI_DEFAULT_DEEP_RESEARCH_PANEL_SELECTOR) {
+      const candidates = document.getElementsByTagName("deep-research-immersive-panel")
+      if (candidates.length === 0) return
+      for (let i = 0; i < candidates.length; i++) {
+        const panel = candidates[i]
+        if (!this.deepResearchPanelObservers.has(panel) && panel.matches(selector)) {
+          this.watchDeepResearchPanel(panel)
+        }
+      }
+      return
+    }
+
+    document.querySelectorAll(selector).forEach((panel) => {
+      if (!this.deepResearchPanelObservers.has(panel)) {
+        this.watchDeepResearchPanel(panel)
+      }
+    })
+  }
+
+  private scanGeminiCanvasPanels(): void {
+    const selector = this.getGeminiCanvasPanelSelector()
+    if (selector === GEMINI_DEFAULT_CANVAS_PANEL_SELECTOR) {
+      const inlinePreviews = document.getElementsByTagName("inline-preview")
+      const inlineContainers = document.getElementsByClassName("inline-preview-container")
+      const codePanels = document.getElementsByTagName("code-immersive-panel")
+      const extendedPanels = document.getElementsByTagName("extended-response-panel")
+      if (
+        inlinePreviews.length === 0 &&
+        inlineContainers.length === 0 &&
+        codePanels.length === 0 &&
+        extendedPanels.length === 0
+      ) {
+        return
+      }
+
+      const collections = [inlinePreviews, inlineContainers, codePanels, extendedPanels]
+      for (const collection of collections) {
+        for (let i = 0; i < collection.length; i++) {
+          const panel = collection[i]
+          if (!this.canvasPanelObservers.has(panel) && panel.matches(selector)) {
+            this.watchGeminiCanvasPanel(panel)
+          }
+        }
+      }
+      return
+    }
+
+    document.querySelectorAll(selector).forEach((panel) => {
+      if (!this.canvasPanelObservers.has(panel)) {
+        this.watchGeminiCanvasPanel(panel)
+      }
+    })
+  }
+
   private startDeepResearchPanelActions(): void {
     if (this.deepResearchPanelWatchStop) return
 
     this.injectGeminiPanelMarkdownActionStyles()
-    this.deepResearchPanelWatchStop = DOMToolkit.each(
-      this.config.sitePrivateSelectors.deepResearchPanel,
-      (panel) => this.watchDeepResearchPanel(panel),
-    )
+    this.deepResearchPanelDiscoveryEnabled = true
+    this.ensureGeminiPanelDiscoveryObserver()
+    this.scanDeepResearchPanels()
+    this.deepResearchPanelWatchStop = () => {
+      this.deepResearchPanelDiscoveryEnabled = false
+      this.deepResearchPanelWatchStop = null
+      this.maybeStopGeminiPanelDiscoveryObserver()
+    }
   }
 
   private startGeminiCanvasPanelActions(): void {
     if (this.canvasPanelWatchStop) return
 
     this.injectGeminiPanelMarkdownActionStyles()
-    this.canvasPanelWatchStop = DOMToolkit.each(this.getGeminiCanvasPanelSelector(), (panel) =>
-      this.watchGeminiCanvasPanel(panel),
-    )
+    this.canvasPanelDiscoveryEnabled = true
+    this.ensureGeminiPanelDiscoveryObserver()
+    this.scanGeminiCanvasPanels()
+    this.canvasPanelWatchStop = () => {
+      this.canvasPanelDiscoveryEnabled = false
+      this.canvasPanelWatchStop = null
+      this.maybeStopGeminiPanelDiscoveryObserver()
+    }
   }
 
   private watchDeepResearchPanel(panel: Element): void {
@@ -2503,8 +2646,9 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   findSubmitButton(editor: HTMLElement | null): HTMLElement | null {
-    // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回
-    if (this.isGenerating()) return null
+    // 生成期间发送槽位会切换为停止按钮，绝不能把停止按钮当成发送按钮返回；
+    // 发送前做权威实时探测，避免短时缓存造成停止后瞬间拒发。
+    if (this.isGenerating({ bypassCache: true })) return null
 
     const scopes: ParentNode[] = []
     for (const candidateScope of [
@@ -2879,7 +3023,7 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   /**
-   * 清理用户提问元素，移除辅助可访问性节点。
+   * 清理用户提问元素，移除辅助可访问性节点（仅供导出提取附件等需要完整 DOM 子树时使用）。
    */
   private sanitizeUserQueryElement(element: Element): Element {
     const clone = element.cloneNode(true) as Element
@@ -2888,11 +3032,101 @@ export class GeminiAdapter extends SiteAdapter {
     return clone
   }
 
+  /**
+   * 使用 TreeWalker 直接拼接文本并跳过辅助隐藏节点（如 .cdk-visually-hidden），
+   * 语义与 extractTextWithLineBreaks(sanitizeUserQueryElement(el)) 完全等价，
+   * 但彻底消除流式期大纲/书签高频刷新时对全部历史 <user-query> 的 cloneNode(true) 深克隆。
+   */
+  private extractTextWithLineBreaksExcludingHidden(root: Element, hiddenSelector: string): string {
+    if (hiddenSelector && root.closest(hiddenSelector)) {
+      return ""
+    }
+
+    const result: string[] = []
+    const blockStack: Element[] = []
+    const ownerDoc = root.ownerDocument || document
+    const walker = ownerDoc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          const el = node as Element
+          if (hiddenSelector && el.matches(hiddenSelector)) {
+            return NodeFilter.FILTER_REJECT
+          }
+          const tag = el.tagName.toLowerCase()
+          if (tag === "br" || GEMINI_TEXT_BLOCK_TAGS.has(tag)) {
+            return NodeFilter.FILTER_ACCEPT
+          }
+          return NodeFilter.FILTER_SKIP
+        }
+        return NodeFilter.FILTER_ACCEPT
+      },
+    })
+
+    let current = walker.nextNode()
+    while (current) {
+      while (blockStack.length > 0 && !blockStack[blockStack.length - 1].contains(current)) {
+        blockStack.pop()
+        if (result.length > 0 && !result[result.length - 1].endsWith("\n")) {
+          result.push("\n")
+        }
+      }
+
+      if (current.nodeType === Node.TEXT_NODE) {
+        const text = current.textContent || ""
+        if (text) {
+          result.push(text)
+        }
+      } else if (current.nodeType === Node.ELEMENT_NODE) {
+        const el = current as Element
+        const tag = el.tagName.toLowerCase()
+        if (tag === "br") {
+          result.push("\n")
+        } else {
+          blockStack.push(el)
+        }
+      }
+
+      current = walker.nextNode()
+    }
+
+    return result
+      .join("")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim()
+  }
+
+  private extractPlainTextExcludingHidden(root: Element, hiddenSelector: string): string {
+    if (!hiddenSelector || !root.querySelector(hiddenSelector)) {
+      return root.textContent || ""
+    }
+
+    const parts: string[] = []
+    const ownerDoc = root.ownerDocument || document
+    const walker = ownerDoc.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return (node as Element).matches(hiddenSelector)
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_SKIP
+        }
+        return NodeFilter.FILTER_ACCEPT
+      },
+    })
+
+    let current = walker.nextNode()
+    while (current) {
+      const text = current.textContent || ""
+      if (text) parts.push(text)
+      current = walker.nextNode()
+    }
+    return parts.join("")
+  }
+
   extractUserQueryText(element: Element): string {
-    const sanitized = this.sanitizeUserQueryElement(element)
-    const queryText = sanitized.querySelector(this.config.sitePrivateSelectors.userQueryText)
-    const target = queryText || sanitized
-    return this.extractTextWithLineBreaks(target)
+    const hiddenSelector = this.config.sitePrivateSelectors.visuallyHidden
+    const queryText = element.querySelector(this.config.sitePrivateSelectors.userQueryText)
+    const target = queryText || element
+    return this.extractTextWithLineBreaksExcludingHidden(target, hiddenSelector)
   }
 
   /**
@@ -2900,20 +3134,26 @@ export class GeminiAdapter extends SiteAdapter {
    * Gemini 标准版：将按行拆分的 .query-text-line 合并为完整 Markdown
    */
   extractUserQueryMarkdown(element: Element): string {
-    const sanitized = this.sanitizeUserQueryElement(element)
-    const lines = sanitized.querySelectorAll(this.config.sitePrivateSelectors.userQueryLine)
+    const hiddenSelector = this.config.sitePrivateSelectors.visuallyHidden
+    const rawLines = Array.from(
+      element.querySelectorAll(this.config.sitePrivateSelectors.userQueryLine),
+    )
+    const lines = hiddenSelector
+      ? rawLines.filter((line) => !line.closest(hiddenSelector))
+      : rawLines
     if (lines.length === 0) {
       // 回退：使用 extractUserQueryText
-      return this.extractUserQueryText(sanitized)
+      return this.extractUserQueryText(element)
     }
 
-    const textLines = Array.from(lines).map((line) => {
+    const textLines = lines.map((line) => {
+      const lineText = this.extractPlainTextExcludingHidden(line, hiddenSelector)
       // 空行（只有 <br>）
-      if (line.querySelector("br") && line.textContent?.trim() === "") {
+      if (line.querySelector("br") && lineText.trim() === "") {
         return ""
       }
       // 只去行尾空格，保留行首空格（代码缩进）
-      return line.textContent?.trimEnd() ?? ""
+      return lineText.trimEnd()
     })
 
     // Gemini 会在每行 textContent 前统一加若干个前导空格作为包装，
@@ -6398,18 +6638,23 @@ export class GeminiAdapter extends SiteAdapter {
 
   // ==================== 生成状态检测 ====================
 
-  isGenerating(): boolean {
-    return this.config.generating.existsSelectors.some((selector) => {
-      let matches: NodeListOf<Element>
-      try {
-        matches = document.querySelectorAll(selector)
-      } catch {
-        return false
+  isGenerating(options?: GeneratingCheckOptions): boolean {
+    return this.checkGeneratingWithCache(() => {
+      for (const selector of this.config.generating.existsSelectors) {
+        let matches: NodeListOf<Element>
+        try {
+          matches = document.querySelectorAll(selector)
+        } catch {
+          continue
+        }
+        for (const element of Array.from(matches)) {
+          if (element instanceof HTMLElement && this.isGeminiControlVisible(element)) {
+            return { active: true, element, selector }
+          }
+        }
       }
-      return Array.from(matches).some(
-        (element) => element instanceof HTMLElement && this.isGeminiControlVisible(element),
-      )
-    })
+      return { active: false }
+    }, options)
   }
 
   getStopButtonSelectors(): string[] {

@@ -506,7 +506,7 @@ Ophel Atlas 项目级设计规范。此文档服务于现有浏览器扩展与�
 - 预览、卡片、按钮等若使用主题背景，优先支持纯色与渐变两种情况。
 - 若组件读取主题变量，应兼容 `--gh-bg-image`、`--gh-header-bg`、`--gh-selected-gradient` 这类复合值。
 - 自定义样式能力不能被新规范削弱。
-- portal 到宿主页 body 的弹窗（`DialogOverlay` 等）不在 Shadow DOM 里，拿不到 `theme-variables.css` 的默认值，只能读 `ThemeManager` 写在 `<html>` 上的预置变量；读派生变量时要写完整回退链，如 `var(--gh-primary-text, var(--gh-primary, #4285f4))`。
+- portal 到宿主页 body 的弹窗（`DialogOverlay` 等）不在 Shadow DOM 里，拿不到 `theme-variables.css` 的默认值，必须通过 `createOphelPortal`（`src/utils/portal.ts`，ESLint 强制约束）挂载以自动写入 `data-ophel-portal="true"`，从而命中 `ThemeManager` 的 `#gh-portal-theme-vars` 变量作用域；直接挂到宿主页的非 React 浮层应调用 `markOphelPortalElement`；读派生变量时仍需写完整回退链，如 `var(--gh-primary-text, var(--gh-primary, #4285f4))`。
 
 ### Shadow DOM 与样式注入
 

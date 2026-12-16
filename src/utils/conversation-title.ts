@@ -40,12 +40,16 @@ export function normalizeConversationTitle(value: string | null | undefined): st
 
 export function rememberManagedTabTitle(title: string): void {
   if (typeof document === "undefined") return
-  document.documentElement?.setAttribute(MANAGED_TAB_TITLE_ATTR, title)
+  const root = document.documentElement
+  if (!root || root.getAttribute(MANAGED_TAB_TITLE_ATTR) === title) return
+  root.setAttribute(MANAGED_TAB_TITLE_ATTR, title)
 }
 
 export function forgetManagedTabTitle(): void {
   if (typeof document === "undefined") return
-  document.documentElement?.removeAttribute(MANAGED_TAB_TITLE_ATTR)
+  const root = document.documentElement
+  if (!root || !root.hasAttribute(MANAGED_TAB_TITLE_ATTR)) return
+  root.removeAttribute(MANAGED_TAB_TITLE_ATTR)
 }
 
 export function getRememberedManagedTabTitle(): string | null {
@@ -55,12 +59,16 @@ export function getRememberedManagedTabTitle(): string | null {
 
 export function rememberStaleManagedTabTitle(title: string): void {
   if (typeof document === "undefined") return
-  document.documentElement?.setAttribute(STALE_MANAGED_TAB_TITLE_ATTR, title)
+  const root = document.documentElement
+  if (!root || root.getAttribute(STALE_MANAGED_TAB_TITLE_ATTR) === title) return
+  root.setAttribute(STALE_MANAGED_TAB_TITLE_ATTR, title)
 }
 
 export function forgetStaleManagedTabTitle(): void {
   if (typeof document === "undefined") return
-  document.documentElement?.removeAttribute(STALE_MANAGED_TAB_TITLE_ATTR)
+  const root = document.documentElement
+  if (!root || !root.hasAttribute(STALE_MANAGED_TAB_TITLE_ATTR)) return
+  root.removeAttribute(STALE_MANAGED_TAB_TITLE_ATTR)
 }
 
 export function getRememberedStaleManagedTabTitle(): string | null {
