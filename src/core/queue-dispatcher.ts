@@ -478,14 +478,14 @@ export class QueueDispatcher {
     const startedAt = Date.now()
     let lastActivityAt = startedAt
     let lastSignature = this.getConversationActivitySignature()
-    let sawGenerating = this.adapter.isGenerating()
+    let sawGenerating = this.adapter.isGenerating({ bypassCache: true })
 
     while (!signal.aborted && Date.now() - startedAt < this.POST_SUBMIT_MAX_WAIT_MS) {
       await new Promise((resolve) => setTimeout(resolve, 500))
       if (signal.aborted) return
 
       const now = Date.now()
-      const isGenerating = this.adapter.isGenerating()
+      const isGenerating = this.adapter.isGenerating({ bypassCache: true })
       if (isGenerating) {
         sawGenerating = true
         lastActivityAt = now

@@ -644,7 +644,9 @@ export class InlineBookmarkManager {
     // 与 TabManager 对齐：移除 event.source === window 检查（油猴沙箱中 source 可能不一致），
     // 统一校验 origin 防止跨域 iframe 干扰。
     if (event.origin !== window.location.origin) return
-    if (event.data?.type !== EVENT_MONITOR_COMPLETE) return
+    const type = event.data?.type
+    if (type !== EVENT_MONITOR_COMPLETE) return
+    this.adapter.invalidateGeneratingCache?.()
     if (this.displayMode === "hidden") return
 
     if (this.injectDebounceTimer !== null) {

@@ -50,6 +50,7 @@ import {
   type ExportCollectionReport,
   type ExportConfig,
   type ExportLifecycleContext,
+  type GeneratingCheckOptions,
   type MarkdownFixerConfig,
   type ModelSwitcherConfig,
   type NetworkMonitorConfig,
@@ -6756,8 +6757,12 @@ export class ChatGPTAdapter extends SiteAdapter {
 
   // ==================== 生成状态检测 ====================
 
-  isGenerating(): boolean {
-    return this.findVisibleElementBySelectors([...this.config.generating.existsSelectors]) !== null
+  isGenerating(options?: GeneratingCheckOptions): boolean {
+    return this.checkGeneratingWithCache(
+      () =>
+        this.findVisibleElementBySelectors([...this.config.generating.existsSelectors]) !== null,
+      options,
+    )
   }
 
   getStopButtonSelectors(): string[] {

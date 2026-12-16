@@ -525,10 +525,12 @@ export class OutlineManager {
     }
 
     if (type === EVENT_MONITOR_START) {
+      this.siteAdapter.invalidateGeneratingCache?.()
       if (this.settings.autoUpdate) {
         this.startAutoUpdate()
       }
     } else if (type === EVENT_MONITOR_COMPLETE) {
+      this.siteAdapter.invalidateGeneratingCache?.()
       this.stopAutoUpdate()
       // Final refresh：后台或面板折叠时延后到恢复可见时重建
       this.scheduleRefreshOrDefer({ markDirtyWhenDeferred: true })

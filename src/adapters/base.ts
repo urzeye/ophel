@@ -185,6 +185,11 @@ export interface FormulaCopySource {
   isBlock?: boolean
 }
 
+export interface GeneratingCheckOptions {
+  /** 跳过短时 TTL 缓存与 networkGenerationActive 短路，直接探测真实 DOM 生成态 */
+  bypassCache?: boolean
+}
+
 export interface TableCopyTarget {
   container: HTMLElement
   getRows: () => HTMLTableRowElement[]
@@ -476,6 +481,8 @@ export abstract class SiteAdapter {
    */
   protected config?: BuiltinSiteConfig
   private networkGenerationActive = false
+  private generatingCache: { value: boolean; expiresAt: number } | null = null
+  protected readonly generatingCacheTtlMs = 220
 
   // ==================== 必须实现的方法 ====================
 
@@ -787,11 +794,46 @@ export abstract class SiteAdapter {
 
   /** 由网络监控状态机同步当前已确认的生成状态。 */
   setNetworkGenerationState(active: boolean): void {
-    this.networkGenerationActive = active
+    if (this.networkGenerationActive !== active) {
+      this.networkGenerationActive = active
+      this.invalidateGeneratingCache()
+    }
+  }
+
+  /** 立即清除 isGenerating() 短时缓存（在网络开始/完成沿或停止按钮移除时消除延迟） */
+  invalidateGeneratingCache(): void {
+    this.generatingCache = null
+  }
+
+  /**
+   * 双向短时 TTL 缓存包装（true / false 均缓存约 220ms），
+   * 非旁路路径优先复用已由 TabManager 确认的 networkGenerationActive，避免流式期高频 DOM 回流。
+   */
+  protected checkGeneratingWithCache(
+    probe: () => boolean,
+    options?: GeneratingCheckOptions,
+  ): boolean {
+    const bypassCache = options?.bypassCache === true
+    if (!bypassCache) {
+      if (this.networkGenerationActive) {
+        return true
+      }
+      const now = performance.now()
+      if (this.generatingCache && now < this.generatingCache.expiresAt) {
+        return this.generatingCache.value
+      }
+    }
+
+    const result = probe()
+    this.generatingCache = {
+      value: result,
+      expiresAt: performance.now() + this.generatingCacheTtlMs,
+    }
+    return result
   }
 
   /** 检测 AI 是否正在生成响应 */
-  isGenerating(): boolean {
+  isGenerating(_options?: GeneratingCheckOptions): boolean {
     return this.networkGenerationActive
   }
 

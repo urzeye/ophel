@@ -665,6 +665,7 @@ export class TabManager {
 
   private beginNetworkGeneration(payload?: MonitorEventPayload) {
     this.stopNotificationPlayback()
+    this.adapter.invalidateGeneratingCache?.()
 
     if (payload?.domCompletionRequired) {
       this.beginDomCompletionDrivenGeneration()
@@ -709,7 +710,7 @@ export class TabManager {
     const confirmIfGenerating = () => {
       if (!this.currentNetworkGenerationPending) return
 
-      if (this.adapter.isGenerating?.() ?? false) {
+      if (this.adapter.isGenerating?.({ bypassCache: true }) ?? false) {
         this.confirmCurrentNetworkGeneration()
       }
     }
@@ -739,7 +740,7 @@ export class TabManager {
     const poll = () => {
       if (!this.currentGenerationUsesDomCompletion) return
 
-      const isGenerating = this.adapter.isGenerating?.() ?? false
+      const isGenerating = this.adapter.isGenerating?.({ bypassCache: true }) ?? false
       if (!this.currentDomCompletionObservedStart) {
         if (isGenerating) {
           this.currentDomCompletionObservedStart = true
@@ -855,7 +856,7 @@ export class TabManager {
     // 用户切换回页面时，检查 DOM 状态
     // 如果正在生成但 DOM 显示已完成，说明用户看到了完成状态
     if (this.aiState === "generating" && !isAway) {
-      if (this.adapter.isGenerating && !this.adapter.isGenerating()) {
+      if (this.adapter.isGenerating && !this.adapter.isGenerating({ bypassCache: true })) {
         this.userSawCompletion = true
       }
     }
@@ -879,7 +880,7 @@ export class TabManager {
 
     // 用户回到页面时，检查是否应该标记 userSawCompletion
     if (this.aiState === "generating") {
-      if (this.adapter.isGenerating && !this.adapter.isGenerating()) {
+      if (this.adapter.isGenerating && !this.adapter.isGenerating({ bypassCache: true })) {
         this.userSawCompletion = true
       }
     }
@@ -908,6 +909,7 @@ export class TabManager {
    * AI 任务完成处理（由 NetworkMonitor 触发）
    */
   private onAiComplete() {
+    this.adapter.invalidateGeneratingCache?.()
     if (this.currentGenerationUsesDomCompletion) {
       // ChatGPT 思考模式下，/backend-api/f/conversation 的 complete 仅代表 handoff 结束，
       // 真正的完成要等 stop 按钮出现并最终消失。

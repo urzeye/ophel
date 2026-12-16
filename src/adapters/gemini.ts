@@ -81,6 +81,7 @@ import {
   type ConversationObserverConfig,
   type ExportConfig,
   type ExportLifecycleContext,
+  type GeneratingCheckOptions,
   type MarkdownFixerConfig,
   type ModelSwitcherConfig,
   type NetworkMonitorConfig,
@@ -6398,18 +6399,22 @@ export class GeminiAdapter extends SiteAdapter {
 
   // ==================== 生成状态检测 ====================
 
-  isGenerating(): boolean {
-    return this.config.generating.existsSelectors.some((selector) => {
-      let matches: NodeListOf<Element>
-      try {
-        matches = document.querySelectorAll(selector)
-      } catch {
-        return false
-      }
-      return Array.from(matches).some(
-        (element) => element instanceof HTMLElement && this.isGeminiControlVisible(element),
-      )
-    })
+  isGenerating(options?: GeneratingCheckOptions): boolean {
+    return this.checkGeneratingWithCache(
+      () =>
+        this.config.generating.existsSelectors.some((selector) => {
+          let matches: NodeListOf<Element>
+          try {
+            matches = document.querySelectorAll(selector)
+          } catch {
+            return false
+          }
+          return Array.from(matches).some(
+            (element) => element instanceof HTMLElement && this.isGeminiControlVisible(element),
+          )
+        }),
+      options,
+    )
   }
 
   getStopButtonSelectors(): string[] {
