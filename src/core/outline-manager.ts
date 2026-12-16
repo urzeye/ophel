@@ -2065,276 +2065,19 @@ export class OutlineManager {
   }
 
   /**
-   * 只比较本帧仍挂在视口里的节点。API 回填条目和已卸载条目没有视觉坐标，
-   * 不参与高亮；一个都没有时返回 null，由调用方保持上一次结果。
+   * 在有序 flatNodes 上通过“上一次激活位置局部探针 + O(log N) 懒二分 + 视口上下局部扩展”
+   * 仅测量可视区间及紧邻上下文节点，避免全量 getClientRects() 击穿 ChatGPT content-visibility: auto。
+   * 供普通站点（findMountedActiveNode）与虚拟回填站点（findLiveVirtualActiveNode）共用。
    */
-  private findLiveVirtualActiveNode(scrollContainer: HTMLElement): OutlineNode | null {
-    const viewportRect = this.getScrollViewportRect(scrollContainer)
-    if (!viewportRect) return null
-
-    const anchorY = viewportRect.top + Math.min(Math.max(viewportRect.height * 0.25, 48), 160)
-    const live: MeasuredOutlineNode[] = []
-    const asyncNavigation = this.supportsAsyncOutlineNavigation()
-    let latestMountedAboveAnchor: MeasuredOutlineNode | null = null
-
-    const measureElement = (element: Element): MeasuredOutlineElement | null => {
-      const clientRects = element.getClientRects()
-      if (clientRects.length === 0) return null
-
-      let top = clientRects[0].top
-      let bottom = clientRects[0].bottom
-      for (let i = 1; i < clientRects.length; i += 1) {
-        const rect = clientRects[i]
-        top = Math.min(top, rect.top)
-        bottom = Math.max(bottom, rect.bottom)
-      }
-
-      const height = Math.max(0, bottom - top)
-      if (height <= 0) return null
-      return { top, height }
-    }
-
-    for (const node of this.flatNodes) {
-      if (node.isGhost) continue
-      const element = node.element
-      if (!element?.isConnected) continue
-
-      const measured = measureElement(element)
-      if (!measured) continue
-      const bottom = measured.top + measured.height
-      if (
-        asyncNavigation &&
-        measured.top <= anchorY &&
-        (!latestMountedAboveAnchor || measured.top >= latestMountedAboveAnchor.top)
-      ) {
-        latestMountedAboveAnchor = { node, ...measured }
-      }
-      if (bottom <= viewportRect.top || measured.top >= viewportRect.bottom) continue
-      live.push({ node, ...measured })
-    }
-
-    if (live.length === 0) {
-      if (latestMountedAboveAnchor) return latestMountedAboveAnchor.node
-      return this.findEstimatedVirtualActiveNode(scrollContainer, viewportRect, anchorY)
-    }
-
-    let activeUserQuery: MeasuredOutlineNode | null = null
-    let latestUserQueryBeforeAnchor: MeasuredOutlineNode | null = null
-    for (const query of live) {
-      if (!query.node.isUserQuery) continue
-      const bottom = query.top + query.height
-      if (query.top <= anchorY && bottom > anchorY) {
-        if (!activeUserQuery || query.top > activeUserQuery.top) {
-          activeUserQuery = query
-        }
-      }
-      if (
-        query.top <= anchorY &&
-        (!latestUserQueryBeforeAnchor || query.top > latestUserQueryBeforeAnchor.top)
-      ) {
-        latestUserQueryBeforeAnchor = query
-      }
-    }
-
-    if (activeUserQuery) return activeUserQuery.node
-
-    let activeHeading: MeasuredOutlineNode | null = null
-    let nextVisibleHeading: MeasuredOutlineNode | null = null
-    for (const heading of live) {
-      if (heading.node.isUserQuery) continue
-      const bottom = heading.top + heading.height
-      if (heading.top <= anchorY) {
-        if (!activeHeading || heading.top > activeHeading.top) {
-          activeHeading = heading
-        }
-      } else if (heading.top < viewportRect.bottom && bottom > viewportRect.top) {
-        if (!nextVisibleHeading || heading.top < nextVisibleHeading.top) {
-          nextVisibleHeading = heading
-        }
-      }
-    }
-
-    if (
-      latestUserQueryBeforeAnchor &&
-      (!activeHeading || activeHeading.top < latestUserQueryBeforeAnchor.top)
-    ) {
-      const firstHeading = this.findFirstHeadingInUserQuerySection(latestUserQueryBeforeAnchor.node)
-      const liveFirst = firstHeading
-        ? live.find((item) => item.node === firstHeading && item.top <= anchorY)
-        : undefined
-      return liveFirst?.node ?? latestUserQueryBeforeAnchor.node
-    }
-
-    if (!asyncNavigation) return activeHeading?.node ?? nextVisibleHeading?.node ?? null
-    // 长回复尾部不能抢亮下方刚露头的下一轮；物理贴顶时则跳过顶部留白。
-    if (activeHeading) return activeHeading.node
-    if (latestMountedAboveAnchor) return latestMountedAboveAnchor.node
-    const firstVisible = live.reduce((first, item) => (item.top < first.top ? item : first))
-    if (scrollContainer.scrollTop <= 2) return firstVisible.node
-    return (
-      this.findEstimatedVirtualActiveNode(scrollContainer, viewportRect, anchorY) ??
-      firstVisible.node
-    )
-  }
-
-  /**
-   * 视口内没有任何仍挂载的大纲节点时的兜底。自动更新关闭或跳转后尚未刷新的
-   * 虚拟滚动站点（DeepSeek/Claude），大纲树冻结在旧挂载窗口，元素引用整体失效，
-   * 不高亮重算就会一直停在旧位置。这里用适配器提供的挂载行锚点给每条大纲估
-   * 一个单调的内容坐标，再按同一锚线选高亮；估算不可用返回 null，由调用方
-   * 保持上一次结果。
-   */
-  private findEstimatedVirtualActiveNode(
+  private resolveLocalOutlineWindow(
     scrollContainer: HTMLElement,
     viewportRect: ScrollViewportRect,
     anchorY: number,
-  ): OutlineNode | null {
-    const snapshot = this.siteAdapter.getVirtualOutlinePositionSnapshot?.()
-    if (!snapshot) return null
-
-    const slots: VirtualOutlineSlot[] = []
-    const slotNodes: OutlineNode[] = []
-    const orderByRow = new Map<number, number>()
-    for (const node of this.flatNodes) {
-      if (node.isGhost) continue
-      const rowIndex = this.siteAdapter.getVirtualOutlineRowIndex?.(node)
-      if (rowIndex === null || rowIndex === undefined) continue
-      const order = orderByRow.get(rowIndex) ?? 0
-      orderByRow.set(rowIndex, order + 1)
-      slots.push({ index: rowIndex, order })
-      slotNodes.push(node)
-    }
-    if (slots.length === 0) return null
-
-    const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
-    if (viewportScrollTop === null) return null
-
-    const tops = estimateGroupedVirtualTops(slots, snapshot.anchors, snapshot.bounds)
-    const anchorTop = viewportScrollTop + (anchorY - viewportRect.top)
-
-    // 估算坐标随文档顺序单调不减：取锚线之前（含）的最后一条
-    let active: OutlineNode | null = null
-    for (let i = 0; i < tops.length; i += 1) {
-      if (tops[i] <= anchorTop) {
-        active = slotNodes[i]
-      }
-    }
-    return active
-  }
-
-  findMountedActiveNode(scrollContainer: HTMLElement): OutlineNode | null {
-    if (this.settings.followMode !== "current") return null
+    viewportScrollTop: number | null,
+    measureFlatIndex: (index: number) => MeasuredOutlineNode | null,
+  ): { anchorFlatIndex: number; collected: Map<number, MeasuredOutlineNode> } {
     const totalNodes = this.flatNodes.length
-    if (totalNodes === 0) return null
-    if (this.usesVirtualOutlineFill()) {
-      return this.findLiveVirtualActiveNode(scrollContainer)
-    }
 
-    const nativeActiveNode = this.findNativeActiveOutlineNode()
-    const nativeSectionEnd = nativeActiveNode
-      ? this.findUserQuerySectionEndIndex(nativeActiveNode)
-      : 0
-
-    const viewportRect = this.getScrollViewportRect(scrollContainer)
-    if (!viewportRect) return null
-
-    const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
-    if (viewportScrollTop === null) return null
-
-    const anchorY = viewportRect.top + Math.min(Math.max(viewportRect.height * 0.25, 48), 160)
-    const anchorScrollTop = viewportScrollTop + (anchorY - viewportRect.top)
-
-    const measuredElements = new WeakMap<Element, MeasuredOutlineElement | null>()
-    const measuredByIndex = new Map<number, MeasuredOutlineNode | null>()
-
-    const measureElement = (element: Element): MeasuredOutlineElement | null => {
-      const cached = measuredElements.get(element)
-      if (cached !== undefined) return cached
-
-      const clientRects = element.getClientRects()
-      if (clientRects.length === 0) {
-        measuredElements.set(element, null)
-        return null
-      }
-
-      let top = clientRects[0].top
-      let bottom = clientRects[0].bottom
-      for (let i = 1; i < clientRects.length; i += 1) {
-        const rect = clientRects[i]
-        top = Math.min(top, rect.top)
-        bottom = Math.max(bottom, rect.bottom)
-      }
-
-      const measured = { top, height: Math.max(0, bottom - top) }
-      measuredElements.set(element, measured)
-      return measured
-    }
-
-    const measureFlatIndex = (index: number): MeasuredOutlineNode | null => {
-      if (index < 0 || index >= totalNodes) return null
-      const cached = measuredByIndex.get(index)
-      if (cached !== undefined) return cached
-
-      const node = this.flatNodes[index]
-      if (!node || node.isGhost) {
-        measuredByIndex.set(index, null)
-        return null
-      }
-
-      const element = node.element
-      if (element?.isConnected) {
-        const measured = measureElement(element)
-        if (measured) {
-          node.scrollTop = viewportScrollTop + (measured.top - viewportRect.top)
-          node.scrollHeight = measured.height
-          const result = { node, ...measured }
-          measuredByIndex.set(index, result)
-          return result
-        }
-      }
-
-      const cachedTop = node.scrollTop
-      if (typeof cachedTop === "number" && !Number.isNaN(cachedTop)) {
-        const cachedHeight =
-          typeof node.scrollHeight === "number" && !Number.isNaN(node.scrollHeight)
-            ? node.scrollHeight
-            : 0
-        const result = {
-          node,
-          top: cachedTop - viewportScrollTop + viewportRect.top,
-          height: cachedHeight,
-        }
-        measuredByIndex.set(index, result)
-        return result
-      }
-
-      measuredByIndex.set(index, null)
-      return null
-    }
-
-    // 原生导航（如 ChatGPT 右侧 TOC）已给出当前问题：仅测量该问题区间内的标题，
-    // 完全不触碰其余离屏轮次（保护 ChatGPT content-visibility: auto）
-    if (nativeActiveNode) {
-      const sectionHeadings: MeasuredOutlineNode[] = []
-      for (let i = nativeActiveNode.index + 1; i < nativeSectionEnd; i += 1) {
-        const measured = measureFlatIndex(i)
-        if (measured && !measured.node.isUserQuery) {
-          sectionHeadings.push(measured)
-        }
-      }
-      const sectionHeading = this.findActiveHeadingInUserQuerySection(
-        nativeActiveNode,
-        nativeSectionEnd,
-        sectionHeadings,
-        anchorY,
-      )
-      const resolved = sectionHeading ?? nativeActiveNode
-      this.lastActiveFlatIndex = resolved.index
-      return resolved
-    }
-
-    // 在有序 flatNodes 上通过“上一次激活位置局部探针 + O(log N) 懒二分”定位 anchorY 边界，
-    // 替代全量 updateScrollPositions()，避免强制布局屏外 content-visibility: auto 子树。
     const binarySearchAnchor = (loStart: number, hiStart: number, initialBest: number): number => {
       let lo = loStart
       let hi = hiStart
@@ -2391,11 +2134,17 @@ export class OutlineManager {
           ? Math.min(Math.max(0, this.lastActiveFlatIndex), totalNodes - 1)
           : -1
       if (hint < 0) {
-        if (scrollHeight > 0 && viewportScrollTop + viewportRect.height >= scrollHeight - 200) {
+        if (viewportScrollTop === null) {
+          hint = 0
+        } else if (
+          scrollHeight > 0 &&
+          viewportScrollTop + viewportRect.height >= scrollHeight - 200
+        ) {
           hint = totalNodes - 1
         } else if (viewportScrollTop <= 200) {
           hint = 0
         } else if (scrollHeight > 0) {
+          const anchorScrollTop = viewportScrollTop + (anchorY - viewportRect.top)
           hint = Math.min(
             totalNodes - 1,
             Math.max(0, Math.round((anchorScrollTop / scrollHeight) * (totalNodes - 1))),
@@ -2508,6 +2257,335 @@ export class OutlineManager {
         belowViewportCount += 1
         if (belowViewportCount >= 2) break
       }
+    }
+
+    return { anchorFlatIndex, collected }
+  }
+
+  /**
+   * 只比较本帧仍挂在视口里的节点。API 回填条目和已卸载条目没有视觉坐标，
+   * 不参与高亮；一个都没有时返回 null，由调用方保持上一次结果。
+   */
+  private findLiveVirtualActiveNode(scrollContainer: HTMLElement): OutlineNode | null {
+    const viewportRect = this.getScrollViewportRect(scrollContainer)
+    if (!viewportRect) return null
+
+    const anchorY = viewportRect.top + Math.min(Math.max(viewportRect.height * 0.25, 48), 160)
+    const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
+    const asyncNavigation = this.supportsAsyncOutlineNavigation()
+    const measuredElements = new WeakMap<Element, MeasuredOutlineElement | null>()
+    const measuredByIndex = new Map<number, MeasuredOutlineNode | null>()
+
+    const measureElement = (element: Element): MeasuredOutlineElement | null => {
+      const cached = measuredElements.get(element)
+      if (cached !== undefined) return cached
+
+      const clientRects = element.getClientRects()
+      if (clientRects.length === 0) {
+        measuredElements.set(element, null)
+        return null
+      }
+
+      let top = clientRects[0].top
+      let bottom = clientRects[0].bottom
+      for (let i = 1; i < clientRects.length; i += 1) {
+        const rect = clientRects[i]
+        top = Math.min(top, rect.top)
+        bottom = Math.max(bottom, rect.bottom)
+      }
+
+      const height = Math.max(0, bottom - top)
+      if (height <= 0) {
+        measuredElements.set(element, null)
+        return null
+      }
+      const measured = { top, height }
+      measuredElements.set(element, measured)
+      return measured
+    }
+
+    const measureConnectedIndex = (index: number): MeasuredOutlineNode | null => {
+      if (index < 0 || index >= this.flatNodes.length) return null
+      const cached = measuredByIndex.get(index)
+      if (cached !== undefined) return cached
+
+      const node = this.flatNodes[index]
+      const element = node && !node.isGhost ? node.element : undefined
+      if (!element?.isConnected) {
+        measuredByIndex.set(index, null)
+        return null
+      }
+
+      const measured = measureElement(element)
+      const result = measured ? { node, ...measured } : null
+      measuredByIndex.set(index, result)
+      return result
+    }
+
+    const { collected } = this.resolveLocalOutlineWindow(
+      scrollContainer,
+      viewportRect,
+      anchorY,
+      viewportScrollTop,
+      measureConnectedIndex,
+    )
+
+    const live: MeasuredOutlineNode[] = []
+    let latestMountedAboveAnchor: MeasuredOutlineNode | null = null
+    for (const measured of collected.values()) {
+      const bottom = measured.top + measured.height
+      if (
+        asyncNavigation &&
+        measured.top <= anchorY &&
+        (!latestMountedAboveAnchor || measured.top >= latestMountedAboveAnchor.top)
+      ) {
+        latestMountedAboveAnchor = measured
+      }
+      if (bottom <= viewportRect.top || measured.top >= viewportRect.bottom) continue
+      live.push(measured)
+    }
+
+    const finalize = (node: OutlineNode | null): OutlineNode | null => {
+      if (node) {
+        this.lastActiveFlatIndex = node.index
+      }
+      return node
+    }
+
+    if (live.length === 0) {
+      if (latestMountedAboveAnchor) return finalize(latestMountedAboveAnchor.node)
+      return finalize(this.findEstimatedVirtualActiveNode(scrollContainer, viewportRect, anchorY))
+    }
+
+    let activeUserQuery: MeasuredOutlineNode | null = null
+    let latestUserQueryBeforeAnchor: MeasuredOutlineNode | null = null
+    for (const query of live) {
+      if (!query.node.isUserQuery) continue
+      const bottom = query.top + query.height
+      if (query.top <= anchorY && bottom > anchorY) {
+        if (!activeUserQuery || query.top > activeUserQuery.top) {
+          activeUserQuery = query
+        }
+      }
+      if (
+        query.top <= anchorY &&
+        (!latestUserQueryBeforeAnchor || query.top > latestUserQueryBeforeAnchor.top)
+      ) {
+        latestUserQueryBeforeAnchor = query
+      }
+    }
+
+    if (activeUserQuery) return finalize(activeUserQuery.node)
+
+    let activeHeading: MeasuredOutlineNode | null = null
+    let nextVisibleHeading: MeasuredOutlineNode | null = null
+    for (const heading of live) {
+      if (heading.node.isUserQuery) continue
+      const bottom = heading.top + heading.height
+      if (heading.top <= anchorY) {
+        if (!activeHeading || heading.top > activeHeading.top) {
+          activeHeading = heading
+        }
+      } else if (heading.top < viewportRect.bottom && bottom > viewportRect.top) {
+        if (!nextVisibleHeading || heading.top < nextVisibleHeading.top) {
+          nextVisibleHeading = heading
+        }
+      }
+    }
+
+    if (
+      latestUserQueryBeforeAnchor &&
+      (!activeHeading || activeHeading.top < latestUserQueryBeforeAnchor.top)
+    ) {
+      const firstHeading = this.findFirstHeadingInUserQuerySection(latestUserQueryBeforeAnchor.node)
+      const liveFirst = firstHeading
+        ? live.find((item) => item.node === firstHeading && item.top <= anchorY)
+        : undefined
+      return finalize(liveFirst?.node ?? latestUserQueryBeforeAnchor.node)
+    }
+
+    if (!asyncNavigation) return finalize(activeHeading?.node ?? nextVisibleHeading?.node ?? null)
+    // 长回复尾部不能抢亮下方刚露头的下一轮；物理贴顶时则跳过顶部留白。
+    if (activeHeading) return finalize(activeHeading.node)
+    if (latestMountedAboveAnchor) return finalize(latestMountedAboveAnchor.node)
+    const firstVisible = live.reduce((first, item) => (item.top < first.top ? item : first))
+    if (scrollContainer.scrollTop <= 2) return finalize(firstVisible.node)
+    return finalize(
+      this.findEstimatedVirtualActiveNode(scrollContainer, viewportRect, anchorY) ??
+        firstVisible.node,
+    )
+  }
+
+  /**
+   * 视口内没有任何仍挂载的大纲节点时的兜底。自动更新关闭或跳转后尚未刷新的
+   * 虚拟滚动站点（DeepSeek/Claude），大纲树冻结在旧挂载窗口，元素引用整体失效，
+   * 不高亮重算就会一直停在旧位置。这里用适配器提供的挂载行锚点给每条大纲估
+   * 一个单调的内容坐标，再按同一锚线选高亮；估算不可用返回 null，由调用方
+   * 保持上一次结果。
+   */
+  private findEstimatedVirtualActiveNode(
+    scrollContainer: HTMLElement,
+    viewportRect: ScrollViewportRect,
+    anchorY: number,
+  ): OutlineNode | null {
+    const snapshot = this.siteAdapter.getVirtualOutlinePositionSnapshot?.()
+    if (!snapshot) return null
+
+    const slots: VirtualOutlineSlot[] = []
+    const slotNodes: OutlineNode[] = []
+    const orderByRow = new Map<number, number>()
+    for (const node of this.flatNodes) {
+      if (node.isGhost) continue
+      const rowIndex = this.siteAdapter.getVirtualOutlineRowIndex?.(node)
+      if (rowIndex === null || rowIndex === undefined) continue
+      const order = orderByRow.get(rowIndex) ?? 0
+      orderByRow.set(rowIndex, order + 1)
+      slots.push({ index: rowIndex, order })
+      slotNodes.push(node)
+    }
+    if (slots.length === 0) return null
+
+    const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
+    if (viewportScrollTop === null) return null
+
+    const tops = estimateGroupedVirtualTops(slots, snapshot.anchors, snapshot.bounds)
+    const anchorTop = viewportScrollTop + (anchorY - viewportRect.top)
+
+    // 估算坐标随文档顺序单调不减：取锚线之前（含）的最后一条
+    let active: OutlineNode | null = null
+    for (let i = 0; i < tops.length; i += 1) {
+      if (tops[i] <= anchorTop) {
+        active = slotNodes[i]
+      }
+    }
+    return active
+  }
+
+  findMountedActiveNode(scrollContainer: HTMLElement): OutlineNode | null {
+    if (this.settings.followMode !== "current") return null
+    const totalNodes = this.flatNodes.length
+    if (totalNodes === 0) return null
+    if (this.usesVirtualOutlineFill()) {
+      return this.findLiveVirtualActiveNode(scrollContainer)
+    }
+
+    const nativeActiveNode = this.findNativeActiveOutlineNode()
+    const nativeSectionEnd = nativeActiveNode
+      ? this.findUserQuerySectionEndIndex(nativeActiveNode)
+      : 0
+
+    const viewportRect = this.getScrollViewportRect(scrollContainer)
+    if (!viewportRect) return null
+
+    const viewportScrollTop = this.getViewportScrollTop(scrollContainer, viewportRect)
+    if (viewportScrollTop === null) return null
+
+    const anchorY = viewportRect.top + Math.min(Math.max(viewportRect.height * 0.25, 48), 160)
+
+    const measuredElements = new WeakMap<Element, MeasuredOutlineElement | null>()
+    const measuredByIndex = new Map<number, MeasuredOutlineNode | null>()
+
+    const measureElement = (element: Element): MeasuredOutlineElement | null => {
+      const cached = measuredElements.get(element)
+      if (cached !== undefined) return cached
+
+      const clientRects = element.getClientRects()
+      if (clientRects.length === 0) {
+        measuredElements.set(element, null)
+        return null
+      }
+
+      let top = clientRects[0].top
+      let bottom = clientRects[0].bottom
+      for (let i = 1; i < clientRects.length; i += 1) {
+        const rect = clientRects[i]
+        top = Math.min(top, rect.top)
+        bottom = Math.max(bottom, rect.bottom)
+      }
+
+      const measured = { top, height: Math.max(0, bottom - top) }
+      measuredElements.set(element, measured)
+      return measured
+    }
+
+    const measureFlatIndex = (index: number): MeasuredOutlineNode | null => {
+      if (index < 0 || index >= totalNodes) return null
+      const cached = measuredByIndex.get(index)
+      if (cached !== undefined) return cached
+
+      const node = this.flatNodes[index]
+      if (!node || node.isGhost) {
+        measuredByIndex.set(index, null)
+        return null
+      }
+
+      const element = node.element
+      if (element?.isConnected) {
+        const measured = measureElement(element)
+        if (measured) {
+          node.scrollTop = viewportScrollTop + (measured.top - viewportRect.top)
+          node.scrollHeight = measured.height
+          const result = { node, ...measured }
+          measuredByIndex.set(index, result)
+          return result
+        }
+      }
+
+      const cachedTop = node.scrollTop
+      if (typeof cachedTop === "number" && !Number.isNaN(cachedTop)) {
+        const cachedHeight =
+          typeof node.scrollHeight === "number" && !Number.isNaN(node.scrollHeight)
+            ? node.scrollHeight
+            : 0
+        const result = {
+          node,
+          top: cachedTop - viewportScrollTop + viewportRect.top,
+          height: cachedHeight,
+        }
+        measuredByIndex.set(index, result)
+        return result
+      }
+
+      measuredByIndex.set(index, null)
+      return null
+    }
+
+    // 原生导航（如 ChatGPT 右侧 TOC）已给出当前问题：仅测量该问题区间内的标题，
+    // 完全不触碰其余离屏轮次（保护 ChatGPT content-visibility: auto）
+    if (nativeActiveNode) {
+      const sectionHeadings: MeasuredOutlineNode[] = []
+      for (let i = nativeActiveNode.index + 1; i < nativeSectionEnd; i += 1) {
+        const measured = measureFlatIndex(i)
+        if (measured && !measured.node.isUserQuery) {
+          sectionHeadings.push(measured)
+        }
+      }
+      const sectionHeading = this.findActiveHeadingInUserQuerySection(
+        nativeActiveNode,
+        nativeSectionEnd,
+        sectionHeadings,
+        anchorY,
+      )
+      const resolved = sectionHeading ?? nativeActiveNode
+      this.lastActiveFlatIndex = resolved.index
+      return resolved
+    }
+
+    const { anchorFlatIndex, collected } = this.resolveLocalOutlineWindow(
+      scrollContainer,
+      viewportRect,
+      anchorY,
+      viewportScrollTop,
+      measureFlatIndex,
+    )
+    const addMeasured = (index: number): MeasuredOutlineNode | null => {
+      const existing = collected.get(index)
+      if (existing) return existing
+      const measured = measureFlatIndex(index)
+      if (measured) {
+        collected.set(index, measured)
+      }
+      return measured
     }
 
     // 纯内存回溯锚点前最近一条用户提问（不触发任何 DOM 测量），仅测量该提问及其首个子标题
