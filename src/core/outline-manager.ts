@@ -1989,10 +1989,12 @@ export class OutlineManager {
   // 清除所有 forceVisible 标记（高亮消失后调用）
   // 只恢复被 revealNode 临时修改过的节点状态，不影响其他手动展开的节点
   clearForceVisible() {
+    let changed = false
     const clear = (nodes: OutlineNode[]) => {
       nodes.forEach((node) => {
         // 只重置被 forceVisible 标记的节点
         if (node.forceVisible) {
+          changed = true
           node.forceVisible = false
           node.forceExpanded = false
           // 根据当前层级设置决定是否折叠；
@@ -2011,7 +2013,9 @@ export class OutlineManager {
     }
     clear(this.tree)
 
-    this.notify()
+    if (changed) {
+      this.notify()
+    }
   }
 
   setSearchQuery(query: string) {

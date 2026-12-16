@@ -409,7 +409,26 @@ export const MainPanel: React.FC<MainPanelProps> = ({
     releaseHoverWidthForExternalLayer()
   }, [hoverWidthReleaseToken, releaseHoverWidthForExternalLayer])
 
+  const isEdgeSnapMode = (currentSettings.panel?.panelMode ?? "floating") === "edge-snap"
+  const supportsHoverResize =
+    typeof window !== "undefined" && window.matchMedia?.(HOVER_WIDTH_POINTER_QUERY).matches
+  const isHoverResizeSettingEnabled =
+    (currentSettings.panel?.resizeOnHover ?? false) && supportsHoverResize
+  const canResizeOnHover = isHoverResizeSettingEnabled && !isLauncherPeeking && !isEdgeSnapMode
+
   useEffect(() => {
+    if (canResizeOnHover) return
+    clearHoverWidthReleaseTimer()
+    hoverWidthActivityRef.current.isHovered = false
+    hoverWidthActivityRef.current.isFocused = false
+    setIsPanelHovered(false)
+    setIsPanelFocusWithin(false)
+    setIsHoverWidthRetained(false)
+  }, [canResizeOnHover, clearHoverWidthReleaseTimer])
+
+  useEffect(() => {
+    if (!isHoverResizeSettingEnabled) return
+
     const handlePointerPosition = (event: PointerEvent) => {
       updatePanelPointerPosition(event)
     }
@@ -421,10 +440,10 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       window.removeEventListener("pointermove", handlePointerPosition, true)
       window.removeEventListener("pointerdown", handlePointerPosition, true)
     }
-  }, [updatePanelPointerPosition])
+  }, [isHoverResizeSettingEnabled, updatePanelPointerPosition])
 
   useEffect(() => {
-    if (!isHoverWidthRetained || isPanelResizing) {
+    if (!canResizeOnHover || !isHoverWidthRetained || isPanelResizing) {
       return
     }
 
@@ -451,6 +470,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
 
     return () => observer.disconnect()
   }, [
+    canResizeOnHover,
     getPanelInteractionRoots,
     hasOpenHoverWidthRetainLayer,
     isHoverWidthRetained,
@@ -626,22 +646,14 @@ export const MainPanel: React.FC<MainPanelProps> = ({
   // 计算默认位置样式
   const defaultPosition = currentSettings.panel?.defaultPosition ?? "right"
   const defaultEdgeDistance = currentSettings.panel?.defaultEdgeDistance ?? 40
-  const isEdgeSnapMode = (currentSettings.panel?.panelMode ?? "floating") === "edge-snap"
   const isEdgeTriggerHidden =
     (currentSettings.panel?.edgeTriggerMode ?? DEFAULT_SETTINGS.panel.edgeTriggerMode) === "hidden"
-  const supportsHoverResize =
-    typeof window !== "undefined" && window.matchMedia?.(HOVER_WIDTH_POINTER_QUERY).matches
   const basePanelWidth = clampPanelWidth(
     draftPanelWidth ?? currentSettings.panel?.width ?? PANEL_DEFAULT_WIDTH,
   )
   const hoverPanelWidth = clampPanelWidth(
     currentSettings.panel?.hoverWidth ?? PANEL_DEFAULT_HOVER_WIDTH,
   )
-  const canResizeOnHover =
-    (currentSettings.panel?.resizeOnHover ?? false) &&
-    supportsHoverResize &&
-    !isLauncherPeeking &&
-    !isEdgeSnapMode
   const isHoverWidthActive =
     canResizeOnHover &&
     (isHoverWidthSettingsPreviewActive ||
@@ -1106,37 +1118,61 @@ export const MainPanel: React.FC<MainPanelProps> = ({
 
   const handlePanelPointerDownCapture = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!isHoverResizeSettingEnabled) return
       updatePanelPointerPosition(event)
       lastPanelPointerDownAtRef.current = performance.now()
     },
-    [updatePanelPointerPosition],
+    [isHoverResizeSettingEnabled, updatePanelPointerPosition],
   )
 
   const handlePanelPointerEnter = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      updatePanelPointerPosition(event)
-      clearHoverWidthReleaseTimer()
-      setPanelHoveredState(true)
-      setIsHoverWidthRetained(true)
+      if (isHoverResizeSettingEnabled) {
+        updatePanelPointerPosition(event)
+      }
+      if (canResizeOnHover) {
+        clearHoverWidthReleaseTimer()
+        setPanelHoveredState(true)
+        setIsHoverWidthRetained(true)
+      }
       onMouseEnter?.(event)
     },
-    [clearHoverWidthReleaseTimer, onMouseEnter, setPanelHoveredState, updatePanelPointerPosition],
+    [
+      canResizeOnHover,
+      clearHoverWidthReleaseTimer,
+      isHoverResizeSettingEnabled,
+      onMouseEnter,
+      setPanelHoveredState,
+      updatePanelPointerPosition,
+    ],
   )
 
   const handlePanelPointerLeave = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      updatePanelPointerPosition(event)
-      setIsHoverWidthModeSwitchSuppressed(false)
-      setIsHoverWidthResizeSuppressed(false)
-      setPanelHoveredState(false)
-      scheduleHoverWidthRelease()
+      if (isHoverResizeSettingEnabled) {
+        updatePanelPointerPosition(event)
+      }
+      if (canResizeOnHover) {
+        setIsHoverWidthModeSwitchSuppressed(false)
+        setIsHoverWidthResizeSuppressed(false)
+        setPanelHoveredState(false)
+        scheduleHoverWidthRelease()
+      }
       onMouseLeave?.(event)
     },
-    [onMouseLeave, scheduleHoverWidthRelease, setPanelHoveredState, updatePanelPointerPosition],
+    [
+      canResizeOnHover,
+      isHoverResizeSettingEnabled,
+      onMouseLeave,
+      scheduleHoverWidthRelease,
+      setPanelHoveredState,
+      updatePanelPointerPosition,
+    ],
   )
 
   const handlePanelFocus = useCallback(
     (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!canResizeOnHover) return
       const target = event.target
       const isPointerFocus = performance.now() - lastPanelPointerDownAtRef.current < 600
       if (isPointerFocus || !(target instanceof HTMLElement) || !target.matches(":focus-visible")) {
@@ -1147,11 +1183,12 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       setPanelFocusWithinState(true)
       setIsHoverWidthRetained(true)
     },
-    [clearHoverWidthReleaseTimer, setPanelFocusWithinState],
+    [canResizeOnHover, clearHoverWidthReleaseTimer, setPanelFocusWithinState],
   )
 
   const handlePanelBlur = useCallback(
     (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!canResizeOnHover) return
       const relatedTarget = event.relatedTarget
       if (relatedTarget instanceof Node && event.currentTarget.contains(relatedTarget)) {
         return
@@ -1160,7 +1197,7 @@ export const MainPanel: React.FC<MainPanelProps> = ({
       setPanelFocusWithinState(false)
       scheduleHoverWidthRelease()
     },
-    [scheduleHoverWidthRelease, setPanelFocusWithinState],
+    [canResizeOnHover, scheduleHoverWidthRelease, setPanelFocusWithinState],
   )
 
   const handleResizePointerDown = useCallback(
