@@ -16,6 +16,7 @@ import type { SiteAdapter } from "~adapters/base"
 import { CHATGPT_CM_BATCH_MOUNT_TOGGLE_MESSAGE } from "~core/chatgpt-cm-batch-mount"
 import type { CoreModule } from "~core/core-module"
 import type { ChatGPTSettings } from "~types/settings"
+import { THEME_TRANSITION_END_EVENT, isThemeTransitionActive } from "~utils/theme-transition"
 
 const STYLE_ID = "gh-chatgpt-perf-styles"
 const ROOT_CLASS_NO_BLUR = "gh-cgpt-no-blur"
@@ -49,7 +50,10 @@ export class ChatGptPerfManager implements CoreModule<ChatGPTSettings> {
   private streamingActive = false
   private lastGeneratingCheckAt = 0
   private generatingCheckScheduled = false
+  private checkTimer: ReturnType<typeof setTimeout> | null = null
   private settleTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingCheckAfterThemeTransition = false
+  private boundHandleThemeTransitionEnd = () => this.handleThemeTransitionEnd()
 
   constructor(adapter: SiteAdapter, config: ChatGPTSettings) {
     this.adapter = adapter
@@ -129,6 +133,7 @@ export class ChatGptPerfManager implements CoreModule<ChatGPTSettings> {
 
   private startStreamingWatch() {
     if (this.observer || !document.body) return
+    window.addEventListener(THEME_TRANSITION_END_EVENT, this.boundHandleThemeTransitionEnd)
     this.observer = new MutationObserver(() => this.scheduleGeneratingCheck())
     // ChatGPT 的 isGenerating 仅检测停止按钮存在性及 aria-label/data-testid 切换，
     // 去掉 characterData: true 避免流式逐字输出频繁唤醒回调。
@@ -142,32 +147,58 @@ export class ChatGptPerfManager implements CoreModule<ChatGPTSettings> {
   }
 
   private stopStreamingWatch() {
+    window.removeEventListener(THEME_TRANSITION_END_EVENT, this.boundHandleThemeTransitionEnd)
     this.observer?.disconnect()
     this.observer = null
     this.generatingCheckScheduled = false
+    this.pendingCheckAfterThemeTransition = false
+    if (this.checkTimer) {
+      clearTimeout(this.checkTimer)
+      this.checkTimer = null
+    }
     if (this.settleTimer) {
       clearTimeout(this.settleTimer)
       this.settleTimer = null
     }
   }
 
+  private handleThemeTransitionEnd() {
+    if (!this.observer || !this.pendingCheckAfterThemeTransition) return
+    this.pendingCheckAfterThemeTransition = false
+    this.scheduleGeneratingCheck()
+  }
+
   /** 节流检查生成状态：流式输出期间 DOM 高频变化，限制查询频率 */
   private scheduleGeneratingCheck() {
+    if (isThemeTransitionActive()) {
+      this.pendingCheckAfterThemeTransition = true
+      return
+    }
     if (this.generatingCheckScheduled) return
     this.generatingCheckScheduled = true
 
     const elapsed = Date.now() - this.lastGeneratingCheckAt
     const delay = Math.max(0, GENERATING_CHECK_INTERVAL_MS - elapsed)
 
-    setTimeout(() => {
+    this.checkTimer = setTimeout(() => {
+      this.checkTimer = null
       this.generatingCheckScheduled = false
       // 观察器已停止（如模块关闭）时不再回写状态类
       if (!this.observer) return
+      if (isThemeTransitionActive()) {
+        this.pendingCheckAfterThemeTransition = true
+        return
+      }
       this.checkGenerating()
     }, delay)
   }
 
   private checkGenerating() {
+    if (isThemeTransitionActive()) {
+      this.pendingCheckAfterThemeTransition = true
+      return
+    }
+
     this.lastGeneratingCheckAt = Date.now()
 
     let generating = false
@@ -190,6 +221,10 @@ export class ChatGptPerfManager implements CoreModule<ChatGPTSettings> {
     if (this.streamingActive && !this.settleTimer) {
       this.settleTimer = setTimeout(() => {
         this.settleTimer = null
+        if (isThemeTransitionActive()) {
+          this.pendingCheckAfterThemeTransition = true
+          return
+        }
         this.setStreamingClass(false)
       }, STREAMING_SETTLE_MS)
     }
