@@ -2049,12 +2049,32 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
         }
       }
 
-      await manager.updatePrompt(editingPrompt.id, {
+      const editedPromptId = editingPrompt.id
+      await manager.updatePrompt(editedPromptId, {
         title: editingPrompt.title,
         content: editingPrompt.content,
         category: newCategory,
         platforms: editingPrompt.platforms?.length ? editingPrompt.platforms : undefined,
       })
+      if (promptCardHeightsRef.current.has(editedPromptId)) {
+        promptCardHeightsRef.current.delete(editedPromptId)
+        window.requestAnimationFrame(() => {
+          const container = promptListRef.current
+          if (container) {
+            const cards = container.querySelectorAll<HTMLDivElement>(".prompt-item[data-prompt-id]")
+            for (const card of Array.from(cards)) {
+              if (card.dataset.promptId !== editedPromptId || card.dataset.offWindowDragged === "1")
+                continue
+              const measured = card.offsetHeight + 8
+              if (measured > 0) {
+                promptCardHeightsRef.current.set(editedPromptId, measured)
+              }
+              break
+            }
+          }
+          setPromptHeightVersion((v) => v + 1)
+        })
+      }
       showToast(t("promptUpdated"))
 
       // 切换到新分类
@@ -2218,10 +2238,28 @@ export const PromptsTab: React.FC<PromptsTabProps> = ({
     syncViewport()
     container.addEventListener("scroll", handleScroll, { passive: true })
 
+    let lastWidth = container.clientWidth
     let resizeObserver: ResizeObserver | null = null
     if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(() => {
         setPromptListViewportHeight(container.clientHeight)
+        const nextWidth = container.clientWidth
+        if (nextWidth > 0 && nextWidth !== lastWidth) {
+          lastWidth = nextWidth
+          // 面板宽度变化（拖拽改宽或悬停展宽）可能改变 1↔2 行换行数：
+          // 清空离屏旧缓存并同步重测当前可见窗口内的已挂载卡片，避免给每卡单独建 ResizeObserver。
+          promptCardHeightsRef.current.clear()
+          const cards = container.querySelectorAll<HTMLDivElement>(".prompt-item[data-prompt-id]")
+          for (const card of Array.from(cards)) {
+            if (card.dataset.offWindowDragged === "1") continue
+            const id = card.dataset.promptId
+            const measured = card.offsetHeight + 8
+            if (id && measured > 0) {
+              promptCardHeightsRef.current.set(id, measured)
+            }
+          }
+          setPromptHeightVersion((v) => v + 1)
+        }
       })
       resizeObserver.observe(container)
     }

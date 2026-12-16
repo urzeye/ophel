@@ -674,11 +674,31 @@ export class ThemeManager {
   private syncRootThemeVariables(root: HTMLElement, vars: ThemeVariables | null) {
     if (!vars) return
     // 第三方 Shadow DOM 站点（如 Gemini Enterprise）无法被主文档作用域样式穿透，保留全量 :root 变量继承；
-    // 其余站点仅向 <html> 写入原生主题适配器实际引用的 9–11 个变量（关闭原生主题同步时零写入）。
-    const requiredKeys = this.adapter?.usesShadowDOM()
+    // 其余站点仅向 <html> 写入原生主题适配器实际引用的 9–11 个变量及其 var(--gh-*) 传递依赖（关闭原生主题同步时零写入）。
+    const usesShadowDOM = Boolean(this.adapter?.usesShadowDOM())
+    const baseRequiredKeys = usesShadowDOM
       ? Object.keys(vars)
       : this.getNativeThemeReferencedVarKeys()
-    const requiredSet = new Set(requiredKeys)
+    const requiredSet = new Set<string>(baseRequiredKeys)
+
+    if (!usesShadowDOM) {
+      // 递归保留自定义主题中的 var(--gh-*) 传递依赖（如 --gh-primary: var(--gh-secondary)），
+      // 内置字面量预置不命中 var(，零额外开销与写入。
+      const queue = [...baseRequiredKeys]
+      for (let i = 0; i < queue.length; i++) {
+        const value = vars[queue[i] as keyof ThemeVariables]
+        if (typeof value !== "string" || !value.includes("var(")) continue
+        NATIVE_THEME_GH_VAR_REGEX.lastIndex = 0
+        let match: RegExpExecArray | null
+        while ((match = NATIVE_THEME_GH_VAR_REGEX.exec(value)) !== null) {
+          const dep = match[1]
+          if (dep in vars && !requiredSet.has(dep)) {
+            requiredSet.add(dep)
+            queue.push(dep)
+          }
+        }
+      }
+    }
 
     for (const key of this.rootVariableKeys) {
       if (!requiredSet.has(key) || !(key in vars)) {
@@ -688,7 +708,7 @@ export class ThemeManager {
     }
 
     const nextKeys: string[] = []
-    for (const key of requiredKeys) {
+    for (const key of requiredSet) {
       const value = vars[key as keyof ThemeVariables]
       if (typeof value !== "string") continue
       nextKeys.push(key)
