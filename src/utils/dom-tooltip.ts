@@ -433,6 +433,12 @@ export interface DomTooltipOptions extends TooltipPositionOptions {
 // 单行 ellipsis 只判横向溢出，避免行高略紧或行内图标引发误判，多行 line-clamp 判纵向与横向。
 export function hasTruncatedText(root: HTMLElement): boolean {
   const isClipped = (el: Element): boolean => {
+    if (el instanceof SVGElement) return false
+    // 先用几何溢出早退：未溢出节点不可能触发 ellipsis 或 line-clamp 截断，避免无谓的 getComputedStyle()
+    const horizontalOverflow = el.scrollWidth > el.clientWidth + 1
+    const verticalOverflow = el.scrollHeight > el.clientHeight + 1
+    if (!horizontalOverflow && !verticalOverflow) return false
+
     const style = window.getComputedStyle(el)
     const rawLineClamp =
       style.webkitLineClamp ||
@@ -442,17 +448,32 @@ export function hasTruncatedText(root: HTMLElement): boolean {
     const lineClamp = rawLineClamp.trim()
     const hasLineClamp = lineClamp !== "" && lineClamp !== "none"
     if (hasLineClamp) {
-      return el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1
+      return verticalOverflow || horizontalOverflow
     }
     if (style.textOverflow === "ellipsis") {
-      return el.scrollWidth > el.clientWidth + 1
+      return horizontalOverflow
     }
     return false
   }
 
   if (isClipped(root)) return true
-  for (const el of Array.from(root.querySelectorAll("*"))) {
+
+  // 迭代遍历子元素并跳过整棵 SVG 子树，避免 querySelectorAll("*") 分配与拷贝
+  const stack: Element[] = []
+  for (let child = root.lastElementChild; child; child = child.previousElementSibling) {
+    if (!(child instanceof SVGElement)) {
+      stack.push(child)
+    }
+  }
+
+  while (stack.length > 0) {
+    const el = stack.pop()!
     if (isClipped(el)) return true
+    for (let child = el.lastElementChild; child; child = child.previousElementSibling) {
+      if (!(child instanceof SVGElement)) {
+        stack.push(child)
+      }
+    }
   }
   return false
 }

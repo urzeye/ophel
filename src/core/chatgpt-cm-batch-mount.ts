@@ -103,12 +103,13 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
    */
   const isUninitializedEditorRoot = (parent: Node, child: Node): boolean => {
     if (!enabled || flushing) return false
-    if (!(parent instanceof pageWindow.Element)) return false
+    if (child.nodeType !== 1 || (child as Element).childElementCount !== 2) return false
+    if (parent.nodeType !== 1) return false
     if (!(child instanceof pageWindow.Element)) return false
+    if (!(parent instanceof pageWindow.Element)) return false
     if (!parent.isConnected || child.isConnected) return false
     if (child.ownerDocument !== pageDocument) return false
     if (child.classList.contains("cm-editor")) return false
-    if (child.childElementCount !== 2) return false
 
     const announced = child.firstElementChild
     const scroller = announced?.nextElementSibling
