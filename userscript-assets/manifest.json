@@ -139,8 +139,8 @@
     }
   },
   "requireUrls": {
-    "geminiWatermarkRemover": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.12.js",
-    "markdownVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-markdown-vendor-ophel-1.3.12.js",
-    "adaptersVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-adapters-vendor-ophel-1.3.12.js"
+    "geminiWatermarkRemover": "https://cdn.jsdelivr.net/gh/urzeye/ophel@64e5990a452e83c4057103957bd6aec47e60021f/userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.12.js",
+    "markdownVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@64e5990a452e83c4057103957bd6aec47e60021f/userscript-assets/ophel-markdown-vendor-ophel-1.3.12.js",
+    "adaptersVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@64e5990a452e83c4057103957bd6aec47e60021f/userscript-assets/ophel-adapters-vendor-ophel-1.3.12.js"
   }
 }
