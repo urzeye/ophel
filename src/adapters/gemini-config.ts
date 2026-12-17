@@ -197,8 +197,9 @@ const createGeminiConfig = (): GeminiSiteConfig => {
   const canvasSidePanel =
     "immersive-panel code-immersive-panel, code-immersive-panel, immersive-panel extended-response-panel:has(.code-editor), immersive-panel extended-response-panel:has(canvas-create-button)"
   const canvasCodePanel = `${canvasInlinePreview}, immersive-entry-chip inline-preview, ${canvasSidePanel}`
-  const canvasDocumentPanel =
-    'extended-response-panel:has(canvas-create-button), section[data-testid="inline-doc-sandbox"]:has([data-testid="doc-prosemirror-content"])'
+  const inlineCanvasDocumentPanel =
+    'section[data-testid="inline-doc-sandbox"]:has([data-testid="doc-prosemirror-content"])'
+  const canvasDocumentPanel = `extended-response-panel:has(canvas-create-button), ${inlineCanvasDocumentPanel}`
   const canvasPrevVersionButton =
     'button[data-testid="panel-previous-version"], gem-icon-button[arialabel*="上一版本" i] button, gem-icon-button[arialabel*="Previous version" i] button, button[aria-label*="上一版本" i], button[aria-label*="Previous version" i], gem-icon-button[fonticonname="undo"] button'
   const canvasNextVersionButton =
@@ -632,8 +633,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         '[data-testid="chat-response-action-bar"]',
         '[data-testid="elicitation"]',
         "[data-hide-from-message-actions]",
-        '[data-testid="inline-doc-sandbox"]',
-        '[data-stream-block="assistant_boq_bard_application_ast_ImmersiveEntryPoint"]',
+        inlineCanvasDocumentPanel,
+        '[data-stream-block="assistant_boq_bard_application_ast_ImmersiveEntryPoint"]:has(section[data-testid="inline-doc-sandbox"] [data-testid="doc-prosemirror-content"])',
         '[data-testid="response-language-live-region"]',
         "download-generated-image-button",
         ".generated-image-controls",

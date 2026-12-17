@@ -5228,6 +5228,24 @@ export class GeminiAdapter extends SiteAdapter {
       }
     }
 
+    // 4. 新版 React UI 内联 Canvas 文档面板（如 section[data-testid="inline-doc-sandbox"]）
+    const documentPanels = Array.from(
+      element.querySelectorAll<HTMLElement>(this.config.sitePrivateSelectors.canvasDocumentPanel),
+    )
+    for (const panel of documentPanels) {
+      if (seen.has(panel)) continue
+      if (panel.closest(this.config.sitePrivateSelectors.immersivePanel)) continue
+      const chip = panel.closest(this.config.sitePrivateSelectors.canvasEntryChip)
+      if (chip instanceof HTMLElement && seen.has(chip)) continue
+      if (
+        Array.from(seen).some((existing) => existing.contains(panel) || panel.contains(existing))
+      ) {
+        continue
+      }
+      seen.add(panel)
+      targets.push({ type: "preview", element: panel })
+    }
+
     return targets
   }
 
