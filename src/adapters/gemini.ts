@@ -1785,6 +1785,7 @@ export class GeminiAdapter extends SiteAdapter {
 
     let current: HTMLElement | null = anchor
     let closestInfiniteScroller: HTMLElement | null = null
+    let closestScrollable: HTMLElement | null = null
     while (current && current !== document.body) {
       if (!closestInfiniteScroller && current.tagName.toLowerCase() === "infinite-scroller") {
         closestInfiniteScroller = current
@@ -1793,15 +1794,21 @@ export class GeminiAdapter extends SiteAdapter {
       const style = window.getComputedStyle(current)
       const canScroll =
         /(auto|scroll|overlay)/i.test(style.overflowY) || current.classList.contains("chat-history")
-      if (canScroll && current.clientHeight > 0 && current.scrollHeight > current.clientHeight) {
-        return current
+      if (canScroll && current.clientHeight > 0) {
+        if (!closestScrollable) {
+          closestScrollable = current
+        }
+        if (current.scrollHeight > current.clientHeight) {
+          return current
+        }
       }
       current = current.parentElement
     }
 
-    return closestInfiniteScroller && closestInfiniteScroller.clientHeight > 0
-      ? closestInfiniteScroller
-      : null
+    if (closestInfiniteScroller && closestInfiniteScroller.clientHeight > 0) {
+      return closestInfiniteScroller
+    }
+    return closestScrollable
   }
 
   getConversationObserverConfig(): ConversationObserverConfig {
@@ -2155,10 +2162,10 @@ export class GeminiAdapter extends SiteAdapter {
       for (const item of candidates) {
         if (!this.isVisible(item)) continue
 
-        const deleteIcon = item.querySelector(
-          this.config.sitePrivateSelectors.conversationDeleteIcon,
-        )
-        if (deleteIcon) return item
+        const deleteIconSelector = this.config.sitePrivateSelectors.conversationDeleteIcon
+        if (item.matches(deleteIconSelector) || item.querySelector(deleteIconSelector) !== null) {
+          return item
+        }
 
         const text = this.getSignalText(item)
         if (!this.hasKeyword(text, GEMINI_DELETE_KEYWORDS)) continue
@@ -2545,6 +2552,13 @@ export class GeminiAdapter extends SiteAdapter {
         property: "max-width",
         noCenter: true, // 用户问题不需要居中
       },
+      {
+        // 新版 React UI 内层气泡自带 max-width: 508px，放开为 100% 以跟随外层容器宽度（且避免百分比值叠加缩放）
+        selector: 'section[data-test-id="user-query"] [data-testid="user-prompt-bubble"]',
+        property: "max-width",
+        value: "100%",
+        noCenter: true,
+      },
     ]
   }
 
@@ -2608,7 +2622,12 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   private isGeminiStopButtonElement(element: Element): boolean {
-    if (element.matches(".stop") || element.closest(".stop")) return true
+    if (
+      element.matches('.stop, [data-test-id="stop-button"], [data-testid="stop-button"]') ||
+      element.closest('.stop, [data-test-id="stop-button"], [data-testid="stop-button"]')
+    ) {
+      return true
+    }
     return Boolean(
       element.querySelector('mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"]'),
     )
@@ -2654,6 +2673,7 @@ export class GeminiAdapter extends SiteAdapter {
     for (const candidateScope of [
       editor?.closest(".input-area-container"),
       editor?.closest("input-container"),
+      editor?.closest("[data-chat-composer-dock]"),
       editor?.closest("form"),
     ]) {
       if (candidateScope && !scopes.includes(candidateScope)) {
@@ -2699,6 +2719,29 @@ export class GeminiAdapter extends SiteAdapter {
     }
 
     return firstVisibleFallback
+  }
+
+  /**
+   * 新版 React 表单发送按钮（button[data-test-id="send-button"][type="submit"]）仅调用原生
+   * click() 可能不触发 React form submit，优先通过 form.requestSubmit() 触发提交流程。
+   */
+  clickSubmitButton(submitButton: HTMLElement): void {
+    if (
+      submitButton instanceof HTMLButtonElement &&
+      submitButton.type === "submit" &&
+      submitButton.matches('[data-test-id="send-button"]')
+    ) {
+      const form = submitButton.closest("form")
+      if (form && typeof form.requestSubmit === "function") {
+        try {
+          form.requestSubmit(submitButton)
+          return
+        } catch {
+          // 降级为原生 click()
+        }
+      }
+    }
+    submitButton.click()
   }
 
   isValidTextarea(element: HTMLElement): boolean {
@@ -2889,11 +2932,16 @@ export class GeminiAdapter extends SiteAdapter {
         this.config.sitePrivateSelectors.shareResponseContainer,
       ) as HTMLElement
     }
-    return (
-      this.config.selectors.scrollContainer
-        .map((selector) => document.querySelector(selector))
-        .find((element): element is HTMLElement => element instanceof HTMLElement) || null
-    )
+    let firstMatch: HTMLElement | null = null
+    for (const selector of this.config.selectors.scrollContainer) {
+      const element = document.querySelector(selector)
+      if (!(element instanceof HTMLElement)) continue
+      if (!firstMatch) firstMatch = element
+      if (element.scrollHeight > element.clientHeight) {
+        return element
+      }
+    }
+    return firstMatch || super.getScrollContainer()
   }
 
   getResponseContainerSelector(): string {
@@ -4362,8 +4410,25 @@ export class GeminiAdapter extends SiteAdapter {
   private shouldSkipOutlineHeading(heading: Element): boolean {
     if (this.isInRenderedMarkdownContainer(heading)) return true
 
-    // 仅过滤 Gemini 注入的辅助可访问性标题与来源列表，避免误杀正常 Markdown 标题
+    // 仅过滤 Gemini 注入的辅助可访问性标题、零态引导、跟进建议与来源列表，避免误杀正常 Markdown 标题
     if (heading.matches(this.config.sitePrivateSelectors.visuallyHidden)) return true
+    if (heading.matches("article > h1")) return true
+    if (
+      heading.closest("[data-chat-scrollport]") &&
+      !heading.closest(this.config.selectors.assistantResponse)
+    ) {
+      return true
+    }
+    if (heading.closest('[data-testid="elicitation"], [data-hide-from-message-actions]')) {
+      return true
+    }
+    if (
+      heading.closest(
+        '[data-testid="inline-doc-sandbox"], [data-stream-block="assistant_boq_bard_application_ast_ImmersiveEntryPoint"]',
+      )
+    ) {
+      return true
+    }
     if (heading.closest("deep-research-source-lists")) return true
     if (
       heading.closest("deep-research-immersive-panel") &&
@@ -6389,14 +6454,29 @@ export class GeminiAdapter extends SiteAdapter {
     const container = document.querySelector(this.getResponseContainerSelector())
     if (!container) return outline
 
+    // 辅助函数：提取新版 React 对话单轮容器（article > div > div[id]）的稳定消息 ID（r_<hex>）
+    const getTurnExchangeId = (el: Element): string | null => {
+      const turnEl = el.closest("[data-chat-scrollport] article > div > div[id]")
+      if (turnEl?.id && /^[a-f0-9]{8,}$/i.test(turnEl.id)) {
+        return `r_${turnEl.id}`
+      }
+      return null
+    }
+
     // 辅助函数：提取 AI 回复的消息 ID
     const getMessageId = (el: Element): string | null => {
       const msgContent = el.closest(privateSelectors.outlineMessageContent)
-      if (msgContent && msgContent.id) {
-        const match = msgContent.id.match(/(r_[a-f0-9]+)/)
-        if (match) return match[1]
+      if (msgContent) {
+        const turnId = msgContent.getAttribute("data-model-response-turn-id")
+        const turnMatch = turnId?.match(/(r_[a-f0-9]+)/)
+        if (turnMatch) return turnMatch[1]
+
+        if (msgContent.id) {
+          const match = msgContent.id.match(/(r_[a-f0-9]+)/)
+          if (match) return match[1]
+        }
       }
-      return null
+      return getTurnExchangeId(el)
     }
 
     // 辅助函数：提取用户提问的消息 ID
@@ -6407,6 +6487,15 @@ export class GeminiAdapter extends SiteAdapter {
         const match = jslog.match(/BardVeMetadataKey.*?["'](r_[a-f0-9]+)["']/)
         if (match) return match[1]
       }
+      const turnId = getTurnExchangeId(el)
+      if (turnId) return turnId
+
+      const nextResponseTurnId = el.nextElementSibling
+        ?.querySelector("[data-model-response-turn-id]")
+        ?.getAttribute("data-model-response-turn-id")
+      const nextMatch = nextResponseTurnId?.match(/(r_[a-f0-9]+)/)
+      if (nextMatch) return nextMatch[1]
+
       return null
     }
 
@@ -6668,10 +6757,13 @@ export class GeminiAdapter extends SiteAdapter {
   getModelName(): string | null {
     const switchLabel = document.querySelector(this.config.sitePrivateSelectors.modelName)
     if (switchLabel) {
-      const firstSpan = switchLabel.querySelector("span")
-      if (firstSpan?.textContent) {
-        const text = firstSpan.textContent.trim()
-        if (text.length > 0 && text.length <= 20) {
+      const spans = Array.from(switchLabel.querySelectorAll("span"))
+      for (const span of spans) {
+        if (span.getAttribute("aria-hidden") === "true") continue
+        if (span.querySelector('[aria-hidden="true"]')) continue
+        const text = span.textContent?.trim() || ""
+        if (!text || text === "keyboard_arrow_down" || text === "expand_more") continue
+        if (text.length <= 20) {
           return text
         }
       }
@@ -6751,7 +6843,7 @@ export class GeminiAdapter extends SiteAdapter {
       const themeValue = targetMode === "dark" ? "Bard-Dark-Theme" : "Bard-Light-Theme"
       localStorage.setItem("Bard-Color-Theme", themeValue)
 
-      // 同时更新 body.className（Gemini 使用 body.dark-theme / body.light-theme）
+      // 同时更新 body.className（旧版 Angular）与 [data-root-style]（新版 React Island）
       if (targetMode === "dark") {
         document.body.classList.add("dark-theme")
         document.body.classList.remove("light-theme")
@@ -6759,6 +6851,9 @@ export class GeminiAdapter extends SiteAdapter {
         document.body.classList.remove("dark-theme")
         document.body.classList.add("light-theme")
       }
+      document.querySelectorAll("[data-root-style]").forEach((el) => {
+        el.setAttribute("data-root-style", targetMode)
+      })
 
       // 更新 colorScheme
       document.body.style.colorScheme = targetMode
