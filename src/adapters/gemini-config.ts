@@ -184,7 +184,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
   const conversationItem =
     'gem-nav-list-item[data-test-id="conversation"], div[data-test-id="conversation"]'
   const conversationList =
-    'conversations-list[data-test-id="all-conversations"], [data-test-id="side-nav"] nav:has([data-test-id="conversation"])'
+    'conversations-list[data-test-id="all-conversations"], [data-test-id="side-nav"] section nav:has([data-test-id="conversation"])'
   const conversationTitle = '.title-text, [data-test-id="conversation-title"]'
   const immersivePanel = "immersive-panel"
   const sharePage = "share-landing-page"
@@ -333,7 +333,10 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       ],
     },
     networkMonitor: {
-      urlPatterns: ["BardFrontendService", "StreamGenerate", "executeGraphqlStream"],
+      // 仅监听旧版 Angular 一次性流式 POST；新版 React UI 的 executeGraphqlStream 存在输入预热长连接
+      // （bidi_prewarm / candidateWarmSession）且与 oxygenChatTransport 并存，纳入会导致 NetworkMonitor 卡在 generating。
+      // 新版直接由 generating.existsSelectors（stop-button / data-turn-status）驱动 DOM 生成与完成检测。
+      urlPatterns: ["BardFrontendService", "StreamGenerate"],
       silenceThreshold: 3000,
     },
     modelSwitcher: {
@@ -500,8 +503,9 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         '[data-test-id="close-button"]',
       ].join(", "),
       chatsExpandableSection: 'expandable-section[data-test-id="chats-expandable-section"]',
-      chatsExpandableSectionFallback: 'expandable-section[storagekey="chats"]',
-      chatsExpandableSectionHost: "expandable-section",
+      chatsExpandableSectionFallback:
+        'expandable-section[storagekey="chats"], [data-test-id="side-nav"] section:has([data-test-id="conversation"]), [data-test-id="side-nav"] section:has(button[aria-expanded][aria-controls]):has(button[aria-haspopup="menu"]:not([data-test-id="actions-menu-button"]))',
+      chatsExpandableSectionHost: 'expandable-section, [data-test-id="side-nav"] section',
       conversationList,
       // 加载中 spinner 的 test-id 已由 loading-history-spinner 更名为 loading-content-spinner
       historyLoadingSpinner:

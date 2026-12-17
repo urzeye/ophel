@@ -1778,9 +1778,11 @@ export class GeminiAdapter extends SiteAdapter {
 
   private getChatsScrollableContainer(): Element | null {
     const privateSelectors = this.config.sitePrivateSelectors
+    // 优先从具体会话条目向上找滚动容器，避免 conversationList 命中外层包裹节点时越过真实滚动容器
     const anchor =
+      document.querySelector(this.config.conversation.itemSelector) ??
       document.querySelector(privateSelectors.conversationList) ??
-      document.querySelector(this.config.conversation.itemSelector)
+      this.getChatsExpandableSection()
     if (!(anchor instanceof HTMLElement)) return null
 
     let current: HTMLElement | null = anchor

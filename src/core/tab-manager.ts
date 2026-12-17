@@ -59,6 +59,8 @@ export class TabManager {
   // 用户是否已查看过本轮生成完成的结果（用于 hideStatusWhenRead 功能）
   // true = 用户已查看，不应再显示 ✅；false = 用户尚未查看，可显示 ✅
   private completionViewed = false
+  // 纯 DOM 生成检测（无 NetworkMonitor 结束事件的站点）在后台完成后的未读完成标记
+  private domUnreadCompletion = false
 
   // 对话标题缓存（避免读取被污染的标签页标题）
   private lastConversationTitle: string | null = null
@@ -187,6 +189,7 @@ export class TabManager {
     this.clearTitleUpdateTimer()
     this.stopNotificationPlayback()
     this.resetGenerationConfirmationState()
+    this.domUnreadCompletion = false
     this.stopTitleObserver()
     window.removeEventListener("message", this.boundHandleMessage)
     document.removeEventListener("visibilitychange", this.boundVisibilityHandler)
@@ -305,6 +308,7 @@ export class TabManager {
 
     return (
       this.aiState !== "generating" &&
+      this.lastAiState !== "generating" &&
       !this.currentNetworkGenerationPending &&
       !this.currentGenerationUsesDomCompletion &&
       this.generationConfirmationIntervalId === null &&
@@ -413,13 +417,16 @@ export class TabManager {
    * 与是否改写标题无关，所以在标题门控之前执行。
    */
   private detectDomCompletion(isGenerating: boolean) {
-    if (
-      this.lastAiState === "generating" &&
-      !isGenerating &&
-      this.isUserAway() &&
-      this.aiState !== "completed"
-    ) {
-      this.sendCompletionNotification()
+    if (isGenerating) {
+      this.domUnreadCompletion = false
+    } else if (this.lastAiState === "generating" && this.aiState !== "completed") {
+      const isAway = this.isUserAway()
+      if (isAway || this.settings.notifyWhenFocused) {
+        this.sendCompletionNotification()
+      }
+      if (isAway) {
+        this.domUnreadCompletion = true
+      }
     }
     this.lastAiState = isGenerating ? "generating" : "idle"
   }
@@ -438,7 +445,9 @@ export class TabManager {
 
     // hideStatusWhenRead 模式：✅ 只在 completed 且未查看时出现
     if (this.settings.hideStatusWhenRead) {
-      if (this.aiState === "completed" && !this.completionViewed) return "✅ "
+      if ((this.aiState === "completed" && !this.completionViewed) || this.domUnreadCompletion) {
+        return "✅ "
+      }
       return ""
     }
 
@@ -694,6 +703,7 @@ export class TabManager {
     if (this.aiState !== "generating") {
       this.lastAiState = this.aiState
       this.aiState = "generating"
+      this.domUnreadCompletion = false
       // 新一轮生成开始，重置完成查看标记
       if (this.settings.hideStatusWhenRead) {
         this.completionViewed = false
@@ -851,6 +861,9 @@ export class TabManager {
 
     if (!isAway) {
       this.stopNotificationPlayback({ stopCurrentAudio: false })
+    } else if (this.lastAiState !== "generating" && this.isCurrentlyGenerating()) {
+      // 用户刚发起提问就立刻切走标签页时，提前同步一次生成态，防止进入 15s 后台空闲降频漏检短回复
+      this.updateTabName()
     }
 
     // 用户切换回页面时，检查 DOM 状态
@@ -862,11 +875,15 @@ export class TabManager {
     }
 
     // 用户切回已完成的标签页，标记为已查看（隐藏 ✅）
-    if (this.aiState === "completed" && !isAway) {
-      if (!this.completionViewed) {
+    if (
+      !isAway &&
+      (this.domUnreadCompletion || (this.aiState === "completed" && !this.completionViewed))
+    ) {
+      this.domUnreadCompletion = false
+      if (this.aiState === "completed") {
         this.completionViewed = true
-        this.updateTabName(true)
       }
+      this.updateTabName(true)
     }
 
     this.scheduleNextTitleUpdate(true)
@@ -886,6 +903,9 @@ export class TabManager {
     }
 
     // 用户回到已完成的页面，标记为已查看
+    if (this.domUnreadCompletion) {
+      this.domUnreadCompletion = false
+    }
     if (this.aiState === "completed") {
       if (!this.completionViewed) {
         this.completionViewed = true
@@ -902,6 +922,9 @@ export class TabManager {
    * 窗口失去焦点事件处理
    */
   private onWindowBlur() {
+    if (this.lastAiState !== "generating" && this.isCurrentlyGenerating()) {
+      this.updateTabName()
+    }
     this.scheduleNextTitleUpdate(true)
   }
 
