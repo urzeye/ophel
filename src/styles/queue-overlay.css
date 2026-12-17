@@ -1000,20 +1000,34 @@
   min-height: 0;
 }
 
-.gh-queue-batch-preview-list {
+/* 批量弹窗 Portal 挂在宿主页 body 下，Tailwind Preflight 等站点样式会重置 ol { list-style: none }；
+   显式恢复 decimal 序号与块级列表流，避免在 Claude / ChatGPT 等站点丢失预览编号 */
+.gh-queue-batch-dialog .gh-queue-batch-preview-list {
   margin: 0;
-  padding-left: 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  padding-left: 22px;
+  display: block;
+  list-style: decimal outside;
 }
 
-.gh-queue-batch-preview-item {
+.gh-queue-batch-dialog .gh-queue-batch-preview-item {
+  display: list-item;
+  list-style: inherit;
+  margin: 0;
+  padding: 0;
   color: var(--gh-text, #1f2937);
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.gh-queue-batch-dialog .gh-queue-batch-preview-item + .gh-queue-batch-preview-item {
+  margin-top: 6px;
+}
+
+.gh-queue-batch-dialog .gh-queue-batch-preview-item::marker {
+  color: var(--gh-text-secondary, #6b7280);
+  font-variant-numeric: tabular-nums;
 }
 
 .gh-queue-batch-preview-empty,

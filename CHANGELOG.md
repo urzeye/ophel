@@ -17,6 +17,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 - **Gemini new UI compatibility** — Adapted to Gemini's new interface to restore outlines, top and bottom scrolling, inline bookmarks, prompt insertion and clearing, Page Width, Clean Mode, host theme sync, and conversation export. (#1140, #1141)
 - **Gemini new UI sidebar sync and completion status** — Fixed sidebar conversation sync stalling as incomplete and tab titles staying stuck on the generating indicator after replies finish on Gemini's new interface. (#1141)
+- **Batch Add to Queue preview numbering** — Fixed an issue where the Preview list in Batch Add to Queue did not display item numbers on Claude, ChatGPT, and similar sites. (#1121, #1142)
 
 ---
 
