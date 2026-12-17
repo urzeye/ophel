@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-16T14:19:23.828Z",
-  "version": "1.3.11",
+  "generatedAt": "2026-12-17T13:25:26.454Z",
+  "version": "1.3.12",
   "resources": {
     "ophelSettingsData": {
       "fileName": "ophel.settings-data.6c0d5672ce5a.json",
@@ -15,8 +15,8 @@
       "relativePath": "userscript-assets/ophel.inline-styles.62b1ce15eee7.json"
     },
     "ophelHostStyles": {
-      "fileName": "ophel.host-styles.931e87c99218.css",
-      "relativePath": "userscript-assets/ophel.host-styles.931e87c99218.css"
+      "fileName": "ophel.host-styles.34aa24c60e7a.css",
+      "relativePath": "userscript-assets/ophel.host-styles.34aa24c60e7a.css"
     },
     "ophelCustomStyleTemplate": {
       "fileName": "ophel.custom-style-template.3b1c4ce0cde8.css",
@@ -125,22 +125,22 @@
   },
   "requires": {
     "geminiWatermarkRemover": {
-      "fileName": "ophel-gemini-watermark-remover-1.0.17-ophel-1.3.11.js",
-      "relativePath": "userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.11.js",
+      "fileName": "ophel-gemini-watermark-remover-1.0.17-ophel-1.3.12.js",
+      "relativePath": "userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.12.js",
       "version": "1.0.17"
     },
     "markdownVendor": {
-      "fileName": "ophel-markdown-vendor-ophel-1.3.11.js",
-      "relativePath": "userscript-assets/ophel-markdown-vendor-ophel-1.3.11.js"
+      "fileName": "ophel-markdown-vendor-ophel-1.3.12.js",
+      "relativePath": "userscript-assets/ophel-markdown-vendor-ophel-1.3.12.js"
     },
     "adaptersVendor": {
-      "fileName": "ophel-adapters-vendor-ophel-1.3.11.js",
-      "relativePath": "userscript-assets/ophel-adapters-vendor-ophel-1.3.11.js"
+      "fileName": "ophel-adapters-vendor-ophel-1.3.12.js",
+      "relativePath": "userscript-assets/ophel-adapters-vendor-ophel-1.3.12.js"
     }
   },
   "requireUrls": {
-    "geminiWatermarkRemover": "https://cdn.jsdelivr.net/gh/urzeye/ophel@f6bd89d57e1164e1dcd8cb845ff38594f458689d/userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.11.js",
-    "markdownVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@f6bd89d57e1164e1dcd8cb845ff38594f458689d/userscript-assets/ophel-markdown-vendor-ophel-1.3.11.js",
-    "adaptersVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@f6bd89d57e1164e1dcd8cb845ff38594f458689d/userscript-assets/ophel-adapters-vendor-ophel-1.3.11.js"
+    "geminiWatermarkRemover": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-gemini-watermark-remover-1.0.17-ophel-1.3.12.js",
+    "markdownVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-markdown-vendor-ophel-1.3.12.js",
+    "adaptersVendor": "https://cdn.jsdelivr.net/gh/urzeye/ophel@userscript-assets/userscript-assets/ophel-adapters-vendor-ophel-1.3.12.js"
   }
 }
