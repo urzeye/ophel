@@ -1778,13 +1778,16 @@ export class GeminiAdapter extends SiteAdapter {
 
   private getChatsScrollableContainer(): Element | null {
     const privateSelectors = this.config.sitePrivateSelectors
+    // 优先从具体会话条目向上找滚动容器，避免 conversationList 命中外层包裹节点时越过真实滚动容器
     const anchor =
+      document.querySelector(this.config.conversation.itemSelector) ??
       document.querySelector(privateSelectors.conversationList) ??
-      document.querySelector(this.config.conversation.itemSelector)
+      this.getChatsExpandableSection()
     if (!(anchor instanceof HTMLElement)) return null
 
     let current: HTMLElement | null = anchor
     let closestInfiniteScroller: HTMLElement | null = null
+    let closestScrollable: HTMLElement | null = null
     while (current && current !== document.body) {
       if (!closestInfiniteScroller && current.tagName.toLowerCase() === "infinite-scroller") {
         closestInfiniteScroller = current
@@ -1793,15 +1796,21 @@ export class GeminiAdapter extends SiteAdapter {
       const style = window.getComputedStyle(current)
       const canScroll =
         /(auto|scroll|overlay)/i.test(style.overflowY) || current.classList.contains("chat-history")
-      if (canScroll && current.clientHeight > 0 && current.scrollHeight > current.clientHeight) {
-        return current
+      if (canScroll && current.clientHeight > 0) {
+        if (!closestScrollable) {
+          closestScrollable = current
+        }
+        if (current.scrollHeight > current.clientHeight) {
+          return current
+        }
       }
       current = current.parentElement
     }
 
-    return closestInfiniteScroller && closestInfiniteScroller.clientHeight > 0
-      ? closestInfiniteScroller
-      : null
+    if (closestInfiniteScroller && closestInfiniteScroller.clientHeight > 0) {
+      return closestInfiniteScroller
+    }
+    return closestScrollable
   }
 
   getConversationObserverConfig(): ConversationObserverConfig {
@@ -2155,10 +2164,10 @@ export class GeminiAdapter extends SiteAdapter {
       for (const item of candidates) {
         if (!this.isVisible(item)) continue
 
-        const deleteIcon = item.querySelector(
-          this.config.sitePrivateSelectors.conversationDeleteIcon,
-        )
-        if (deleteIcon) return item
+        const deleteIconSelector = this.config.sitePrivateSelectors.conversationDeleteIcon
+        if (item.matches(deleteIconSelector) || item.querySelector(deleteIconSelector) !== null) {
+          return item
+        }
 
         const text = this.getSignalText(item)
         if (!this.hasKeyword(text, GEMINI_DELETE_KEYWORDS)) continue
@@ -2545,6 +2554,13 @@ export class GeminiAdapter extends SiteAdapter {
         property: "max-width",
         noCenter: true, // 用户问题不需要居中
       },
+      {
+        // 新版 React UI 内层气泡自带 max-width: 508px，放开为 100% 以跟随外层容器宽度（且避免百分比值叠加缩放）
+        selector: 'section[data-test-id="user-query"] [data-testid="user-prompt-bubble"]',
+        property: "max-width",
+        value: "100%",
+        noCenter: true,
+      },
     ]
   }
 
@@ -2608,7 +2624,12 @@ export class GeminiAdapter extends SiteAdapter {
   }
 
   private isGeminiStopButtonElement(element: Element): boolean {
-    if (element.matches(".stop") || element.closest(".stop")) return true
+    if (
+      element.matches('.stop, [data-test-id="stop-button"], [data-testid="stop-button"]') ||
+      element.closest('.stop, [data-test-id="stop-button"], [data-testid="stop-button"]')
+    ) {
+      return true
+    }
     return Boolean(
       element.querySelector('mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"]'),
     )
@@ -2654,6 +2675,7 @@ export class GeminiAdapter extends SiteAdapter {
     for (const candidateScope of [
       editor?.closest(".input-area-container"),
       editor?.closest("input-container"),
+      editor?.closest("[data-chat-composer-dock]"),
       editor?.closest("form"),
     ]) {
       if (candidateScope && !scopes.includes(candidateScope)) {
@@ -2701,6 +2723,29 @@ export class GeminiAdapter extends SiteAdapter {
     return firstVisibleFallback
   }
 
+  /**
+   * 新版 React 表单发送按钮（button[data-test-id="send-button"][type="submit"]）仅调用原生
+   * click() 可能不触发 React form submit，优先通过 form.requestSubmit() 触发提交流程。
+   */
+  clickSubmitButton(submitButton: HTMLElement): void {
+    if (
+      submitButton instanceof HTMLButtonElement &&
+      submitButton.type === "submit" &&
+      submitButton.matches('[data-test-id="send-button"]')
+    ) {
+      const form = submitButton.closest("form")
+      if (form && typeof form.requestSubmit === "function") {
+        try {
+          form.requestSubmit(submitButton)
+          return
+        } catch {
+          // 降级为原生 click()
+        }
+      }
+    }
+    submitButton.click()
+  }
+
   isValidTextarea(element: HTMLElement): boolean {
     if (!this.isTextareaVisible(element)) return false
     if (isInsideOphelUi(element)) return false
@@ -2739,6 +2784,259 @@ export class GeminiAdapter extends SiteAdapter {
     return false
   }
 
+  private isLexicalEditor(editor: HTMLElement): boolean {
+    return editor.matches("[data-lexical-editor]")
+  }
+
+  private normalizeLexicalText(text: string): string {
+    return text
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+      .replace(/\u00A0/g, " ")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n")
+      .replace(/\n{2,}/g, "\n")
+      .trim()
+  }
+
+  private hasExpectedLexicalContent(editor: HTMLElement, content: string): boolean {
+    const expected = this.normalizeLexicalText(content)
+    if (!expected) {
+      return (
+        getEditorText(editor)
+          .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+          .trim().length === 0
+      )
+    }
+    const rendered = typeof editor.innerText === "string" ? editor.innerText : getEditorText(editor)
+    return this.normalizeLexicalText(rendered) === expected
+  }
+
+  /**
+   * 校验 Lexical 编辑器内容并确认通过异步调和后未被模型还原。
+   * Lexical 收到 DOM 变更后会在微任务/下一帧按内部 EditorState 重建节点，
+   * 命中目标后额外等待 40ms 二次确认，避免出现“同步瞬时清空随即回弹”的假成功。
+   */
+  private async waitForLexicalEditorContent(
+    editor: HTMLElement,
+    content: string,
+    isCurrentOperation: () => boolean,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() <= deadline) {
+      if (!isCurrentOperation()) return false
+      if (this.hasExpectedLexicalContent(editor, content)) {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        if (!isCurrentOperation()) return false
+        if (this.hasExpectedLexicalContent(editor, content)) return true
+      }
+      if (Date.now() >= deadline) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    return false
+  }
+
+  private selectLexicalEditorContents(editor: HTMLElement): boolean {
+    editor.focus()
+    if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
+      return false
+    }
+
+    const doc = editor.ownerDocument
+    const selection = doc.getSelection()
+    if (!selection) return false
+
+    const walker = doc.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
+    let firstText: Node | null = null
+    let lastText: Node | null = null
+    let current = walker.nextNode()
+    while (current) {
+      if (!firstText) firstText = current
+      lastText = current
+      current = walker.nextNode()
+    }
+
+    try {
+      const range = doc.createRange()
+      if (firstText && lastText) {
+        range.setStart(firstText, 0)
+        range.setEnd(lastText, (lastText.textContent || "").length)
+      } else {
+        range.selectNodeContents(editor)
+      }
+      selection.removeAllRanges()
+      selection.addRange(range)
+    } catch {
+      try {
+        selection.selectAllChildren(editor)
+      } catch {
+        return false
+      }
+    }
+
+    try {
+      doc.dispatchEvent(new Event("selectionchange"))
+    } catch {
+      // ignore
+    }
+    return true
+  }
+
+  private async clearLexicalEditor(
+    editor: HTMLElement,
+    isCurrentOperation: () => boolean,
+  ): Promise<boolean> {
+    if (!isCurrentOperation()) return false
+    if (this.hasExpectedLexicalContent(editor, "")) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      if (isCurrentOperation() && this.hasExpectedLexicalContent(editor, "")) {
+        return true
+      }
+    }
+
+    // Lexical 内部选区靠 selectionchange 异步同步；execCommand("delete") 与直写 DOM 都会被
+    // Lexical reconciler 还原，必须让出事件循环等内部选区同步后再派发模型级删除事件。
+    const methods: Array<{
+      kind: "beforeinput" | "keydownBackspace" | "cut"
+      rounds: number
+    }> = [
+      { kind: "beforeinput", rounds: 2 },
+      { kind: "keydownBackspace", rounds: 2 },
+      { kind: "cut", rounds: 1 },
+    ]
+
+    for (const { kind, rounds } of methods) {
+      for (let round = 0; round < rounds; round++) {
+        if (!isCurrentOperation()) return false
+        if (!this.selectLexicalEditorContents(editor)) return false
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        if (!isCurrentOperation()) return false
+
+        try {
+          if (kind === "beforeinput") {
+            editor.dispatchEvent(
+              new InputEvent("beforeinput", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                inputType: "deleteContentBackward",
+              }),
+            )
+          } else if (kind === "keydownBackspace") {
+            editor.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "Backspace",
+                code: "Backspace",
+                keyCode: 8,
+                which: 8,
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+              }),
+            )
+          } else {
+            editor.dispatchEvent(
+              new ClipboardEvent("cut", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                clipboardData: new DataTransfer(),
+              }),
+            )
+          }
+        } catch {
+          // 事件构造不支持时继续尝试下一种模型事件
+        }
+
+        if (await this.waitForLexicalEditorContent(editor, "", isCurrentOperation, 240)) {
+          return true
+        }
+      }
+    }
+
+    return false
+  }
+
+  private async insertLexicalPrompt(
+    editor: HTMLElement,
+    content: string,
+    isCurrentOperation: () => boolean,
+  ): Promise<boolean> {
+    if (!content) {
+      return this.clearLexicalEditor(editor, isCurrentOperation)
+    }
+
+    // 实测新版 Gemini（Lexical）：execCommand("insertText") 插入多行时第二行起会在调和时丢失，
+    // 必须通过 paste / beforeinput 进入 Lexical 模型；若编辑器原有内容未被覆盖则先模型级清场再试。
+    const attempts: Array<"paste" | "beforeinputPaste" | "beforeinputText"> = [
+      "paste",
+      "beforeinputPaste",
+      "beforeinputText",
+    ]
+    let attempted = false
+
+    for (const attempt of attempts) {
+      if (!isCurrentOperation()) return false
+      if (attempted && !this.hasExpectedLexicalContent(editor, "")) {
+        const cleared = await this.clearLexicalEditor(editor, isCurrentOperation)
+        if (!cleared) return false
+      }
+
+      if (!this.selectLexicalEditorContents(editor)) return false
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      if (!isCurrentOperation()) return false
+      attempted = true
+
+      try {
+        if (attempt === "paste") {
+          const dataTransfer = new DataTransfer()
+          dataTransfer.setData("text/plain", content)
+          editor.dispatchEvent(
+            new ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              clipboardData: dataTransfer,
+            }),
+          )
+        } else if (attempt === "beforeinputPaste") {
+          const dataTransfer = new DataTransfer()
+          dataTransfer.setData("text/plain", content)
+          editor.dispatchEvent(
+            new InputEvent("beforeinput", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              inputType: "insertFromPaste",
+              data: content,
+              dataTransfer,
+            }),
+          )
+        } else {
+          editor.dispatchEvent(
+            new InputEvent("beforeinput", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              inputType: "insertText",
+              data: content,
+            }),
+          )
+        }
+      } catch {
+        // 事件构造失败时尝试下一种模型事件
+      }
+
+      if (await this.waitForLexicalEditorContent(editor, content, isCurrentOperation, 320)) {
+        return true
+      }
+    }
+
+    return false
+  }
+
   private selectEditorContents(editor: HTMLElement): void {
     const selection = window.getSelection()
     if (!selection) return
@@ -2760,6 +3058,10 @@ export class GeminiAdapter extends SiteAdapter {
     }
 
     const isCurrentOperation = () => operationId === this.editorOperationId && editor.isConnected
+
+    if (this.isLexicalEditor(editor)) {
+      return this.insertLexicalPrompt(editor, content, isCurrentOperation)
+    }
 
     editor.focus()
     if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
@@ -2843,13 +3145,24 @@ export class GeminiAdapter extends SiteAdapter {
     return this.hasExpectedEditorContent(editor, content)
   }
 
-  clearTextarea(): void {
-    this.editorOperationId++
+  async clearTextarea(): Promise<boolean> {
+    const operationId = ++this.editorOperationId
+    const initialUrl = window.location.href
     const editor = this.getTextareaElement()
-    if (!editor) return
+    if (!editor) return false
     if (!editor.isConnected) {
       this.textarea = null
-      return
+      return false
+    }
+
+    if (this.isLexicalEditor(editor)) {
+      return this.clearLexicalEditor(
+        editor,
+        () =>
+          operationId === this.editorOperationId &&
+          editor.isConnected &&
+          window.location.href === initialUrl,
+      )
     }
 
     editor.focus()
@@ -2863,7 +3176,7 @@ export class GeminiAdapter extends SiteAdapter {
     }
 
     if (this.hasExpectedEditorContent(editor, "")) {
-      return
+      return true
     }
 
     editor.textContent = ""
@@ -2879,6 +3192,7 @@ export class GeminiAdapter extends SiteAdapter {
       }),
     )
     editor.dispatchEvent(new Event("change", { bubbles: true }))
+    return this.hasExpectedEditorContent(editor, "")
   }
 
   // ==================== 滚动容器 ====================
@@ -2889,11 +3203,16 @@ export class GeminiAdapter extends SiteAdapter {
         this.config.sitePrivateSelectors.shareResponseContainer,
       ) as HTMLElement
     }
-    return (
-      this.config.selectors.scrollContainer
-        .map((selector) => document.querySelector(selector))
-        .find((element): element is HTMLElement => element instanceof HTMLElement) || null
-    )
+    let firstMatch: HTMLElement | null = null
+    for (const selector of this.config.selectors.scrollContainer) {
+      const element = document.querySelector(selector)
+      if (!(element instanceof HTMLElement)) continue
+      if (!firstMatch) firstMatch = element
+      if (element.scrollHeight > element.clientHeight) {
+        return element
+      }
+    }
+    return firstMatch || super.getScrollContainer()
   }
 
   getResponseContainerSelector(): string {
@@ -4362,8 +4681,25 @@ export class GeminiAdapter extends SiteAdapter {
   private shouldSkipOutlineHeading(heading: Element): boolean {
     if (this.isInRenderedMarkdownContainer(heading)) return true
 
-    // 仅过滤 Gemini 注入的辅助可访问性标题与来源列表，避免误杀正常 Markdown 标题
+    // 仅过滤 Gemini 注入的辅助可访问性标题、零态引导、跟进建议与来源列表，避免误杀正常 Markdown 标题
     if (heading.matches(this.config.sitePrivateSelectors.visuallyHidden)) return true
+    if (heading.matches("article > h1")) return true
+    if (
+      heading.closest("[data-chat-scrollport]") &&
+      !heading.closest(this.config.selectors.assistantResponse)
+    ) {
+      return true
+    }
+    if (heading.closest('[data-testid="elicitation"], [data-hide-from-message-actions]')) {
+      return true
+    }
+    if (
+      heading.closest(
+        '[data-testid="inline-doc-sandbox"], [data-stream-block="assistant_boq_bard_application_ast_ImmersiveEntryPoint"]',
+      )
+    ) {
+      return true
+    }
     if (heading.closest("deep-research-source-lists")) return true
     if (
       heading.closest("deep-research-immersive-panel") &&
@@ -4890,6 +5226,24 @@ export class GeminiAdapter extends SiteAdapter {
         seen.add(card)
         targets.push({ type: "card", element: card })
       }
+    }
+
+    // 4. 新版 React UI 内联 Canvas 文档面板（如 section[data-testid="inline-doc-sandbox"]）
+    const documentPanels = Array.from(
+      element.querySelectorAll<HTMLElement>(this.config.sitePrivateSelectors.canvasDocumentPanel),
+    )
+    for (const panel of documentPanels) {
+      if (seen.has(panel)) continue
+      if (panel.closest(this.config.sitePrivateSelectors.immersivePanel)) continue
+      const chip = panel.closest(this.config.sitePrivateSelectors.canvasEntryChip)
+      if (chip instanceof HTMLElement && seen.has(chip)) continue
+      if (
+        Array.from(seen).some((existing) => existing.contains(panel) || panel.contains(existing))
+      ) {
+        continue
+      }
+      seen.add(panel)
+      targets.push({ type: "preview", element: panel })
     }
 
     return targets
@@ -6389,14 +6743,29 @@ export class GeminiAdapter extends SiteAdapter {
     const container = document.querySelector(this.getResponseContainerSelector())
     if (!container) return outline
 
+    // 辅助函数：提取新版 React 对话单轮容器（article > div > div[id]）的稳定消息 ID（r_<hex>）
+    const getTurnExchangeId = (el: Element): string | null => {
+      const turnEl = el.closest("[data-chat-scrollport] article > div > div[id]")
+      if (turnEl?.id && /^[a-f0-9]{8,}$/i.test(turnEl.id)) {
+        return `r_${turnEl.id}`
+      }
+      return null
+    }
+
     // 辅助函数：提取 AI 回复的消息 ID
     const getMessageId = (el: Element): string | null => {
       const msgContent = el.closest(privateSelectors.outlineMessageContent)
-      if (msgContent && msgContent.id) {
-        const match = msgContent.id.match(/(r_[a-f0-9]+)/)
-        if (match) return match[1]
+      if (msgContent) {
+        const turnId = msgContent.getAttribute("data-model-response-turn-id")
+        const turnMatch = turnId?.match(/(r_[a-f0-9]+)/)
+        if (turnMatch) return turnMatch[1]
+
+        if (msgContent.id) {
+          const match = msgContent.id.match(/(r_[a-f0-9]+)/)
+          if (match) return match[1]
+        }
       }
-      return null
+      return getTurnExchangeId(el)
     }
 
     // 辅助函数：提取用户提问的消息 ID
@@ -6407,6 +6776,15 @@ export class GeminiAdapter extends SiteAdapter {
         const match = jslog.match(/BardVeMetadataKey.*?["'](r_[a-f0-9]+)["']/)
         if (match) return match[1]
       }
+      const turnId = getTurnExchangeId(el)
+      if (turnId) return turnId
+
+      const nextResponseTurnId = el.nextElementSibling
+        ?.querySelector("[data-model-response-turn-id]")
+        ?.getAttribute("data-model-response-turn-id")
+      const nextMatch = nextResponseTurnId?.match(/(r_[a-f0-9]+)/)
+      if (nextMatch) return nextMatch[1]
+
       return null
     }
 
@@ -6668,10 +7046,13 @@ export class GeminiAdapter extends SiteAdapter {
   getModelName(): string | null {
     const switchLabel = document.querySelector(this.config.sitePrivateSelectors.modelName)
     if (switchLabel) {
-      const firstSpan = switchLabel.querySelector("span")
-      if (firstSpan?.textContent) {
-        const text = firstSpan.textContent.trim()
-        if (text.length > 0 && text.length <= 20) {
+      const spans = Array.from(switchLabel.querySelectorAll("span"))
+      for (const span of spans) {
+        if (span.getAttribute("aria-hidden") === "true") continue
+        if (span.querySelector('[aria-hidden="true"]')) continue
+        const text = span.textContent?.trim() || ""
+        if (!text || text === "keyboard_arrow_down" || text === "expand_more") continue
+        if (text.length <= 20) {
           return text
         }
       }
@@ -6751,7 +7132,7 @@ export class GeminiAdapter extends SiteAdapter {
       const themeValue = targetMode === "dark" ? "Bard-Dark-Theme" : "Bard-Light-Theme"
       localStorage.setItem("Bard-Color-Theme", themeValue)
 
-      // 同时更新 body.className（Gemini 使用 body.dark-theme / body.light-theme）
+      // 同时更新 body.className（旧版 Angular）与 [data-root-style]（新版 React Island）
       if (targetMode === "dark") {
         document.body.classList.add("dark-theme")
         document.body.classList.remove("light-theme")
@@ -6759,6 +7140,9 @@ export class GeminiAdapter extends SiteAdapter {
         document.body.classList.remove("dark-theme")
         document.body.classList.add("light-theme")
       }
+      document.querySelectorAll("[data-root-style]").forEach((el) => {
+        el.setAttribute("data-root-style", targetMode)
+      })
 
       // 更新 colorScheme
       document.body.style.colorScheme = targetMode

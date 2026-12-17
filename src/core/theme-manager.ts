@@ -530,6 +530,9 @@ export class ThemeManager {
             document.body.classList.remove("dark-theme")
             document.body.classList.add("light-theme")
           }
+          document.querySelectorAll("[data-root-style]").forEach((el) => {
+            el.setAttribute("data-root-style", targetMode)
+          })
           document.body.style.colorScheme = targetMode
           runAfterThemeTransition(() => {
             window.dispatchEvent(

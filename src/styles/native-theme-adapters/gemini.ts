@@ -2,13 +2,17 @@ export const geminiNativeThemeCss = `
 /* =============================================
  * Gemini 站点原生主题适配器 (Gemini Theme Adapter)
  * ============================================= */
-:root body.light-theme, :root body.dark-theme, :root {
-  /* 1. 核心页面背景层 */
+:root body.light-theme, :root body.dark-theme, :root, [data-root-style] {
+  /* 1. 核心页面背景层（兼容旧版 --bard-color-lm-* 与新版 React/Luminous --lumi-sys-color--*） */
   --bard-color-lm-surface: var(--gh-bg) !important;
   --bard-color-lm-surface-bright: var(--gh-bg) !important;
   --bard-color-lm-surface-dim: var(--gh-bg-secondary) !important;
   --bard-color-footer-background: var(--gh-bg-secondary) !important;
   --bard-color-inverse-primary-background: var(--gh-bg-tertiary) !important;
+  --lumi-sys-color--surface: var(--gh-bg) !important;
+  --lumi-sys-color--surface-background: var(--gh-bg) !important;
+  --lumi-sys-color--surface-bright: var(--gh-bg) !important;
+  --lumi-sys-color--surface-dim: var(--gh-bg-secondary) !important;
 
   /* 2. 侧边栏与浮动层：使用极其微弱的主色调混合背景，避免大面积色块导致“太亮”或“太腻” */
   --bard-color-sidenav-background-desktop: color-mix(in srgb, var(--gh-primary) 5%, var(--gh-bg)) !important;
@@ -22,6 +26,8 @@ export const geminiNativeThemeCss = `
   --bard-color-sentence-words-color: var(--gh-text-secondary) !important;
   --bard-color-image-lightbox-text: var(--gh-text-tertiary) !important;
   --bard-color-code-comment: var(--gh-text-tertiary) !important;
+  --lumi-sys-color--on-surface: var(--gh-text) !important;
+  --lumi-sys-color--on-surface-variant: var(--gh-text-secondary) !important;
 
   /* 4. 品牌高亮与强调色（绑定我们插件的主题色段） */
   --bard-color-surface-tint: var(--gh-primary) !important;
@@ -42,6 +48,6 @@ export const geminiNativeThemeCss = `
 
 /* 仅在 AI 回复容器内覆盖 surface-container-high（用于代码块背景），
  * 不在 :root 全局设置，以免影响用户气泡等其他使用该变量的元素 */
-model-response, .model-response-container {
+model-response, .model-response-container, section[data-test-id="model-response"] {
   --gem-sys-color--surface-container-high: var(--gh-bg-tertiary) !important;
 }`

@@ -172,16 +172,20 @@ export interface GeminiSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时递增（相对上一 release 版本 +1），使旧缓存 patch 自动失效。一次发版周期内无需重复递增。 */
-export const GEMINI_CONFIG_VERSION = 12
+export const GEMINI_CONFIG_VERSION = 13
 
 const createGeminiConfig = (): GeminiSiteConfig => {
-  const userQuery = "user-query"
-  const assistantResponse = "model-response"
-  const responseContainer = "infinite-scroller.chat-history"
+  // 兼容旧版 Angular 自定义元素与新版 React/Base-UI（data-chat-island-root）双架构；
+  // 使用 :is(...) 包裹以便在后代组合器与伪元素选择器中安全复用。
+  const userQuery = ':is(user-query, section[data-test-id="user-query"])'
+  const assistantResponse = ':is(model-response, section[data-test-id="model-response"])'
+  const responseContainer = ":is(infinite-scroller.chat-history, [data-chat-scrollport])"
   const shareResponseContainer = "div.content-container"
-  const conversationItem = 'gem-nav-list-item[data-test-id="conversation"]'
-  const conversationList = 'conversations-list[data-test-id="all-conversations"]'
-  const conversationTitle = ".title-text"
+  const conversationItem =
+    'gem-nav-list-item[data-test-id="conversation"], div[data-test-id="conversation"]'
+  const conversationList =
+    'conversations-list[data-test-id="all-conversations"], [data-test-id="side-nav"] section nav:has([data-test-id="conversation"])'
+  const conversationTitle = '.title-text, [data-test-id="conversation-title"]'
   const immersivePanel = "immersive-panel"
   const sharePage = "share-landing-page"
   const visuallyHidden = ".cdk-visually-hidden"
@@ -193,11 +197,13 @@ const createGeminiConfig = (): GeminiSiteConfig => {
   const canvasSidePanel =
     "immersive-panel code-immersive-panel, code-immersive-panel, immersive-panel extended-response-panel:has(.code-editor), immersive-panel extended-response-panel:has(canvas-create-button)"
   const canvasCodePanel = `${canvasInlinePreview}, immersive-entry-chip inline-preview, ${canvasSidePanel}`
-  const canvasDocumentPanel = "extended-response-panel:has(canvas-create-button)"
+  const inlineCanvasDocumentPanel =
+    'section[data-testid="inline-doc-sandbox"]:has([data-testid="doc-prosemirror-content"])'
+  const canvasDocumentPanel = `extended-response-panel:has(canvas-create-button), ${inlineCanvasDocumentPanel}`
   const canvasPrevVersionButton =
-    'gem-icon-button[arialabel*="上一版本" i] button, gem-icon-button[arialabel*="Previous version" i] button, button[aria-label*="上一版本" i], button[aria-label*="Previous version" i], gem-icon-button[fonticonname="undo"] button'
+    'button[data-testid="panel-previous-version"], gem-icon-button[arialabel*="上一版本" i] button, gem-icon-button[arialabel*="Previous version" i] button, button[aria-label*="上一版本" i], button[aria-label*="Previous version" i], gem-icon-button[fonticonname="undo"] button'
   const canvasNextVersionButton =
-    'gem-icon-button[arialabel*="下一版本" i] button, gem-icon-button[arialabel*="Next version" i] button, button[aria-label*="下一版本" i], button[aria-label*="Next version" i], gem-icon-button[fonticonname="redo"] button'
+    'button[data-testid="panel-next-version"], gem-icon-button[arialabel*="下一版本" i] button, gem-icon-button[arialabel*="Next version" i] button, button[aria-label*="下一版本" i], button[aria-label*="Next version" i], gem-icon-button[fonticonname="redo"] button'
   const canvasVersionDisabled =
     '.gem-button-disabled, .gem-icon-button-disabled, [disabled], [aria-disabled="true"], [inert]'
   const shareAssistantMarkdown = "message-content .markdown"
@@ -207,9 +213,11 @@ const createGeminiConfig = (): GeminiSiteConfig => {
   const canvasCodeBlock = "code-block"
   const canvasCodeEditor =
     'xap-code-editor[data-test-id="code-editor"], xap-code-editor, [data-test-id="code-editor"], code-editor, .code-editor, .monaco-editor'
-  const messageWidth = ".conversation-container, conversation-container"
-  const inputWidth = ".input-area-container"
-  const layoutScope = "bard-sidenav-content, body:not(:has(bard-sidenav-content)) main.chat-app"
+  const messageWidth =
+    ".conversation-container, conversation-container, [data-chat-scrollport] article > div:not(:empty)"
+  const inputWidth = ".input-area-container, [data-chat-composer-dock] > div:has(form)"
+  const layoutScope =
+    "bard-sidenav-content, body:not(:has(bard-sidenav-content)) main.chat-app, body:not(:has(bard-sidenav-content)) [data-chat-island-root]"
   const markdownFixerSourceAttributeKeywords = [
     "source",
     "sources",
@@ -249,12 +257,16 @@ const createGeminiConfig = (): GeminiSiteConfig => {
     capabilities: [...BUILTIN_FEATURE_CAPABILITIES[SITE_IDS.GEMINI]],
     selectors: {
       textarea: [
+        'div[data-test-id="prompt-input"][contenteditable="true"]',
+        '[data-test-id="prompt-input"]',
         'div[contenteditable="true"].ql-editor',
-        'div[contenteditable="true"]',
-        '[role="textbox"]',
+        'form div[contenteditable="true"]',
+        'div[contenteditable="true"]:not([data-testid="doc-prosemirror-content"]):not(.ProseMirror)',
+        '[role="textbox"]:not([data-testid="doc-prosemirror-content"]):not(.ProseMirror)',
         '[aria-label*="Enter a prompt"]',
       ],
       submitButton: [
+        'button[data-test-id="send-button"]',
         "gem-icon-button.send-button.submit:not(.stop) button",
         "button.send-button.submit:not(.stop)",
         '[data-test-id="send-button-container"] .send-button:not(.stop) button',
@@ -272,6 +284,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       ],
       responseContainer,
       chatContent: [
+        "[data-model-response-turn-id]",
+        'section[data-test-id="model-response"]',
         ".model-response-container",
         assistantResponse,
         ".response-container",
@@ -281,6 +295,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       userQuery,
       assistantResponse,
       stopButton: [
+        'button[data-test-id="stop-button"]',
         "gem-icon-button.send-button.stop button",
         '[data-test-id="send-button-container"] .send-button.stop button',
         "button.send-button.stop",
@@ -290,7 +305,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         'button:has(mat-icon[data-mat-icon-name="stop"])',
         '[data-test-id*="stop-button"]',
       ],
-      scrollContainer: [responseContainer],
+      scrollContainer: ["infinite-scroller.chat-history", "[data-chat-scrollport]"],
       sidebarScrollContainer: conversationList,
     },
     input: { mode: "contenteditable", submitKey: "Enter" },
@@ -300,11 +315,14 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       idFrom: { attr: "href", regex: "/app/([a-f0-9]+)" },
       titleSelector: conversationTitle,
       urlTemplate: "/app/{id}",
-      activeMatch: "a.mdc-list-item--activated",
+      activeMatch: 'a.mdc-list-item--activated, a[data-status="active"], a[aria-current="page"]',
       shadow: false,
     },
     generating: {
       existsSelectors: [
+        'button[data-test-id="stop-button"]',
+        'section[data-test-id="model-response"][data-turn-status="pending"]',
+        'section[data-test-id="model-response"][data-turn-status="streaming"]',
         "gem-icon-button.send-button.stop",
         "button.send-button.stop",
         ".send-button.stop",
@@ -316,6 +334,9 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       ],
     },
     networkMonitor: {
+      // 仅监听旧版 Angular 一次性流式 POST；新版 React UI 的 executeGraphqlStream 存在输入预热长连接
+      // （bidi_prewarm / candidateWarmSession）且与 oxygenChatTransport 并存，纳入会导致 NetworkMonitor 卡在 generating。
+      // 新版直接由 generating.existsSelectors（stop-button / data-turn-status）驱动 DOM 生成与完成检测。
       urlPatterns: ["BardFrontendService", "StreamGenerate"],
       silenceThreshold: 3000,
     },
@@ -328,7 +349,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         '[aria-label*="model"]',
         'button[aria-haspopup="menu"]',
       ],
-      menuItemSelector: '.bard-mode-list-button, .mode-title, [role="menuitem"], [role="option"]',
+      menuItemSelector:
+        '.bard-mode-list-button, .mode-title, [role="menu"]:not([data-closed]) [role="menuitemradio"], [role="menu"]:not([data-closed]) [role="menuitem"], [role="menuitem"], [role="option"]',
       checkInterval: 1000,
       maxAttempts: 15,
       menuRenderDelay: 300,
@@ -336,7 +358,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
     export: {
       userQuerySelector: userQuery,
       assistantResponseSelector: `${assistantResponse}, .model-response-container .markdown`,
-      turnSelector: ".conversation-container, conversation-container, .conversation-turn",
+      turnSelector:
+        ".conversation-container, conversation-container, .conversation-turn, [data-chat-scrollport] article > div > div[id]",
       useShadowDOM: false,
     },
     widthSelectors: [
@@ -372,7 +395,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         extraCss: "width: 100% !important;",
       },
       {
-        selector: userQuery,
+        // 仅针对旧版 Angular <user-query>（横向 flex）；新版 section[data-test-id="user-query"] 为纵向列布局且自带右对齐，不叠加 justify-content
+        selector: "user-query",
         property: "max-width",
         value: "100%",
         noCenter: true,
@@ -400,23 +424,23 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         "freemium-rag-disclaimer",
         "freemium-file-upload-near-quota-disclaimer",
         "freemium-file-upload-quota-exceeded-disclaimer",
+        "[data-chat-composer-dock] > p",
       ],
       hide: [
         "sensitive-memories-banner",
         "bot-banner",
         "g1-dynamic-upsell-button",
+        '[data-test-id="g1-dynamic-advanced-upsell-button"]',
         ".share-viewer_footer_disclaimer",
         'share-landing-page immersive-share-landing-page .page:has(structured-content-container[data-test-id="deep-research-block"]) > .footer',
       ],
     },
     autoHideInput: {
-      // 仅浮层化活跃对话的输入容器；新对话页的零态居中输入（.input-area-container.is-zero-state）保持原样。
-      // 内部结构屡次变动（input-area-container 从 fieldset 挪到 wrapper div、2026-10 又新增
-      // input-area-v2 > .input-area 包裹层），选择器不得依赖内部层级，只用「input-container 内
-      // 含非零态输入区」作活跃对话判定，零态排除再以祖先主题类兜底。
+      // 仅浮层化活跃对话的输入容器；新对话页的零态居中输入（旧版 .is-zero-state、新版 data-composer-backing="none"）保持原样。
+      // 使用 :is(...) 包裹以保证 LayoutManager 拼接 `html.gh-auto-hide-float ${container}` 时作用域不泄露。
       container:
-        "input-container:has(.input-area-container:not(.is-zero-state)):not(.center-input-layout input-container, .zero-state-theme input-container)",
-      // 滚动末尾占位用 ::after 伪元素注入，不往 infinite-scroller 里塞真实 DOM 节点
+        ':is(input-container:has(.input-area-container:not(.is-zero-state)):not(.center-input-layout input-container, .zero-state-theme input-container), [data-chat-composer-dock]:not([data-composer-backing="none"]):has(form))',
+      // 滚动末尾占位用 ::after 伪元素注入，不往滚动容器里塞真实 DOM 节点
       scrollContainer: responseContainer,
       styles: [
         {
@@ -433,7 +457,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         },
       ],
     },
-    mermaidSupport: "fallback",
+    mermaidSupport: "native",
     quickQuote: "enabled",
     supportsHostThemeSync: true,
     sitePrivateSelectors: {
@@ -465,9 +489,10 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       ].join(", "),
       canvasPanelDownloadButton: '[data-test-id="download-preview-button"]',
       panelThinking: "thinking-panel",
-      panelToolbarTitle: "toolbar h2.title-text",
+      panelToolbarTitle:
+        'toolbar h2.title-text, section[data-testid="inline-doc-sandbox"] header h2',
       canvasPanelTitle:
-        "toolbar h2.title-text, .title-wrapper .title, .title-container .title, .title-text, .title",
+        'section[data-testid="inline-doc-sandbox"] header h2, toolbar h2.title-text, .title-wrapper .title, .title-container .title, .title-text, .title',
       canvasPanelCloseButton: [
         ".close-button button",
         'button[aria-label*="关闭"]',
@@ -479,17 +504,20 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         '[data-test-id="close-button"]',
       ].join(", "),
       chatsExpandableSection: 'expandable-section[data-test-id="chats-expandable-section"]',
-      chatsExpandableSectionFallback: 'expandable-section[storagekey="chats"]',
-      chatsExpandableSectionHost: "expandable-section",
+      chatsExpandableSectionFallback:
+        'expandable-section[storagekey="chats"], [data-test-id="side-nav"] section:has([data-test-id="conversation"]), [data-test-id="side-nav"] section:has(button[aria-expanded][aria-controls]):has(button[aria-haspopup="menu"]:not([data-test-id="actions-menu-button"]))',
+      chatsExpandableSectionHost: 'expandable-section, [data-test-id="side-nav"] section',
       conversationList,
       // 加载中 spinner 的 test-id 已由 loading-history-spinner 更名为 loading-content-spinner
       historyLoadingSpinner:
         '[data-test-id="loading-content-spinner"], [data-test-id="loading-history-spinner"]',
       conversationAnchor: "a",
       conversationPinnedIcon: 'mat-icon[fonticon="push_pin"]',
-      conversationActiveTitle: `a.mdc-list-item--activated ${conversationTitle}`,
+      conversationActiveTitle:
+        ':is(a.mdc-list-item--activated, a[data-status="active"], a[aria-current="page"]) :is(.title-text, [data-test-id="conversation-title"])',
       shareTitle: "h1.headline, h1[class*='headline']",
       conversationActionButton: [
+        'button[data-test-id="actions-menu-button"]',
         'button[aria-haspopup="menu"]',
         'button[aria-label*="More"]',
         'button[aria-label*="more"]',
@@ -502,14 +530,18 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         "button",
       ].join(", "),
       conversationMoreIcon: 'mat-icon[fonticon="more_vert"], mat-icon[fonticon="more_horiz"]',
-      conversationDeleteIcon: 'mat-icon[fonticon="delete"], mat-icon[data-mat-icon-name="delete"]',
-      conversationMenuAction: '[role="menuitem"], [role="menu"] button, .mat-mdc-menu-panel button',
-      conversationMenuContainer: '[role="menu"], .mat-mdc-menu-panel, .mat-menu-panel',
+      conversationDeleteIcon:
+        'mat-icon[fonticon="delete"], mat-icon[data-mat-icon-name="delete"], [data-test-id="delete-button"]',
+      conversationMenuAction:
+        '[role="menu"]:not([data-closed]) [role="menuitem"], [role="menuitem"], [role="menu"] button, .mat-mdc-menu-panel button',
+      conversationMenuContainer:
+        '[role="menu"]:not([data-closed]), .mat-mdc-menu-panel, .mat-menu-panel',
       conversationConfirmButton:
         'button[data-test-id="confirm-button"], button[data-testid="confirm-button"]',
-      conversationDialog: '[role="dialog"], mat-dialog-container, .mat-mdc-dialog-container',
+      conversationDialog:
+        '[role="dialog"], [role="alertdialog"], mat-dialog-container, .mat-mdc-dialog-container',
       shareResponseContainer,
-      markdownFixerParagraph: "message-content p",
+      markdownFixerParagraph: "message-content p, [data-model-response-turn-id] p",
       markdownFixerSource: [
         [
           "source-chip",
@@ -548,12 +580,13 @@ const createGeminiConfig = (): GeminiSiteConfig => {
           ].join(", "),
         ),
       ],
-      validTextarea: '[contenteditable="true"], [role="textbox"], .ql-editor',
+      validTextarea:
+        '[data-test-id="prompt-input"], [contenteditable="true"]:not([data-testid="doc-prosemirror-content"]):not(.ProseMirror), [role="textbox"]:not([data-testid="doc-prosemirror-content"]):not(.ProseMirror), .ql-editor',
       visuallyHidden,
-      userQueryText: ".query-text",
-      userQueryLine: ".query-text-line",
+      userQueryText: '.query-text, [data-testid="user-prompt-content"]',
+      userQueryLine: '.query-text-line, [data-testid="user-prompt-content"] p',
       exportMessageSource:
-        "message-content, .conversation-container, conversation-container, .conversation-turn",
+        "message-content, [data-model-response-turn-id], .conversation-container, conversation-container, .conversation-turn, [data-chat-scrollport] article > div > div[id]",
       immersivePanel,
       exportImageScope: [
         ".attachment-container.generated-images",
@@ -597,6 +630,12 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         "share-button",
         "copy-button",
         "message-actions",
+        '[data-testid="chat-response-action-bar"]',
+        '[data-testid="elicitation"]',
+        "[data-hide-from-message-actions]",
+        inlineCanvasDocumentPanel,
+        '[data-stream-block="assistant_boq_bard_application_ast_ImmersiveEntryPoint"]:has(section[data-testid="inline-doc-sandbox"] [data-testid="doc-prosemirror-content"])',
+        '[data-testid="response-language-live-region"]',
         "download-generated-image-button",
         ".generated-image-controls",
         ".loader",
@@ -666,7 +705,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         `${deepResearchPanel} ${shareAssistantMarkdown}`,
         "#extended-response-markdown-content",
       ],
-      deepResearchAppTrigger: `${assistantResponse} ${canvasCard}, ${assistantResponse} ${canvasEntryChip}`,
+      deepResearchAppTrigger: `${assistantResponse} :is(${canvasCard}, ${canvasEntryChip})`,
       deepResearchIcon: [
         'mat-icon[data-mat-icon-name="travel_explore"]',
         'mat-icon[fonticon="travel_explore"]',
@@ -698,6 +737,8 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       canvasCodeBlock,
       canvasCodeEditor,
       canvasDocumentMarkdown: [
+        '[data-testid="doc-prosemirror-content"]',
+        '[data-testid="doc-prosemirror-editor"] .ProseMirror',
         "#extended-response-markdown-content .ProseMirror",
         'immersive-editor[data-test-id="immersive-editor"] .ProseMirror',
         "immersive-editor .ProseMirror",
@@ -715,24 +756,29 @@ const createGeminiConfig = (): GeminiSiteConfig => {
       canvasMonacoLine: ".view-lines .view-line",
       canvasMonacoContentHeight: ".view-lines, .margin-view-overlays, .margin",
       canvasTitle:
-        ".title-wrapper .title, .title-container .title, .title-text, .card-title, .title",
-      canvasNestedTitle: ".title-wrapper .title, .title-container .title, .title-text, .title",
+        'section[data-testid="inline-doc-sandbox"] header h2, .title-wrapper .title, .title-container .title, .title-text, .card-title, .title',
+      canvasNestedTitle:
+        'section[data-testid="inline-doc-sandbox"] header h2, .title-wrapper .title, .title-container .title, .title-text, .title',
       canvasCodeLanguage: ".code-block-decoration span",
       canvasMode: "[data-mode-id]",
-      outlineMessageContent: "message-content",
-      outlineUserMetadataButton: 'button[jslog*="BardVeMetadataKey"]',
-      outlineAssistantMarkdown: ".model-response-text, message-content",
+      outlineMessageContent: "message-content, [data-model-response-turn-id]",
+      outlineUserMetadataButton: 'button[jslog*="BardVeMetadataKey"], [jslog*="BardVeMetadataKey"]',
+      outlineAssistantMarkdown:
+        ".model-response-text, message-content, [data-model-response-turn-id]",
       outlineThoughts:
         "model-thoughts, thinking-overlay, spark-thinking-steps, .spark-thinking-container",
-      modelName: ".input-area-switch-label",
+      modelName: '.input-area-switch-label, button[data-test-id="bard-mode-menu-button"]',
       layoutScope,
-      immersiveLayout: "chat-window.immersives-mode:not(.mobile-device)",
-      chatColumnScope: "chat-window .chat-container",
-      messageSafeArea: "infinite-scroller.chat-history",
-      inputSafeArea: "input-container",
+      immersiveLayout:
+        'chat-window.immersives-mode:not(.mobile-device), [data-testid="chat-split-layout"][data-panel-open="true"]',
+      chatColumnScope: 'chat-window .chat-container, [data-testid="chat-split-transcript-column"]',
+      messageSafeArea: "infinite-scroller.chat-history, [data-chat-scrollport]",
+      inputSafeArea:
+        'input-container, [data-chat-composer-dock]:not([data-composer-backing="none"])',
       newChatInputSafeArea:
-        "chat-window.center-input-layout .input-area-container.is-zero-state, .center-input-layout .input-area-container, .zero-state-theme .input-area-container",
-      userQueryWidth: ".user-query-bubble-with-background:not(.edit-mode)",
+        'chat-window.center-input-layout .input-area-container.is-zero-state, .center-input-layout .input-area-container, .zero-state-theme .input-area-container, [data-chat-composer-dock][data-composer-backing="none"] > div:has(form)',
+      userQueryWidth:
+        '.user-query-bubble-with-background:not(.edit-mode), section[data-test-id="user-query"] > div:has([data-testid="user-prompt-bubble"])',
     },
   }
 }
