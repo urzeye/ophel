@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.12][1.3.12] - 2026-12-17
+
 ### ✨ 功能优化
 
 - **Gemini 与 AI Studio 停用冗余 Mermaid 渲染** — 鉴于两站点现已原生渲染 Mermaid 图表，不再对它们启用 Ophel 的兜底渲染，避免重复接管原生图表。 (#1141)
@@ -1872,6 +1876,7 @@
 
 ---
 
+[1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
 [1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9

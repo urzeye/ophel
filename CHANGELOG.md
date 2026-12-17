@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.12][1.3.12] - 2026-12-17
+
 ### ✨ Improvements
 
 - **Disable redundant Mermaid rendering on Gemini and AI Studio** — Both sites now render Mermaid diagrams natively, so Ophel no longer runs its fallback renderer there to avoid conflicting with native charts. (#1141)
@@ -1871,6 +1875,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
 [1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10
 [1.3.9]: https://github.com/urzeye/ophel/releases/tag/v1.3.9
