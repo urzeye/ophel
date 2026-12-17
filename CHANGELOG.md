@@ -9,6 +9,18 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### ✨ Improvements
+
+- **Disable redundant Mermaid rendering on Gemini and AI Studio** — Both sites now render Mermaid diagrams natively, so Ophel no longer runs its fallback renderer there to avoid conflicting with native charts. (#1141)
+
+### 🐛 Bug Fixes
+
+- **Gemini new UI outline and scroll navigation** — Fixed grayed-out outline items, missing inline bookmarks, broken outline jumps, and unresponsive top and bottom scroll buttons on Gemini's new interface, without picking up new-chat banner headings. (#1140, #1141)
+- **Gemini new UI prompt insertion and clearing** — Fixed dropped line breaks when inserting multiline prompts, broken input clearing from the current prompt bar close button, and unresponsive quick submission on Gemini's new editor. (#1141)
+- **Gemini new UI sidebar conversation sync** — Fixed sidebar conversation sync looping and reporting incomplete sync on Gemini's new interface, and restored sidebar conversation menu and deletion support. (#1141)
+- **Gemini new UI generation completion status** — Fixed tab titles staying stuck on the generating indicator after replies finish on Gemini's new interface, with timely completion updates and notifications when switching tabs. (#1141)
+- **Gemini new UI layout, theme, and export** — Fixed Page Width, User Query Width, Clean Mode, auto-hide input, current model detection, clean conversation export, and host theme sync on Gemini's new interface. (#1141)
+
 ---
 
 ## [1.3.11][1.3.11] - 2026-12-16
