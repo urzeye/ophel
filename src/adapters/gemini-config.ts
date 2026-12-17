@@ -453,7 +453,7 @@ const createGeminiConfig = (): GeminiSiteConfig => {
         },
       ],
     },
-    mermaidSupport: "fallback",
+    mermaidSupport: "native",
     quickQuote: "enabled",
     supportsHostThemeSync: true,
     sitePrivateSelectors: {
