@@ -2782,6 +2782,259 @@ export class GeminiAdapter extends SiteAdapter {
     return false
   }
 
+  private isLexicalEditor(editor: HTMLElement): boolean {
+    return editor.matches("[data-lexical-editor]")
+  }
+
+  private normalizeLexicalText(text: string): string {
+    return text
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+      .replace(/\u00A0/g, " ")
+      .replace(/\r\n?/g, "\n")
+      .split("\n")
+      .map((line) => line.trimEnd())
+      .join("\n")
+      .replace(/\n{2,}/g, "\n")
+      .trim()
+  }
+
+  private hasExpectedLexicalContent(editor: HTMLElement, content: string): boolean {
+    const expected = this.normalizeLexicalText(content)
+    if (!expected) {
+      return (
+        getEditorText(editor)
+          .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+          .trim().length === 0
+      )
+    }
+    const rendered = typeof editor.innerText === "string" ? editor.innerText : getEditorText(editor)
+    return this.normalizeLexicalText(rendered) === expected
+  }
+
+  /**
+   * 校验 Lexical 编辑器内容并确认通过异步调和后未被模型还原。
+   * Lexical 收到 DOM 变更后会在微任务/下一帧按内部 EditorState 重建节点，
+   * 命中目标后额外等待 40ms 二次确认，避免出现“同步瞬时清空随即回弹”的假成功。
+   */
+  private async waitForLexicalEditorContent(
+    editor: HTMLElement,
+    content: string,
+    isCurrentOperation: () => boolean,
+    timeoutMs: number,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() <= deadline) {
+      if (!isCurrentOperation()) return false
+      if (this.hasExpectedLexicalContent(editor, content)) {
+        await new Promise((resolve) => setTimeout(resolve, 40))
+        if (!isCurrentOperation()) return false
+        if (this.hasExpectedLexicalContent(editor, content)) return true
+      }
+      if (Date.now() >= deadline) break
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    return false
+  }
+
+  private selectLexicalEditorContents(editor: HTMLElement): boolean {
+    editor.focus()
+    if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
+      return false
+    }
+
+    const doc = editor.ownerDocument
+    const selection = doc.getSelection()
+    if (!selection) return false
+
+    const walker = doc.createTreeWalker(editor, NodeFilter.SHOW_TEXT)
+    let firstText: Node | null = null
+    let lastText: Node | null = null
+    let current = walker.nextNode()
+    while (current) {
+      if (!firstText) firstText = current
+      lastText = current
+      current = walker.nextNode()
+    }
+
+    try {
+      const range = doc.createRange()
+      if (firstText && lastText) {
+        range.setStart(firstText, 0)
+        range.setEnd(lastText, (lastText.textContent || "").length)
+      } else {
+        range.selectNodeContents(editor)
+      }
+      selection.removeAllRanges()
+      selection.addRange(range)
+    } catch {
+      try {
+        selection.selectAllChildren(editor)
+      } catch {
+        return false
+      }
+    }
+
+    try {
+      doc.dispatchEvent(new Event("selectionchange"))
+    } catch {
+      // ignore
+    }
+    return true
+  }
+
+  private async clearLexicalEditor(
+    editor: HTMLElement,
+    isCurrentOperation: () => boolean,
+  ): Promise<boolean> {
+    if (!isCurrentOperation()) return false
+    if (this.hasExpectedLexicalContent(editor, "")) {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      if (isCurrentOperation() && this.hasExpectedLexicalContent(editor, "")) {
+        return true
+      }
+    }
+
+    // Lexical 内部选区靠 selectionchange 异步同步；execCommand("delete") 与直写 DOM 都会被
+    // Lexical reconciler 还原，必须让出事件循环等内部选区同步后再派发模型级删除事件。
+    const methods: Array<{
+      kind: "beforeinput" | "keydownBackspace" | "cut"
+      rounds: number
+    }> = [
+      { kind: "beforeinput", rounds: 2 },
+      { kind: "keydownBackspace", rounds: 2 },
+      { kind: "cut", rounds: 1 },
+    ]
+
+    for (const { kind, rounds } of methods) {
+      for (let round = 0; round < rounds; round++) {
+        if (!isCurrentOperation()) return false
+        if (!this.selectLexicalEditorContents(editor)) return false
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        if (!isCurrentOperation()) return false
+
+        try {
+          if (kind === "beforeinput") {
+            editor.dispatchEvent(
+              new InputEvent("beforeinput", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                inputType: "deleteContentBackward",
+              }),
+            )
+          } else if (kind === "keydownBackspace") {
+            editor.dispatchEvent(
+              new KeyboardEvent("keydown", {
+                key: "Backspace",
+                code: "Backspace",
+                keyCode: 8,
+                which: 8,
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+              }),
+            )
+          } else {
+            editor.dispatchEvent(
+              new ClipboardEvent("cut", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                clipboardData: new DataTransfer(),
+              }),
+            )
+          }
+        } catch {
+          // 事件构造不支持时继续尝试下一种模型事件
+        }
+
+        if (await this.waitForLexicalEditorContent(editor, "", isCurrentOperation, 240)) {
+          return true
+        }
+      }
+    }
+
+    return false
+  }
+
+  private async insertLexicalPrompt(
+    editor: HTMLElement,
+    content: string,
+    isCurrentOperation: () => boolean,
+  ): Promise<boolean> {
+    if (!content) {
+      return this.clearLexicalEditor(editor, isCurrentOperation)
+    }
+
+    // 实测新版 Gemini（Lexical）：execCommand("insertText") 插入多行时第二行起会在调和时丢失，
+    // 必须通过 paste / beforeinput 进入 Lexical 模型；若编辑器原有内容未被覆盖则先模型级清场再试。
+    const attempts: Array<"paste" | "beforeinputPaste" | "beforeinputText"> = [
+      "paste",
+      "beforeinputPaste",
+      "beforeinputText",
+    ]
+    let attempted = false
+
+    for (const attempt of attempts) {
+      if (!isCurrentOperation()) return false
+      if (attempted && !this.hasExpectedLexicalContent(editor, "")) {
+        const cleared = await this.clearLexicalEditor(editor, isCurrentOperation)
+        if (!cleared) return false
+      }
+
+      if (!this.selectLexicalEditorContents(editor)) return false
+      await new Promise((resolve) => setTimeout(resolve, 30))
+      if (!isCurrentOperation()) return false
+      attempted = true
+
+      try {
+        if (attempt === "paste") {
+          const dataTransfer = new DataTransfer()
+          dataTransfer.setData("text/plain", content)
+          editor.dispatchEvent(
+            new ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              clipboardData: dataTransfer,
+            }),
+          )
+        } else if (attempt === "beforeinputPaste") {
+          const dataTransfer = new DataTransfer()
+          dataTransfer.setData("text/plain", content)
+          editor.dispatchEvent(
+            new InputEvent("beforeinput", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              inputType: "insertFromPaste",
+              data: content,
+              dataTransfer,
+            }),
+          )
+        } else {
+          editor.dispatchEvent(
+            new InputEvent("beforeinput", {
+              bubbles: true,
+              cancelable: true,
+              composed: true,
+              inputType: "insertText",
+              data: content,
+            }),
+          )
+        }
+      } catch {
+        // 事件构造失败时尝试下一种模型事件
+      }
+
+      if (await this.waitForLexicalEditorContent(editor, content, isCurrentOperation, 320)) {
+        return true
+      }
+    }
+
+    return false
+  }
+
   private selectEditorContents(editor: HTMLElement): void {
     const selection = window.getSelection()
     if (!selection) return
@@ -2803,6 +3056,10 @@ export class GeminiAdapter extends SiteAdapter {
     }
 
     const isCurrentOperation = () => operationId === this.editorOperationId && editor.isConnected
+
+    if (this.isLexicalEditor(editor)) {
+      return this.insertLexicalPrompt(editor, content, isCurrentOperation)
+    }
 
     editor.focus()
     if (document.activeElement !== editor && !editor.contains(document.activeElement)) {
@@ -2886,13 +3143,24 @@ export class GeminiAdapter extends SiteAdapter {
     return this.hasExpectedEditorContent(editor, content)
   }
 
-  clearTextarea(): void {
-    this.editorOperationId++
+  async clearTextarea(): Promise<boolean> {
+    const operationId = ++this.editorOperationId
+    const initialUrl = window.location.href
     const editor = this.getTextareaElement()
-    if (!editor) return
+    if (!editor) return false
     if (!editor.isConnected) {
       this.textarea = null
-      return
+      return false
+    }
+
+    if (this.isLexicalEditor(editor)) {
+      return this.clearLexicalEditor(
+        editor,
+        () =>
+          operationId === this.editorOperationId &&
+          editor.isConnected &&
+          window.location.href === initialUrl,
+      )
     }
 
     editor.focus()
@@ -2906,7 +3174,7 @@ export class GeminiAdapter extends SiteAdapter {
     }
 
     if (this.hasExpectedEditorContent(editor, "")) {
-      return
+      return true
     }
 
     editor.textContent = ""
@@ -2922,6 +3190,7 @@ export class GeminiAdapter extends SiteAdapter {
       }),
     )
     editor.dispatchEvent(new Event("change", { bubbles: true }))
+    return this.hasExpectedEditorContent(editor, "")
   }
 
   // ==================== 滚动容器 ====================
