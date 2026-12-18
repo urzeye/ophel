@@ -26,6 +26,7 @@ import { type Settings } from "~utils/storage"
 import { showToast } from "~utils/toast"
 
 const BACKGROUND_IDLE_TITLE_UPDATE_INTERVAL_MS = 15_000
+const COMPLETED_DOM_OVERRIDE_COOLDOWN_MS = 2_000
 const DEFAULT_RENAME_INTERVAL_SECONDS = 5
 const NATIVE_TAB_TITLE_ATTR = "data-ophel-native-tab-title"
 
@@ -45,6 +46,7 @@ export class TabManager {
   // AI 生成状态（简化的状态机）
   private aiState: "idle" | "generating" | "completed" = "idle"
   private lastAiState: "idle" | "generating" | "completed" = "idle"
+  private completedAt = 0
   private currentNetworkGenerationPending = false
   private currentNetworkGenerationConfirmed = false
   private generationConfirmationIntervalId: number | null = null
@@ -52,6 +54,7 @@ export class TabManager {
   private currentDomCompletionObservedStart = false
   private domCompletionIntervalId: number | null = null
   private domCompletionTrackingStartedAt = 0
+  private domCompletionTrackedPath: string | null = null
 
   // 用户是否在前台看到过生成完成（用于避免误发通知）
   private userSawCompletion = false
@@ -189,6 +192,7 @@ export class TabManager {
     this.clearTitleUpdateTimer()
     this.stopNotificationPlayback()
     this.resetGenerationConfirmationState()
+    this.completedAt = 0
     this.domUnreadCompletion = false
     this.stopTitleObserver()
     window.removeEventListener("message", this.boundHandleMessage)
@@ -340,6 +344,18 @@ export class TabManager {
     this.expectedTitle = null
     forgetManagedTabTitle()
 
+    // 切换对话后，旧对话的 completed 标记不再有效，避免切回生成中对话时屏蔽 DOM 检测
+    if (this.aiState === "completed") {
+      this.aiState = "idle"
+      this.completedAt = 0
+      this.completionViewed = false
+      this.domUnreadCompletion = false
+    }
+    this.userSawCompletion = false
+    if (this.aiState !== "generating") {
+      this.lastAiState = "idle"
+    }
+
     if (currentDocumentTitle && currentDocumentTitle === previousManagedTitle) {
       this.staleManagedTitleAfterRouteChange = currentDocumentTitle
       this.staleConversationTitleAfterRouteChange =
@@ -417,9 +433,15 @@ export class TabManager {
    * 与是否改写标题无关，所以在标题门控之前执行。
    */
   private detectDomCompletion(isGenerating: boolean) {
+    const wasGenerating = this.lastAiState === "generating"
     if (isGenerating) {
+      if (this.aiState === "completed") {
+        this.aiState = "idle"
+        this.completedAt = 0
+        this.completionViewed = false
+      }
       this.domUnreadCompletion = false
-    } else if (this.lastAiState === "generating" && this.aiState !== "completed") {
+    } else if (wasGenerating && this.aiState !== "completed") {
       const isAway = this.isUserAway()
       if (isAway || this.settings.notifyWhenFocused) {
         this.sendCompletionNotification()
@@ -429,6 +451,9 @@ export class TabManager {
       }
     }
     this.lastAiState = isGenerating ? "generating" : "idle"
+    if (wasGenerating !== isGenerating) {
+      this.scheduleNextTitleUpdate(true)
+    }
   }
 
   /**
@@ -662,10 +687,15 @@ export class TabManager {
    * 获取当前是否正在生成
    */
   private isCurrentlyGenerating(): boolean {
-    // 如果已确认完成，返回 false
-    if (this.aiState === "completed") return false
-    // 否则结合网络状态和 DOM 检测
-    return this.aiState === "generating" || (this.adapter.isGenerating?.() ?? false)
+    if (this.aiState === "generating") return true
+    // 刚完成后的短冷却窗口内保持已完成态，避免停止按钮退场延迟导致状态抖动或重复通知
+    if (
+      this.aiState === "completed" &&
+      Date.now() - this.completedAt < COMPLETED_DOM_OVERRIDE_COOLDOWN_MS
+    ) {
+      return false
+    }
+    return this.adapter.isGenerating?.() ?? false
   }
 
   private requiresDomConfirmationForNetworkGeneration(): boolean {
@@ -674,6 +704,7 @@ export class TabManager {
 
   private beginNetworkGeneration(payload?: MonitorEventPayload) {
     this.stopNotificationPlayback()
+    this.completedAt = 0
     this.adapter.invalidateGeneratingCache?.()
 
     if (payload?.domCompletionRequired) {
@@ -735,9 +766,15 @@ export class TabManager {
 
   private beginDomCompletionDrivenGeneration() {
     this.resetGenerationConfirmationState()
+    if (this.aiState === "completed") {
+      this.aiState = "idle"
+    }
     this.currentGenerationUsesDomCompletion = true
     this.currentDomCompletionObservedStart = false
     this.domCompletionTrackingStartedAt = Date.now()
+    this.domCompletionTrackedPath = this.adapter.isNewConversation?.()
+      ? null
+      : window.location.pathname
     this.completionViewed = false
     this.startDomCompletionPolling()
     this.updateTabName()
@@ -749,6 +786,21 @@ export class TabManager {
 
     const poll = () => {
       if (!this.currentGenerationUsesDomCompletion) return
+
+      const currentPath = window.location.pathname
+      if (!this.domCompletionTrackedPath && !this.adapter.isNewConversation?.()) {
+        this.domCompletionTrackedPath = currentPath
+      } else if (this.domCompletionTrackedPath && currentPath !== this.domCompletionTrackedPath) {
+        // SPA 切到其他对话时，静默结束本轮 DOM 轮询，不把目标对话的空闲态误报为原对话已完成
+        this.aiState = "idle"
+        this.lastAiState = "idle"
+        this.userSawCompletion = false
+        this.completionViewed = false
+        this.resetDomCompletionState()
+        this.updateTabName(true)
+        this.scheduleNextTitleUpdate(true)
+        return
+      }
 
       const isGenerating = this.adapter.isGenerating?.({ bypassCache: true }) ?? false
       if (!this.currentDomCompletionObservedStart) {
@@ -808,6 +860,7 @@ export class TabManager {
     this.currentGenerationUsesDomCompletion = false
     this.currentDomCompletionObservedStart = false
     this.domCompletionTrackingStartedAt = 0
+    this.domCompletionTrackedPath = null
   }
 
   private resetGenerationConfirmationState() {
@@ -953,6 +1006,26 @@ export class TabManager {
       return
     }
 
+    // 切走对话或已脱离本轮追踪后收到网络完成事件：不盲目写成 completed，改为立即按实时 DOM 刷新
+    // 若原对话仍在生成则保持 ⏳；若已真正结束则立刻切回 ✅ 并触发通知，无需等后台定时器
+    if (this.aiState !== "generating") {
+      this.resetGenerationConfirmationState()
+      this.updateTabName(true)
+      this.scheduleNextTitleUpdate(true)
+      return
+    }
+
+    // 先清网络态再读实时 DOM，避免依赖基类 networkGenerationActive 的适配器被自身误判
+    this.adapter.setNetworkGenerationState(false)
+    this.adapter.invalidateGeneratingCache?.()
+
+    // 若网络流提前结束（如思考模式 handoff 或中途断流重连）但页面停止按钮仍在，
+    // 转交 DOM 轮询等停止按钮真正消失后再触发完成，避免提前误报通知
+    if (this.adapter.isGenerating?.({ bypassCache: true }) ?? false) {
+      this.beginDomCompletionDrivenGeneration()
+      return
+    }
+
     this.finalizeAiCompletion()
   }
 
@@ -960,6 +1033,7 @@ export class TabManager {
     const wasGenerating = this.aiState === "generating"
     this.lastAiState = this.aiState
     this.aiState = "completed"
+    this.completedAt = Date.now()
 
     // 检查是否应当发送通知
     // 1. 必须是从生成状态完成
