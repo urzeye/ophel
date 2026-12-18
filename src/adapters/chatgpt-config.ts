@@ -87,7 +87,7 @@ export interface ChatGPTSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时必须递增，使旧缓存 patch 自动失效。 */
-export const CHATGPT_CONFIG_VERSION = 14
+export const CHATGPT_CONFIG_VERSION = 15
 
 export const CHATGPT_NEW_UX_SCOPE =
   'main[data-app-shell-main-surface]:has([data-app-action-timeline-scroll], [data-thread-user-message-navigation-content="true"], [data-role="messages-scroll"])'
@@ -259,15 +259,6 @@ const createChatGPTConfig = (): ChatGPTSiteConfig => {
       urlPatterns: ["backend-api/f/conversation"],
       urlPathEndsWith: ["backend-api/f/conversation"],
       silenceThreshold: 3000,
-      requestBodyRules: [
-        {
-          type: "json-field-exists",
-          field: "thinking_effort",
-          metadata: {
-            domCompletionRequired: true,
-          },
-        },
-      ],
     },
     modelSwitcher: {
       selectorButtonSelectors: [...modelSelectorButton],

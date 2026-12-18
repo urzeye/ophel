@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **Tab status and notifications when switching chats** — Fixed an issue where switching to another conversation mid-reply left the tab stuck on the completed icon or missed background completion notifications. (#1145)
+
 ---
 
 ## [1.3.12][1.3.12] - 2026-12-17
