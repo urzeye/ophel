@@ -56,6 +56,7 @@ import {
   MSG_CLEAR_ALL_DATA,
 } from "~utils/messaging"
 import { showToast } from "~utils/toast"
+import { insertEditorNewLine } from "~utils/editor-newline"
 import { setLanguage, t } from "~utils/i18n"
 import { getHighlightStyles, renderMarkdown } from "~utils/markdown"
 import { createSafeHTML } from "~utils/trusted-types"
@@ -3356,44 +3357,6 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
   useEffect(() => {
     if (!adapter || !promptManager || !adapter.supportsPromptSubmit()) return
 
-    const insertNewLine = (editor: HTMLElement) => {
-      if (editor instanceof HTMLTextAreaElement) {
-        const start = editor.selectionStart ?? editor.value.length
-        const end = editor.selectionEnd ?? editor.value.length
-        editor.setRangeText("\n", start, end, "end")
-        editor.dispatchEvent(new Event("input", { bubbles: true }))
-        return
-      }
-
-      if (editor.getAttribute("contenteditable") !== "true") return
-
-      editor.focus()
-
-      const shiftEnterEvent: KeyboardEventInit = {
-        key: "Enter",
-        code: "Enter",
-        keyCode: 13,
-        which: 13,
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        shiftKey: true,
-      }
-
-      const beforeHTML = editor.innerHTML
-      editor.dispatchEvent(new KeyboardEvent("keydown", shiftEnterEvent))
-      editor.dispatchEvent(new KeyboardEvent("keypress", shiftEnterEvent))
-      editor.dispatchEvent(new KeyboardEvent("keyup", shiftEnterEvent))
-
-      // Fallback for editors that ignore synthetic keyboard events.
-      if (editor.innerHTML === beforeHTML) {
-        if (!document.execCommand("insertLineBreak")) {
-          document.execCommand("insertParagraph")
-        }
-        editor.dispatchEvent(new Event("input", { bubbles: true }))
-      }
-    }
-
     const handleKeydown = (e: KeyboardEvent) => {
       if (!e.isTrusted) return
       if (e.key !== "Enter") return
@@ -3447,7 +3410,7 @@ export const App: React.FC<AppProps> = ({ adapter: propAdapter }) => {
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()
-        insertNewLine(editor)
+        insertEditorNewLine(editor)
       }
     }
 
