@@ -12,6 +12,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **Tab status and notifications when switching chats** — Fixed an issue where switching to another conversation mid-reply left the tab stuck on the completed icon or missed background completion notifications. (#1145)
+- **Newline on Enter in Gemini new UI** — Fixed an issue where pressing Enter to insert a newline cleared the input box in Ctrl + Enter send mode on Gemini's new interface. (#1146, #1147)
 
 ---
 
