@@ -19,8 +19,8 @@ const EDGE_NAME_MAX = 45
 
 const EDGE_NAMES = {
   en: "Ophel Atlas: AI Chat Outline & Folders",
-  zh_CN: "Ophel Atlas：AI 大纲导航、文件夹与对话整理",
-  zh_TW: "Ophel Atlas：AI 大綱導航、資料夾與對話整理",
+  zh_CN: "Ophel Atlas：AI 对话大纲导航与文件夹整理",
+  zh_TW: "Ophel Atlas：AI 對話大綱導航與資料夾整理",
   de: "Ophel Atlas: KI-Chat-Ordner & Gliederung",
   es: "Ophel Atlas: Carpetas y Esquemas de Chat IA",
   fr: "Ophel Atlas: Dossiers et Plan de Chat IA",
