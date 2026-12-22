@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.13][1.3.13] - 2026-12-22
+
 ### 🐛 问题修复
 
 - **切换对话后标签页状态与完成通知** — 修复回复生成途中切换到其他对话时，切回后标签页错误显示已完成图标、切后台后漏发完成通知的问题。 (#1145)
@@ -1881,6 +1885,7 @@
 
 ---
 
+[1.3.13]: https://github.com/urzeye/ophel/releases/tag/v1.3.13
 [1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
 [1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10

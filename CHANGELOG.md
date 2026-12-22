@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.13][1.3.13] - 2026-12-22
+
 ### 🐛 Bug Fixes
 
 - **Tab status and notifications when switching chats** — Fixed an issue where switching to another conversation mid-reply left the tab stuck on the completed icon or missed background completion notifications. (#1145)
@@ -1880,6 +1884,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.13]: https://github.com/urzeye/ophel/releases/tag/v1.3.13
 [1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
 [1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11
 [1.3.10]: https://github.com/urzeye/ophel/releases/tag/v1.3.10

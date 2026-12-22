@@ -2,11 +2,11 @@
 import type { ReleaseNotesContent } from "./types"
 
 export const currentReleaseNotes = {
-  version: "1.3.12",
-  date: "2026-12-17",
+  version: "1.3.13",
+  date: "2026-12-22",
   notes: {
-    en: "### ✨ Improvements\n\n- **Disable redundant Mermaid rendering on Gemini and AI Studio** — Both sites now render Mermaid diagrams natively, so Ophel no longer runs its fallback renderer there to avoid conflicting with native charts. (#1141)\n\n### 🐛 Bug Fixes\n\n- **Gemini new UI compatibility** — Adapted to Gemini's new interface to restore outlines, top and bottom scrolling, inline bookmarks, prompt insertion and clearing, Page Width, Clean Mode, host theme sync, and conversation export. (#1140, #1141)\n- **Gemini new UI sidebar sync and completion status** — Fixed sidebar conversation sync stalling as incomplete and tab titles staying stuck on the generating indicator after replies finish on Gemini's new interface. (#1141)\n- **Batch Add to Queue preview numbering** — Fixed an issue where the Preview list in Batch Add to Queue did not display item numbers on Claude, ChatGPT, and similar sites. (#1121, #1142)",
-    zh: "### ✨ 功能优化\n\n- **Gemini 与 AI Studio 停用冗余 Mermaid 渲染** — 鉴于两站点现已原生渲染 Mermaid 图表，不再对它们启用 Ophel 的兜底渲染，避免重复接管原生图表。 (#1141)\n\n### 🐛 问题修复\n\n- **Gemini 新版界面全面兼容** — 适配 Gemini 新版界面，恢复大纲导航、去顶部底部、页内收藏、提示词插入清空、页面宽度、纯净模式、主题同步与对话导出。 (#1140, #1141)\n- **Gemini 新版界面对话同步与完成状态** — 修复新版界面下侧栏对话持续同步提示未完成，以及回复结束后标签页标题一直停留在等待图标的问题。 (#1141)\n- **批量加入队列预览序号** — 修复在 Claude、ChatGPT 等站点上批量加入队列时预览列表不显示编号的问题。 (#1121, #1142)",
+    en: "### 🐛 Bug Fixes\n\n- **Tab status and notifications when switching chats** — Fixed an issue where switching to another conversation mid-reply left the tab stuck on the completed icon or missed background completion notifications. (#1145)\n- **Newline on Enter in Gemini new UI** — Fixed an issue where pressing Enter to insert a newline cleared the input box in Ctrl + Enter send mode on Gemini's new interface. (#1146, #1147)",
+    zh: "### 🐛 问题修复\n\n- **切换对话后标签页状态与完成通知** — 修复回复生成途中切换到其他对话时，切回后标签页错误显示已完成图标、切后台后漏发完成通知的问题。 (#1145)\n- **Gemini 新版界面回车换行** — 修复在 Gemini 新版界面开启 Ctrl + Enter 发送模式后，按 Enter 换行会清空输入框内容的问题。 (#1146, #1147)",
   },
   fullChangelogUrls: {
     en: "https://ophel.app/docs/changelog",
