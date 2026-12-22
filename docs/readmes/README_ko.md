@@ -19,9 +19,9 @@
     반짝이는 생각들이 질서 속에서 자유롭게 흐르게 하세요
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 데모: "무한 스크롤 채팅 기록"에서 "탐색 가능한 AI 문서"로</p>
+  <sub>👇 데모: "무한 스크롤 채팅 기록"에서 "탐색 가능한 AI 문서"로</sub>
 
-<img width="1280" height="720" alt="ophel-demo-ko" src="https://github.com/user-attachments/assets/48d1b3dd-fc6b-44e1-b5d4-0694f97f5af9" />
+  <img width="1280" height="720" alt="ophel-demo-ko" src="https://github.com/user-attachments/assets/48d1b3dd-fc6b-44e1-b5d4-0694f97f5af9" />
 
   <p>
     <strong><em>AI 채팅을 처음으로 정리 가능한 워크플로우로 만듭니다</em></strong><br/>

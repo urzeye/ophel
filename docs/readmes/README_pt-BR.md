@@ -11,9 +11,9 @@
     Chega de se perder na rolagem infinita. Clarifique o contexto com tópicos em tempo real, construa seu sistema com pastas de conversas, refine a experiência com a biblioteca de prompts e deixe pensamentos brilhantes fluírem livremente em ordem.
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 Demo: De "Histórico de chat infinito" para "Documentos IA navegáveis"</p>
+  <sub>👇 Demo: De "Histórico de chat infinito" para "Documentos IA navegáveis"</sub>
 
-<img width="1280" height="720" alt="ophel-demo-pt-BR" src="https://github.com/user-attachments/assets/490daab5-c8a4-4b5c-8b51-f62c69b40727" />
+  <img width="1280" height="720" alt="ophel-demo-pt-BR" src="https://github.com/user-attachments/assets/490daab5-c8a4-4b5c-8b51-f62c69b40727" />
 
   <p>
     <strong><em>Tornando o chat de IA um fluxo de trabalho verdadeiramente organizável pela primeira vez</em></strong><br/>

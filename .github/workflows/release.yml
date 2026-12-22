@@ -349,6 +349,7 @@ jobs:
           cp -R docs/readmes build/userscript/docs/
           mkdir -p build/userscript/docs/media
           cp -R docs/media/support build/userscript/docs/media/
+          node scripts/transform-readme-for-greasyfork.mjs build/userscript
 
       - name: Deploy Userscript to release branch
         uses: peaceiris/actions-gh-pages@v4
