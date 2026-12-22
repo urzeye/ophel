@@ -19,9 +19,9 @@
     讓那些閃光的思考在秩序中自由流動
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 Demo: 從“無限滾動的聊天記錄”，到“可導航的 AI 文檔”</p>
+  <sub>👇 Demo: 從“無限滾動的聊天記錄”，到“可導航的 AI 文檔”</sub>
 
-<img width="1280" height="720" alt="ophel-demo-zh-TW" src="https://github.com/user-attachments/assets/87bcc70c-90f1-414f-87fa-3292e431b01d" />
+  <img width="1280" height="720" alt="ophel-demo-zh-TW" src="https://github.com/user-attachments/assets/87bcc70c-90f1-414f-87fa-3292e431b01d" />
 
   <p>
     <strong><em>它讓 AI 對話第一次成為可組織的工作流</em></strong><br/>
@@ -320,7 +320,6 @@ https://github.com/user-attachments/assets/63206f7d-eee7-4986-8675-914a92976290
       <sub><b>愛發電</b></sub>
     </td>
   </tr>
-  </tbody>
 </table>
 
 ## 🤝 參與共建
@@ -432,9 +431,6 @@ pnpm serve:userscript:assets   # 本地啟動伺服器提供圖示/樣式等靜�
 <!-- prettier-ignore-end -->
 
 <!-- ALL-CONTRIBUTORS-LIST:END -->
-
-
-</table>
 
 ## ⭐ Star History
 

@@ -11,9 +11,9 @@
     Schluss mit dem Verlieren im endlosen Scrollen. Klären Sie den Kontext mit Echtzeit-Gliederungen, bauen Sie Ihr System mit Gesprächsordnern auf, verfeinern Sie die Erfahrung mit der Prompt-Bibliothek und lassen Sie funkelnde Gedanken in geordneten Bahnen fließen.
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 Demo: Von "Unendlichem Scrollen" zu "Navigierbaren AI-Dokumenten"</p>
+  <sub>👇 Demo: Von "Unendlichem Scrollen" zu "Navigierbaren AI-Dokumenten"</sub>
 
-<img width="1280" height="720" alt="ophel-demo-de" src="https://github.com/user-attachments/assets/43a4aaf9-30cd-412a-8cf1-23a90429a76e" />
+  <img width="1280" height="720" alt="ophel-demo-de" src="https://github.com/user-attachments/assets/43a4aaf9-30cd-412a-8cf1-23a90429a76e" />
 
   <p>
     <strong><em>Macht den AI-Chat zum ersten Mal zu einem wirklich organisierbaren Workflow</em></strong><br/>

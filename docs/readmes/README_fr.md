@@ -11,9 +11,9 @@
     Fini de se perdre dans le défilement infini. Clarifiez le contexte avec des plans en temps réel, construisez votre système avec des dossiers de conversation, affinez l'expérience avec la bibliothèque de prompts, et laissez les pensées brillantes couler librement dans l'ordre.
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 Démo : De "l'historique de chat à défilement infini" aux "documents IA navigables"</p>
+  <sub>👇 Démo : De "l'historique de chat à défilement infini" aux "documents IA navigables"</sub>
 
-<img width="1280" height="720" alt="ophel-demo-fr" src="https://github.com/user-attachments/assets/563fb7e9-935f-4332-a7f1-17dd0982f421" />
+  <img width="1280" height="720" alt="ophel-demo-fr" src="https://github.com/user-attachments/assets/563fb7e9-935f-4332-a7f1-17dd0982f421" />
 
   <p>
     <strong><em>Faire du chat IA un flux de travail véritablement organisable pour la première fois</em></strong><br/>

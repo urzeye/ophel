@@ -19,9 +19,9 @@
     煌めく思考を秩序の中で自由に解き放とう
   </p>
   
-  <p align="center" style="font-size: 12px; color: #555;">👇 デモ：「無限スクロールのチャット履歴」から「ナビ可能なAIドキュメント」へ</p>
+  <sub>👇 デモ：「無限スクロールのチャット履歴」から「ナビ可能なAIドキュメント」へ</sub>
 
-<img width="1280" height="720" alt="ophel-demo-ja" src="https://github.com/user-attachments/assets/4362ab9e-8013-4815-8db7-29360029badd" />
+  <img width="1280" height="720" alt="ophel-demo-ja" src="https://github.com/user-attachments/assets/4362ab9e-8013-4815-8db7-29360029badd" />
 
   <p>
     <strong><em>AIチャットを初めて「整理可能なワークフロー」にします</em></strong><br/>
