@@ -15,18 +15,29 @@ import path from "path"
  * Per-locale short titles for the Edge Add-ons Store.
  * Keys must match the _locales directory names produced by Plasmo.
  */
+const EDGE_NAME_MAX = 45
+
 const EDGE_NAMES = {
-  en: "Ophel Atlas: AI Chat Navigator & Organizer",
-  zh_CN: "Ophel Atlas：AI 对话大纲导航与对话整理",
-  zh_TW: "Ophel Atlas：AI 對話大綱導航與對話整理",
-  de: "Ophel Atlas: KI-Chat-Navigator und Organizer",
-  es: "Ophel Atlas: Navegador y Organizador de IA",
-  fr: "Ophel Atlas: Navigateur et Organisateur IA",
-  it: "Ophel Atlas: Navigatore chat IA",
-  ja: "Ophel Atlas: AIチャットナビゲーター＆オーガナイザー",
-  ko: "Ophel Atlas: AI 채팅 내비게이터 & 정리 도구",
-  pt_BR: "Ophel Atlas: Navegador e Organizador de IA",
-  ru: "Ophel Atlas: Навигатор и органайзер ИИ-чата",
+  en: "Ophel Atlas: AI Chat Outline & Folders",
+  zh_CN: "Ophel Atlas：AI 对话大纲导航与文件夹整理",
+  zh_TW: "Ophel Atlas：AI 對話大綱導航與資料夾整理",
+  de: "Ophel Atlas: KI-Chat-Ordner & Gliederung",
+  es: "Ophel Atlas: Carpetas y Esquemas de Chat IA",
+  fr: "Ophel Atlas: Dossiers et Plan de Chat IA",
+  it: "Ophel Atlas: Cartelle e Outline Chat IA",
+  ja: "Ophel Atlas：AIチャット目次・フォルダ整理",
+  ko: "Ophel Atlas: AI 대화 목차·폴더 정리",
+  pt_BR: "Ophel Atlas: Pastas e Esquemas de Chat IA",
+  ru: "Ophel Atlas: Папки и оглавление ИИ-чатов",
+}
+
+for (const [locale, name] of Object.entries(EDGE_NAMES)) {
+  if (name.length > EDGE_NAME_MAX) {
+    console.error(
+      `[patch-edge-locales] Edge name for locale "${locale}" exceeds ${EDGE_NAME_MAX} chars (${name.length}): ${name}`,
+    )
+    process.exit(1)
+  }
 }
 
 const buildDir = process.argv[2] ?? "build/chrome-mv3-edge"
