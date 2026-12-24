@@ -11,6 +11,7 @@ import { ja } from "./ja"
 import { ko } from "./ko"
 import { pt } from "./pt"
 import { ru } from "./ru"
+import { vi } from "./vi"
 import { zhCN } from "./zh-CN"
 import { zhTW } from "./zh-TW"
 
@@ -26,6 +27,7 @@ export const resources = {
   ru: ru,
   es: es,
   pt: pt,
+  vi: vi,
 }
 
 export type LocaleKey = keyof typeof zhCN

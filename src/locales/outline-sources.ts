@@ -11,6 +11,7 @@ export const outlineSourceMessages = {
   fr: { outlineSourceSources: "Sources", outlineSourceStudio: "Studio" },
   pt: { outlineSourceSources: "Fontes", outlineSourceStudio: "Studio" },
   ru: { outlineSourceSources: "Источники", outlineSourceStudio: "Студия" },
+  vi: { outlineSourceSources: "Nguồn", outlineSourceStudio: "Studio" },
 }
 
 export function getBundledOutlineSourceMessage(lang: string, key: string): string | undefined {
