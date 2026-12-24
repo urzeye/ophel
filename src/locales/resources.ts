@@ -2,6 +2,7 @@
  * 国际化资源
  */
 
+import { ar } from "./ar"
 import { de } from "./de"
 import { en } from "./en"
 import { es } from "./es"
@@ -26,6 +27,7 @@ export const resources = {
   ru: ru,
   es: es,
   pt: pt,
+  ar: ar,
 }
 
 export type LocaleKey = keyof typeof zhCN
