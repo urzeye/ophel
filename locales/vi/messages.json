@@ -1,0 +1,10 @@
+{
+  "extensionName": {
+    "message": "Ophel Atlas: Mục lục, Thư mục & Quản lý Chat AI - ChatGPT/Claude/Gemini",
+    "description": "Extension name"
+  },
+  "extensionDescription": {
+    "message": "Tự động tạo mục lục & dòng thời gian để điều hướng chat AI với 1 nhấp. Sắp xếp qua thư mục, xuất dữ liệu & Prompt.",
+    "description": "Extension description"
+  }
+}

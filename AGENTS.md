@@ -25,7 +25,7 @@ Ophel Atlas 是 TypeScript + React 18 + Plasmo 浏览器扩展，同时通过 Vi
 - `src/platform/`：扩展 / 油猴平台抽象层，跨平台差异必须走这里。
 - `src/contents/`：Plasmo content script 入口（isolated / main world 与 UI 挂载）。
 - `src/styles/`、`src/style.css`：原生 CSS 与 `--gh-*` 主题变量。
-- `locales/` 与 `src/locales/`：扩展 manifest 与应用内 11 语种 i18n。
+- `locales/` 与 `src/locales/`：扩展 manifest 与应用内 12 语种 i18n。
 - `registry/`：SitePack 注册表、元数据校验与构建脚本。
 
 ## 常用命令
@@ -41,11 +41,11 @@ Ophel Atlas 是 TypeScript + React 18 + Plasmo 浏览器扩展，同时通过 Vi
 - **命名与日志**：标识符用英文，注释可用中文（只解释意图、约束或权衡）；`any` 和 `console` 只在确有必要时用，日志优先 `console.warn/error`。
 - **安全与权限**：不硬编码密钥、令牌、Cookie 或用户私有数据；Manifest 权限保持最小，优先 optional permissions。
 - **依赖与生成物**：统一用 `pnpm`（不用 `npm` / `yarn`），改依赖同步 `pnpm-lock.yaml`，不为绕过报错随意升大版本；默认跑 `pnpm format:check`，需要格式化时只格式化改到的文件，不全仓重排；不手改 `.plasmo/`、`build/`、`dist/`、`node_modules/`、`assets/assistant-mermaid-vendor.js` 等生成物或 vendor。
-- **11 种语言一次改全**：改或加任何文案时，11 种语言必须一次同步到位，不能漏语种；注意两套体系目录命名不同：
-  - 应用内（横杠/简写）：`src/locales/{zh-CN, zh-TW, en, ja, ko, it, de, es, fr, pt, ru}/index.ts`
-  - 扩展 Manifest（下划线）：`locales/{zh_CN, zh_TW, en, ja, ko, it, de, es, fr, pt_BR, ru}/messages.json`
+- **12 种语言一次改全**：改或加任何文案时，12 种语言必须一次同步到位，不能漏语种；注意两套体系目录命名不同：
+  - 应用内（横杠/简写）：`src/locales/{zh-CN, zh-TW, en, ja, ko, it, de, es, fr, pt, ru, vi}/index.ts`
+  - 扩展 Manifest（下划线）：`locales/{zh_CN, zh_TW, en, ja, ko, it, de, es, fr, pt_BR, ru, vi}/messages.json`
 - **设置、存储与模块联动**：
-  - 改设置项同步 `DEFAULT_SETTINGS`、store、UI、备份/恢复兼容和 11 语种文案；改备份/恢复检查 `ZUSTAND_KEYS`、`MULTI_PROP_STORES`、schema 兼容和旧数据迁移。
+  - 改设置项同步 `DEFAULT_SETTINGS`、store、UI、备份/恢复兼容和 12 语种文案；改备份/恢复检查 `ZUSTAND_KEYS`、`MULTI_PROP_STORES`、schema 兼容和旧数据迁移。
   - 改 Zustand persist 时注意油猴 GM 存储是同步的，别把同步 `getItem` 包成 Promise。
   - 新增核心模块检查 `modules-init.ts` 初始化顺序与 `subscribeModuleUpdates()` 热更新；background 消息统一用 `src/utils/messaging.ts` 常量。
   - 扩展与油猴的能力差异通过 `src/platform/` 显式表达，不在业务代码里分散判断。

@@ -31,6 +31,7 @@ const getBrowserLang = (): UserscriptLocale => {
   if (lang.startsWith("ru")) return "ru"
   if (lang.startsWith("es")) return "es"
   if (lang.startsWith("pt")) return "pt"
+  if (lang.startsWith("vi")) return "vi"
   return DEFAULT_LOCALE
 }
 
@@ -65,6 +66,7 @@ function resolveLocale(lang: string | undefined | null): UserscriptLocale {
   if (lang.startsWith("ru")) return "ru"
   if (lang.startsWith("es")) return "es"
   if (lang.startsWith("pt")) return "pt"
+  if (lang.startsWith("vi")) return "vi"
 
   return DEFAULT_LOCALE
 }
@@ -200,6 +202,7 @@ const LOCALE_MAP: Record<UserscriptLocale, string> = {
   fr: "fr",
   pt: "pt",
   ru: "ru",
+  vi: "vi",
 }
 
 export function getCurrentLocale(): string {

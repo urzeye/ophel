@@ -17,6 +17,7 @@ export const USERSCRIPT_SUPPORTED_LOCALES = [
   "ru",
   "es",
   "pt",
+  "vi",
 ] as const
 
 export type UserscriptLocale = (typeof USERSCRIPT_SUPPORTED_LOCALES)[number]
@@ -154,6 +155,10 @@ export const USERSCRIPT_LOCALE_RESOURCE_DEFINITIONS = {
   pt: {
     metaName: "ophelLocalePt",
     fileName: "ophel.locale.pt.json",
+  },
+  vi: {
+    metaName: "ophelLocaleVi",
+    fileName: "ophel.locale.vi.json",
   },
 } as const
 

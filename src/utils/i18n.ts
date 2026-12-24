@@ -37,6 +37,7 @@ const getBrowserLang = () => {
   if (lang.startsWith("ru")) return "ru"
   if (lang.startsWith("es")) return "es"
   if (lang.startsWith("pt")) return "pt"
+  if (lang.startsWith("vi")) return "vi"
   return FALLBACK_LANG
 }
 
@@ -140,6 +141,7 @@ const LOCALE_MAP: Record<string, string> = {
   fr: "fr",
   pt: "pt",
   ru: "ru",
+  vi: "vi",
 }
 
 export function getCurrentLocale(): string {

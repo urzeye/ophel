@@ -91,6 +91,7 @@ export const SidebarFooter = ({ siteId = "_default" }: { siteId?: string }) => {
     ru: "RU",
     es: "ES",
     pt: "PT",
+    vi: "VI",
   }
 
   // 语言快捷位：固定显示简体中文与英文；第三个位置优先放当前语言，
