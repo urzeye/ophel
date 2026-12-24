@@ -2591,18 +2591,67 @@ export class GeminiAdapter extends SiteAdapter {
     }
   }
 
+  private markdownFixBatchSnapshot: {
+    isGenerating: boolean
+    lastResponse: Element | null
+  } | null = null
+
   getMarkdownFixerConfig(): MarkdownFixerConfig {
     return {
       selector: this.config.sitePrivateSelectors.markdownFixerParagraph,
       fixSpanContent: false,
       shouldIgnore: (element) => this.shouldIgnoreMarkdownFixElement(element),
+      shouldSkip: (element) => this.shouldSkipMarkdownFixElement(element),
     }
   }
 
   private shouldIgnoreMarkdownFixElement(element: HTMLElement): boolean {
+    if (
+      element.closest(
+        'button, [role="button"], [contenteditable="true"], .ProseMirror, [data-testid="inline-doc-sandbox"], [data-stream-block="assistant_boq_bard_application_ast_ImmersiveEntryPoint"]',
+      ) !== null
+    ) {
+      return true
+    }
+
     return this.config.sitePrivateSelectors.markdownFixerSource.some(
       (selector) => element.querySelector(selector) !== null,
     )
+  }
+
+  private getMarkdownFixBatchSnapshot(): {
+    isGenerating: boolean
+    lastResponse: Element | null
+  } {
+    if (this.markdownFixBatchSnapshot) {
+      return this.markdownFixBatchSnapshot
+    }
+
+    const responses = document.querySelectorAll(this.config.selectors.assistantResponse)
+    const snapshot = {
+      isGenerating: this.isGenerating({ bypassCache: true }),
+      lastResponse: responses[responses.length - 1] ?? null,
+    }
+    this.markdownFixBatchSnapshot = snapshot
+    queueMicrotask(() => {
+      this.markdownFixBatchSnapshot = null
+    })
+    return snapshot
+  }
+
+  private shouldSkipMarkdownFixElement(element: HTMLElement): boolean {
+    const responseContainer = element.closest(this.config.selectors.assistantResponse)
+    if (responseContainer) {
+      const turnStatus = responseContainer.getAttribute("data-turn-status")
+      if (turnStatus === "pending" || turnStatus === "streaming") {
+        return true
+      }
+
+      const { isGenerating, lastResponse } = this.getMarkdownFixBatchSnapshot()
+      return isGenerating && responseContainer === lastResponse
+    }
+
+    return this.getMarkdownFixBatchSnapshot().isGenerating
   }
 
   getAssistantMermaidSupportMode() {

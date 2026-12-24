@@ -172,7 +172,7 @@ export interface GeminiSiteConfig extends BuiltinSiteConfig {
 }
 
 /** 内置修复修改默认配置时递增（相对上一 release 版本 +1），使旧缓存 patch 自动失效。一次发版周期内无需重复递增。 */
-export const GEMINI_CONFIG_VERSION = 13
+export const GEMINI_CONFIG_VERSION = 14
 
 const createGeminiConfig = (): GeminiSiteConfig => {
   // 兼容旧版 Angular 自定义元素与新版 React/Base-UI（data-chat-island-root）双架构；
@@ -568,9 +568,10 @@ const createGeminiConfig = (): GeminiSiteConfig => {
           "mat-icon[data-mat-icon-name]",
           "[fonticon*='link' i]",
           "[data-mat-icon-name*='link' i]",
+          "button",
+          "[role='button']",
+          "[aria-haspopup]:not([aria-haspopup='false'])",
           "sup a",
-          "sup button",
-          "sup [role='button']",
         ].join(", "),
         ...markdownFixerSourceAttributeKeywords.map((keyword) =>
           [
