@@ -29,6 +29,7 @@ const EDGE_NAMES = {
   ko: "Ophel Atlas: AI 대화 목차·폴더 정리",
   pt_BR: "Ophel Atlas: Pastas e Esquemas de Chat IA",
   ru: "Ophel Atlas: Папки и оглавление ИИ-чатов",
+  vi: "Ophel Atlas: Mục lục & Thư mục Chat AI",
 }
 
 for (const [locale, name] of Object.entries(EDGE_NAMES)) {

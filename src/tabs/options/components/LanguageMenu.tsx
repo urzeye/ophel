@@ -16,6 +16,7 @@ export const LANG_MAP: Record<string, string> = {
   de: "Deutsch",
   fr: "Français",
   ko: "한국어",
+  vi: "Tiếng Việt",
 }
 
 const getMenuItems = (menu: HTMLElement | null): HTMLButtonElement[] =>
