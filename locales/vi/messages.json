@@ -4,7 +4,7 @@
     "description": "Extension name"
   },
   "extensionDescription": {
-    "message": "Tự động tạo mục lục để nhảy nhanh trong chat AI. Quản lý bằng thư mục, nhãn, thư viện Prompt và xuất đa định dạng.",
+    "message": "Tự động tạo mục lục & dòng thời gian để điều hướng chat AI với 1 nhấp. Sắp xếp qua thư mục, xuất dữ liệu & Prompt.",
     "description": "Extension description"
   }
 }
