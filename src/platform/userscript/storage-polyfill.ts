@@ -5,6 +5,8 @@
  * 提供与 @plasmohq/storage 兼容的 API，使用 GM_* 实现
  */
 
+import { normalizeUserscriptGmValue } from "./gm-value"
+
 // GM API 类型声明
 declare function GM_getValue<T>(key: string, defaultValue?: T): T
 declare function GM_setValue(key: string, value: unknown): void
@@ -26,7 +28,7 @@ export class Storage {
     if (value === undefined || value === null) {
       return undefined
     }
-    return value as T
+    return normalizeUserscriptGmValue(value) as T
   }
 
   async set<T>(key: string, value: T): Promise<void> {
@@ -56,7 +58,10 @@ export class Storage {
     if (typeof key === "string") {
       // 单 key 监听
       const listenerId = GM_addValueChangeListener(key, (_name, _oldValue, _newValue, _remote) => {
-        callback?.({ newValue: _newValue as T, oldValue: _oldValue as T })
+        callback?.({
+          newValue: normalizeUserscriptGmValue(_newValue) as T,
+          oldValue: normalizeUserscriptGmValue(_oldValue) as T,
+        })
       })
       return () => GM_removeValueChangeListener(listenerId)
     } else {
@@ -64,7 +69,10 @@ export class Storage {
       const listenerIds: number[] = []
       for (const [k, callback] of Object.entries(key)) {
         const listenerId = GM_addValueChangeListener(k, (_name, oldValue, newValue, _remote) => {
-          callback({ newValue: newValue as T, oldValue: oldValue as T })
+          callback({
+            newValue: normalizeUserscriptGmValue(newValue) as T,
+            oldValue: normalizeUserscriptGmValue(oldValue) as T,
+          })
         })
         listenerIds.push(listenerId)
       }

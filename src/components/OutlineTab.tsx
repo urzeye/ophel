@@ -1081,7 +1081,7 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
 
     // 检查是否有待处理的搜索请求
     if (window.__ophelPendingSearchOutline) {
-      delete window.__ophelPendingSearchOutline
+      window.__ophelPendingSearchOutline = false
       // 延迟确保渲染完成
       setTimeout(handleSearchOutline, 100)
     }
@@ -2059,15 +2059,21 @@ const OutlineTabComponent: React.FC<OutlineTabProps> = ({
     visibleMap,
   ])
 
-  // 大纲 tab 挂载期间把"复制大纲"暴露给导出对话框（对话框在 App 层，tab 未挂载时隐藏该入口）
+  const copyFullOutlineRef = useRef(handleCopyFullOutline)
+  copyFullOutlineRef.current = handleCopyFullOutline
+
+  // 大纲 tab 挂载期间把"复制大纲"暴露给导出对话框（对话框在 App 层，tab 未挂载时隐藏该入口）；
+  // 使用稳定包装函数避免随大纲刷新频繁重建 effect，且清理时赋 undefined 而非 delete，
+  // 防止严格模式下触发 Violentmonkey 沙箱 window Proxy 的 deleteProperty 异常
   useEffect(() => {
-    window.__ophelCopyFullOutline = handleCopyFullOutline
+    const invokeCopyFullOutline = () => copyFullOutlineRef.current()
+    window.__ophelCopyFullOutline = invokeCopyFullOutline
     return () => {
-      if (window.__ophelCopyFullOutline === handleCopyFullOutline) {
-        delete window.__ophelCopyFullOutline
+      if (window.__ophelCopyFullOutline === invokeCopyFullOutline) {
+        window.__ophelCopyFullOutline = undefined
       }
     }
-  }, [handleCopyFullOutline])
+  }, [])
 
   // 用于提取完整用户提问文本（当显示被截断时）
   const extractUserQueryText = useCallback(

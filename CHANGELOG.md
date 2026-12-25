@@ -16,6 +16,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **Truncated replies in Gemini new UI** — Fixed an issue where enabling Markdown Bold Fix on Gemini's new interface could leave paragraphs incomplete during streaming. (#1150, #1153)
+- **Violentmonkey userscript compatibility** — Fixed an issue in Violentmonkey where the panel and welcome modal disappeared right after opening a page, alongside WebDAV automatic backup and remote site config errors. (#1157, #1158)
 
 ---
 
