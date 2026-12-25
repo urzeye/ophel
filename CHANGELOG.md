@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.14][1.3.14] - 2026-12-25
+
 ### 🚀 New Features
 
 - **Vietnamese interface support** — Added Vietnamese across the browser extension and userscript, with automatic browser language matching and manual selection in the language menu. (#1152, #1155, @vuducmynh)
@@ -1893,6 +1897,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.14]: https://github.com/urzeye/ophel/releases/tag/v1.3.14
 [1.3.13]: https://github.com/urzeye/ophel/releases/tag/v1.3.13
 [1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
 [1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11

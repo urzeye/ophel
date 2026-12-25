@@ -8,6 +8,10 @@
 
 ## [Unreleased]
 
+---
+
+## [1.3.14][1.3.14] - 2026-12-25
+
 ### 🚀 新增功能
 
 - **越南语界面支持** — 扩展与油猴脚本新增越南语界面，支持按浏览器语言自动切换或在语言菜单中手动选择。 (#1152, #1155, @vuducmynh)
@@ -1894,6 +1898,7 @@
 
 ---
 
+[1.3.14]: https://github.com/urzeye/ophel/releases/tag/v1.3.14
 [1.3.13]: https://github.com/urzeye/ophel/releases/tag/v1.3.13
 [1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12
 [1.3.11]: https://github.com/urzeye/ophel/releases/tag/v1.3.11

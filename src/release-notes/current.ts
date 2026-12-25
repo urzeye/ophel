@@ -2,11 +2,11 @@
 import type { ReleaseNotesContent } from "./types"
 
 export const currentReleaseNotes = {
-  version: "1.3.13",
-  date: "2026-12-22",
+  version: "1.3.14",
+  date: "2026-12-25",
   notes: {
-    en: "### 🐛 Bug Fixes\n\n- **Tab status and notifications when switching chats** — Fixed an issue where switching to another conversation mid-reply left the tab stuck on the completed icon or missed background completion notifications. (#1145)\n- **Newline on Enter in Gemini new UI** — Fixed an issue where pressing Enter to insert a newline cleared the input box in Ctrl + Enter send mode on Gemini's new interface. (#1146, #1147)",
-    zh: "### 🐛 问题修复\n\n- **切换对话后标签页状态与完成通知** — 修复回复生成途中切换到其他对话时，切回后标签页错误显示已完成图标、切后台后漏发完成通知的问题。 (#1145)\n- **Gemini 新版界面回车换行** — 修复在 Gemini 新版界面开启 Ctrl + Enter 发送模式后，按 Enter 换行会清空输入框内容的问题。 (#1146, #1147)",
+    en: "### 🚀 New Features\n\n- **Vietnamese interface support** — Added Vietnamese across the browser extension and userscript, with automatic browser language matching and manual selection in the language menu. (#1152, #1155, @vuducmynh)\n\n### 🐛 Bug Fixes\n\n- **Truncated replies in Gemini new UI** — Fixed an issue where enabling Markdown Bold Fix on Gemini's new interface could leave paragraphs incomplete during streaming. (#1150, #1153)\n- **Violentmonkey userscript compatibility** — Fixed an issue in Violentmonkey where the panel and welcome modal disappeared right after opening a page, alongside WebDAV automatic backup and remote site config errors. (#1157, #1158)",
+    zh: "### 🚀 新增功能\n\n- **越南语界面支持** — 扩展与油猴脚本新增越南语界面，支持按浏览器语言自动切换或在语言菜单中手动选择。 (#1152, #1155, @vuducmynh)\n\n### 🐛 问题修复\n\n- **Gemini 新版界面回复截断** — 修复在 Gemini 新版界面开启 Markdown 加粗修复后，流式回复中的部分段落显示不完整的问题。 (#1150, #1153)\n- **Violentmonkey 油猴脚本兼容** — 修复在 Violentmonkey 中打开页面后面板与首次引导弹窗瞬间消失，以及 WebDAV 自动备份与远程站点配置报错的问题。 (#1157, #1158)",
   },
   fullChangelogUrls: {
     en: "https://ophel.app/docs/changelog",
