@@ -196,7 +196,7 @@ export function installChatGptCmBatchMount(pageWindow: ChatGptCmBatchMountWindow
     })
   } catch {
     // 描述符不可写时放弃补丁，页面行为与未安装一致
-    delete pageWindow[INIT_FLAG]
+    pageWindow[INIT_FLAG] = undefined
     return
   }
 

@@ -15,6 +15,7 @@ import { matchesHiddenPath } from "~utils/hidden-paths"
 import { EVENT_PAGE_URL_CHANGE } from "~utils/messaging"
 
 import { USERSCRIPT_RESOURCE_DEFINITIONS } from "./resource-manifest"
+import { normalizeUserscriptGmValue } from "./gm-value"
 import { ensureUserscriptHostStyles } from "./text-resources"
 import { injectGeminiCanvasCodeBridge } from "./gemini-canvas-inject"
 import { getInitialUserscriptLanguage, primeUserscriptLocales, subscribeI18nChanges } from "./i18n"
@@ -248,19 +249,19 @@ if (typeof chrome === "undefined" || !chrome.storage) {
             // 获取所有数据 - 遍历已知的 keys
             const result: Record<string, unknown> = {}
             for (const key of KNOWN_STORAGE_KEYS) {
-              const value = GM_getValue(key)
+              const value = normalizeUserscriptGmValue(GM_getValue(key))
               if (value !== undefined && value !== null) {
                 result[key] = value
               }
             }
             callback(result)
           } else if (typeof keys === "string") {
-            const value = GM_getValue(keys)
+            const value = normalizeUserscriptGmValue(GM_getValue(keys))
             callback({ [keys]: value })
           } else {
             const result: Record<string, unknown> = {}
             for (const key of keys) {
-              result[key] = GM_getValue(key)
+              result[key] = normalizeUserscriptGmValue(GM_getValue(key))
             }
             callback(result)
           }
@@ -295,19 +296,19 @@ if (typeof chrome === "undefined" || !chrome.storage) {
           if (keys === null) {
             const result: Record<string, unknown> = {}
             for (const key of KNOWN_STORAGE_KEYS) {
-              const value = GM_getValue(key)
+              const value = normalizeUserscriptGmValue(GM_getValue(key))
               if (value !== undefined && value !== null) {
                 result[key] = value
               }
             }
             callback(result)
           } else if (typeof keys === "string") {
-            const value = GM_getValue(keys)
+            const value = normalizeUserscriptGmValue(GM_getValue(keys))
             callback({ [keys]: value })
           } else {
             const result: Record<string, unknown> = {}
             for (const key of keys) {
-              result[key] = GM_getValue(key)
+              result[key] = normalizeUserscriptGmValue(GM_getValue(key))
             }
             callback(result)
           }

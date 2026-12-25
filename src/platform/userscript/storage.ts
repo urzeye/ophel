@@ -1,4 +1,5 @@
 import type { PlatformStorage } from "../types"
+import { normalizeUserscriptGmValue } from "./gm-value"
 
 declare function GM_getValue<T>(key: string, defaultValue?: T): T
 declare function GM_setValue(key: string, value: unknown): void
@@ -18,8 +19,8 @@ export const userscriptStorage: PlatformStorage = {
     if (value === undefined || value === null) {
       return undefined
     }
-    // GM_getValue 已经处理了 JSON 反序列化
-    return value as T
+    // GM_getValue 已经处理了 JSON 反序列化；对 Violentmonkey Vault 跨 Realm 对象归一化到当前 Realm
+    return normalizeUserscriptGmValue(value) as T
   },
 
   async set<T>(key: string, value: T): Promise<void> {
@@ -35,7 +36,10 @@ export const userscriptStorage: PlatformStorage = {
     callback: (newValue: T | undefined, oldValue: T | undefined) => void,
   ): () => void {
     const listenerId = GM_addValueChangeListener(key, (_name, oldValue, newValue, _remote) => {
-      callback(newValue as T | undefined, oldValue as T | undefined)
+      callback(
+        normalizeUserscriptGmValue(newValue) as T | undefined,
+        normalizeUserscriptGmValue(oldValue) as T | undefined,
+      )
     })
     return () => GM_removeValueChangeListener(listenerId)
   },
