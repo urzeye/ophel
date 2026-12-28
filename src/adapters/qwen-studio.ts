@@ -223,10 +223,12 @@ const formatQwenApiErrorDetail = (data: unknown): string => {
 export class QwenAiAdapter extends SiteAdapter {
   protected config: QwenStudioSiteConfig = QWEN_STUDIO_CONFIG
   private conversationSnapshot: ConversationInfo[] = []
+  private conversationSnapshotScope = ""
   private conversationSnapshotFetchedAt = 0
   private conversationSnapshotRetryAt = 0
   // 进行中的刷新；resolve 为 true 表示该次请求的范围已完整拿到（失败或不完整为 false）
   private conversationSnapshotPromise: Promise<boolean> | null = null
+  private conversationSnapshotPromiseScope = ""
   private conversationSnapshotFetchesAll = false
   private conversationListListeners = new Set<() => void>()
   private stopConversationListCapture: (() => void) | null = null
@@ -2115,7 +2117,22 @@ export class QwenAiAdapter extends SiteAdapter {
     }
   }
 
+  /**
+   * 账号/实例切换时作废旧快照，避免切号后接口失败把上个账号的缓存列表透出给新账号。
+   */
+  private ensureConversationSnapshotScope(): string {
+    const scope = this.getConversationSyncContext()
+    if (scope !== this.conversationSnapshotScope) {
+      this.conversationSnapshotScope = scope
+      this.conversationSnapshot = []
+      this.conversationSnapshotFetchedAt = 0
+      this.conversationSnapshotRetryAt = 0
+    }
+    return scope
+  }
+
   private getFreshConversationSnapshot(): ConversationInfo[] {
+    this.ensureConversationSnapshotScope()
     const isFresh =
       Date.now() - this.conversationSnapshotFetchedAt < QWENAI_CONVERSATION_SNAPSHOT_TTL_MS
 
@@ -2136,16 +2153,18 @@ export class QwenAiAdapter extends SiteAdapter {
   ): Promise<boolean> {
     const { force = false, fetchAllPages = false } = options
     options.signal?.throwIfAborted()
+    const scope = this.ensureConversationSnapshotScope()
     const isFresh =
       Date.now() - this.conversationSnapshotFetchedAt < QWENAI_CONVERSATION_SNAPSHOT_TTL_MS
 
     if (!force && isFresh) return true
     if (!force && Date.now() < this.conversationSnapshotRetryAt) return false
 
-    // 进行中的是部分刷新而本次要全量：等它结束再补一次，不能被它吞掉
+    // 进行中的是部分刷新或上个账号的请求时：等它结束再按当前作用域补发，避免复用跨账号结果
     while (this.conversationSnapshotPromise) {
       const pending = this.conversationSnapshotPromise
-      if (!fetchAllPages || this.conversationSnapshotFetchesAll) {
+      const sameScope = this.conversationSnapshotPromiseScope === scope
+      if (sameScope && (!fetchAllPages || this.conversationSnapshotFetchesAll)) {
         if (!options.signal) return pending
         while (this.conversationSnapshotPromise === pending) {
           await waitForConversationLoad(100, options.signal)
@@ -2158,22 +2177,30 @@ export class QwenAiAdapter extends SiteAdapter {
       options.signal?.throwIfAborted()
     }
 
+    const requestScope = this.ensureConversationSnapshotScope()
+    if (requestScope !== scope) return false
+
     this.conversationSnapshotFetchesAll = fetchAllPages
+    this.conversationSnapshotPromiseScope = requestScope
     this.conversationSnapshotPromise = (async () => {
       try {
         const { list, complete } = await this.fetchConversationSnapshot(fetchAllPages, options)
         options.signal?.throwIfAborted()
+        if (this.getConversationSyncContext() !== requestScope) return false
         this.conversationSnapshot = list
         this.conversationSnapshotFetchedAt = Date.now()
         this.conversationSnapshotRetryAt = 0
         return !fetchAllPages || complete
       } catch (error) {
         if (options.signal?.aborted) return false
-        this.conversationSnapshotRetryAt = Date.now() + QWENAI_CONVERSATION_SNAPSHOT_RETRY_MS
+        if (this.getConversationSyncContext() === requestScope) {
+          this.conversationSnapshotRetryAt = Date.now() + QWENAI_CONVERSATION_SNAPSHOT_RETRY_MS
+        }
         console.warn("[QwenAiAdapter] Failed to refresh conversation snapshot:", error)
         return false
       } finally {
         this.conversationSnapshotPromise = null
+        this.conversationSnapshotPromiseScope = ""
       }
     })()
 
@@ -2297,6 +2324,7 @@ export class QwenAiAdapter extends SiteAdapter {
    * 页面会反复轮询到相同数据，快照没变化时不回调。
    */
   private applyCapturedConversationPage(response: MonitorResponsePayload): void {
+    const scope = this.ensureConversationSnapshotScope()
     let items: ConversationInfo[]
     try {
       // 页面请求未必带 exclude_project，按主列表口径排除项目内对话
@@ -2315,6 +2343,7 @@ export class QwenAiAdapter extends SiteAdapter {
     const pendingRefresh = this.conversationSnapshotPromise
     if (!pendingRefresh) return
     void pendingRefresh.then(() => {
+      if (this.getConversationSyncContext() !== scope) return
       if (this.mergeCapturedConversations(items)) this.notifyConversationListChange()
     })
   }

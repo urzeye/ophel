@@ -174,6 +174,7 @@ export interface ConversationSyncResult {
 
 interface ConversationSyncOptions {
   items?: ConversationInfo[]
+  persistLastUsedFolder?: boolean
 }
 
 export interface ConversationSyncReview {
@@ -919,6 +920,8 @@ export class ConversationManager {
     let noticeTimer: ReturnType<typeof setTimeout> | null = null
     let status: ConversationFullSyncResult["status"] = "partial"
     const targetFolderId = options.targetFolderId ?? null
+    const initialLastUsedFolderId = getConversationsStore().lastUsedFolderId
+    let syncedLastUsedFolder = false
 
     const hasNavigationChanged = () => {
       const href = window.location.href
@@ -967,19 +970,61 @@ export class ConversationManager {
       })
     }
 
+    // 同步当前上下文内发生身份升格（如 Gemini 从数字 cid 迁到邮箱）时的 accountKey 与缓冲条目
+    const syncUpgradedAccountKey = () => {
+      if (this.siteAdapter.getConversationSyncContext() !== syncContext) return
+      const currentKey = this.getInitialSyncKey()
+      if (currentKey !== accountKey) {
+        this.movePendingInitialSyncState(accountKey, currentKey)
+        accountKey = currentKey
+      }
+    }
+
     // 增量合并暂存：适配器 onProgress 多为累积快照，这里只把新增/变更项合入 store，
     // 按 id 覆盖保留最新值，避免每批重复比对与全量写盘
     const pendingItems = new Map<string, ConversationInfo>()
     let lastFlushAt = 0
+    let hasFlushError = false
     const flushPendingItems = (force = false) => {
       if (pendingItems.size === 0) return
       if (!force && Date.now() - lastFlushAt < CONVERSATION_SYNC_FLUSH_INTERVAL_MS) return
-      const items = Array.from(pendingItems.values())
+      syncUpgradedAccountKey()
+      const currentCid = this.siteAdapter.getCurrentCid()
+      const shouldUpgradeGeminiCid =
+        this.siteAdapter.getSiteId() === SITE_IDS.GEMINI &&
+        this.siteAdapter.getConversationSyncContext() === syncContext &&
+        this.isEmailCid(currentCid)
+      const items = Array.from(pendingItems.values(), (item) =>
+        shouldUpgradeGeminiCid && this.isLegacyGeminiCid(item.cid)
+          ? { ...item, cid: currentCid }
+          : item,
+      )
       pendingItems.clear()
       lastFlushAt = Date.now()
-      const changes = this.syncConversations(targetFolderId, true, { items })
-      if (!this.destroyed && (changes.newCount > 0 || changes.updatedCount > 0)) {
-        this.notifyDataChange()
+      // 仅在尚未同步过默认文件夹且用户中途未手动改选偏好时落盘 targetFolderId，避免尾批把新偏好覆盖回旧值
+      const persistLastUsedFolder =
+        targetFolderId !== null &&
+        !syncedLastUsedFolder &&
+        getConversationsStore().lastUsedFolderId === initialLastUsedFolderId
+      try {
+        const changes = this.syncConversations(targetFolderId, true, {
+          items,
+          persistLastUsedFolder,
+        })
+        if (persistLastUsedFolder) syncedLastUsedFolder = true
+        if (!this.destroyed && (changes.newCount > 0 || changes.updatedCount > 0)) {
+          this.notifyDataChange()
+        }
+      } catch (error) {
+        hasFlushError = true
+        throw error
+      }
+    }
+    const flushPendingItemsSafely = (): void => {
+      try {
+        flushPendingItems(true)
+      } catch (error) {
+        console.warn("[ConversationManager] Failed to persist remaining sync batches:", error)
       }
     }
 
@@ -1000,9 +1045,12 @@ export class ConversationManager {
         getConversationsStore().setInitialSyncState(accountKey, "pending")
       }
       rememberPosition()
+      const currentCid = this.siteAdapter.getCurrentCid()
       let hasNewOrChanged = false
       items.forEach((item) => {
         if (!item.id) return
+        // 丢弃与当前账号冲突的残留缓存条目（如适配器切号失败透出的旧快照），避免跨号写入或误判已读到数据
+        if (currentCid && item.cid && item.cid !== currentCid) return
         const previous = collected.get(item.id)
         if (
           previous &&
@@ -1026,6 +1074,7 @@ export class ConversationManager {
     // 首次自动同步未完整完成时的持久化收敛（手动同步不改动 initialSyncStates；销毁保留原状态供下次恢复）
     const settleInitialSyncState = () => {
       if (!initial || this.destroyed) return
+      syncUpgradedAccountKey()
       const store = getConversationsStore()
       const accountReady = this.siteAdapter.getCurrentCid() !== undefined
       const cancelledByUser = controller.signal.reason === CONVERSATION_SYNC_CANCELLED_BY_USER
@@ -1040,8 +1089,8 @@ export class ConversationManager {
       }
 
       // 显式停止尊重用户终止（无论是否已读到数据）；
-      // 导航/交互接管、超时、部分完成或失败仅在读到有效对话后终结，未读到时保留 pending 供后续加载恢复
-      if (cancelledByUser || collected.size > 0) {
+      // 导航/交互接管、超时、部分完成或失败仅在已成功落盘有效对话后终结，避免写盘失败或未读到数据时漏同步
+      if (cancelledByUser || (!hasFlushError && collected.size > 0)) {
         this.clearPendingInitialSync()
         store.setInitialSyncState(accountKey, "complete")
       }
@@ -1147,6 +1196,8 @@ export class ConversationManager {
         status = "failed"
         console.warn("[ConversationManager] Full conversation sync failed:", error)
       }
+      // 先把缓冲尾批安全落盘，再写持久化终态，避免先落盘 complete 后写数据失败或顺序倒挂
+      flushPendingItemsSafely()
       settleInitialSyncState()
     } finally {
       clearTimeout(timeout)
@@ -1168,12 +1219,8 @@ export class ConversationManager {
             : scrollPositions.get(container) ?? scrollPositions.values().next().value ?? 0
         }
       }
-      // 定时器与监听器清理完成后再兜底落盘未写批次；flush 异常不影响已完成的清理和返回统计
-      try {
-        flushPendingItems(true)
-      } catch (error) {
-        console.warn("[ConversationManager] Failed to persist remaining sync batches:", error)
-      }
+      // 兜底处理非 catch 退出路径残留的未写批次；catch/正常结束路径此时 pendingItems 已空
+      flushPendingItemsSafely()
     }
 
     const current = this.getAllConversations()
@@ -1829,8 +1876,13 @@ export class ConversationManager {
           updates.siteInstanceKey = this.siteInstanceKey
           needsUpdate = true
         }
+        const isGeminiDowngradeCid =
+          this.siteAdapter.getSiteId() === SITE_IDS.GEMINI &&
+          this.isEmailCid(existing.cid) &&
+          this.isLegacyGeminiCid(item.cid)
         if (
           item.cid &&
+          !isGeminiDowngradeCid &&
           (item.cid !== existing.cid || (existing.cidVersion ?? 0) < CONVERSATION_CID_VERSION)
         ) {
           updates.cid = item.cid
@@ -1868,16 +1920,17 @@ export class ConversationManager {
       }
     })
 
+    const shouldPersistLastUsedFolder =
+      options.persistLastUsedFolder !== false &&
+      targetFolderId !== null &&
+      folderId !== store.lastUsedFolderId
+
     // 无实际变更时跳过 persist set，避免 zustand persist 无条件全量序列化并写存储
-    if (
-      upserts.length > 0 ||
-      updateEntries.length > 0 ||
-      (targetFolderId !== null && folderId !== store.lastUsedFolderId)
-    ) {
+    if (upserts.length > 0 || updateEntries.length > 0 || shouldPersistLastUsedFolder) {
       store.applyConversationChanges({
         upserts,
         updates: updateEntries,
-        lastUsedFolderId: targetFolderId !== null ? folderId : undefined,
+        lastUsedFolderId: shouldPersistLastUsedFolder ? folderId : undefined,
       })
     }
 
