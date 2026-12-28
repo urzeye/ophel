@@ -376,14 +376,17 @@ export const useConversationsStore = create<ConversationsState>()(
 
         setLastUsedFolderId: (folderId) => set({ lastUsedFolderId: folderId }),
 
-        setInitialSyncState: (key, syncState) =>
+        setInitialSyncState: (key, syncState) => {
+          const current = get().initialSyncStates
+          if (syncState === null ? !(key in current) : current[key] === syncState) return
           set((state) => {
             if (syncState === null) {
               const { [key]: _, ...initialSyncStates } = state.initialSyncStates
               return { initialSyncStates }
             }
             return { initialSyncStates: { ...state.initialSyncStates, [key]: syncState } }
-          }),
+          })
+        },
 
         setHasHydrated: (state) => set({ _hasHydrated: state }),
       }
