@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **Repeated initial conversation sync** — Fixed an issue where large accounts restarted initial conversation sync from scratch on every reload after hitting the sync limit or clicking "Stop sync". (#1159)
+
 ---
 
 ## [1.3.14][1.3.14] - 2026-12-25

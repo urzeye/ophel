@@ -106,6 +106,8 @@ export type ConversationSegmentedExportMode =
 const HISTORY_LOAD_TIME_BUDGET_MS = 5 * 60 * 1000
 const CONVERSATION_SYNC_CANCELLED_BY_USER = "conversation-sync-cancelled-by-user"
 const INITIAL_SYNC_NOTICE_DELAY_MS = 150
+// 全量同步批次落盘节流：合并高频 onProgress，避免每批全量序列化写存储；结束/中断时强制 flush
+const CONVERSATION_SYNC_FLUSH_INTERVAL_MS = 2000
 
 /**
  * 高度收敛后、适配器仍报告历史起点缺口时的补载预算。
@@ -773,9 +775,21 @@ export class ConversationManager {
   }
 
   cancelSync = (): void => {
+    const pendingAccountKey = this.pendingInitialSync?.accountKey
+    const pendingAwaitingAccount = this.pendingInitialSync?.awaitingAccount ?? false
     this.clearPendingInitialSync()
     if (this.syncProgress) this.setSyncProgress({ ...this.syncProgress, stage: "stopping" })
     this.syncAbortController?.abort(CONVERSATION_SYNC_CANCELLED_BY_USER)
+    // 无活动任务但仍在等待晚就绪侧栏/账号时，直接终结持久化 pending
+    if (!this.syncTask && pendingAccountKey) {
+      const store = getConversationsStore()
+      // 账号身份未就绪时 pendingAccountKey 是空 cid 占位键：清理占位即可，避免留下脏终态键
+      if (pendingAwaitingAccount || this.siteAdapter.getCurrentCid() === undefined) {
+        store.setInitialSyncState(pendingAccountKey, null)
+      } else {
+        store.setInitialSyncState(pendingAccountKey, "complete")
+      }
+    }
   }
 
   syncAllConversations(
@@ -953,6 +967,22 @@ export class ConversationManager {
       })
     }
 
+    // 增量合并暂存：适配器 onProgress 多为累积快照，这里只把新增/变更项合入 store，
+    // 按 id 覆盖保留最新值，避免每批重复比对与全量写盘
+    const pendingItems = new Map<string, ConversationInfo>()
+    let lastFlushAt = 0
+    const flushPendingItems = (force = false) => {
+      if (pendingItems.size === 0) return
+      if (!force && Date.now() - lastFlushAt < CONVERSATION_SYNC_FLUSH_INTERVAL_MS) return
+      const items = Array.from(pendingItems.values())
+      pendingItems.clear()
+      lastFlushAt = Date.now()
+      const changes = this.syncConversations(targetFolderId, true, { items })
+      if (!this.destroyed && (changes.newCount > 0 || changes.updatedCount > 0)) {
+        this.notifyDataChange()
+      }
+    }
+
     const collect = (items: ConversationInfo[]) => {
       controller.signal.throwIfAborted()
       const currentKey = this.getInitialSyncKey()
@@ -970,12 +1000,51 @@ export class ConversationManager {
         getConversationsStore().setInitialSyncState(accountKey, "pending")
       }
       rememberPosition()
+      let hasNewOrChanged = false
       items.forEach((item) => {
-        if (item.id) collected.set(item.id, item)
+        if (!item.id) return
+        const previous = collected.get(item.id)
+        if (
+          previous &&
+          previous.title === item.title &&
+          previous.url === item.url &&
+          previous.isPinned === item.isPinned &&
+          previous.cid === item.cid
+        ) {
+          return
+        }
+        collected.set(item.id, item)
+        pendingItems.set(item.id, item)
+        hasNewOrChanged = true
       })
-      const changes = this.syncConversations(targetFolderId, true, { items })
-      if (changes.newCount > 0 || changes.updatedCount > 0) this.notifyDataChange()
-      updateProgress("loading")
+      if (hasNewOrChanged) {
+        flushPendingItems()
+        updateProgress("loading")
+      }
+    }
+
+    // 首次自动同步未完整完成时的持久化收敛（手动同步不改动 initialSyncStates；销毁保留原状态供下次恢复）
+    const settleInitialSyncState = () => {
+      if (!initial || this.destroyed) return
+      const store = getConversationsStore()
+      const accountReady = this.siteAdapter.getCurrentCid() !== undefined
+      const cancelledByUser = controller.signal.reason === CONVERSATION_SYNC_CANCELLED_BY_USER
+
+      if (!accountReady) {
+        // 账号身份未就绪时 accountKey 为空 cid 占位键：显式停止只清理占位 pending，不写脏终态键
+        if (cancelledByUser) {
+          this.clearPendingInitialSync()
+          store.setInitialSyncState(accountKey, null)
+        }
+        return
+      }
+
+      // 显式停止尊重用户终止（无论是否已读到数据）；
+      // 导航/交互接管、超时、部分完成或失败仅在读到有效对话后终结，未读到时保留 pending 供后续加载恢复
+      if (cancelledByUser || collected.size > 0) {
+        this.clearPendingInitialSync()
+        store.setInitialSyncState(accountKey, "complete")
+      }
     }
 
     try {
@@ -1047,9 +1116,7 @@ export class ConversationManager {
       // 晚到的对话由观察者/接口订阅增量补入，避免空账号每次打开都重试全量同步
       const syncComplete = complete || (initial && this.isConversationListDefinitelyEmpty())
       updateProgress("saving")
-      this.syncConversations(targetFolderId, true, {
-        items: Array.from(collected.values()),
-      })
+      flushPendingItems(true)
       if (syncComplete && !initial && collected.size > 0) {
         const previous = this.getSyncReview()
         const current = this.getAllConversations()
@@ -1068,6 +1135,8 @@ export class ConversationManager {
         this.clearPendingInitialSync()
         getConversationsStore().setInitialSyncState(accountKey, "complete")
         status = "complete"
+      } else {
+        settleInitialSyncState()
       }
     } catch (error) {
       if (controller.signal.aborted) {
@@ -1078,6 +1147,7 @@ export class ConversationManager {
         status = "failed"
         console.warn("[ConversationManager] Full conversation sync failed:", error)
       }
+      settleInitialSyncState()
     } finally {
       clearTimeout(timeout)
       if (noticeTimer !== null) clearTimeout(noticeTimer)
@@ -1097,6 +1167,12 @@ export class ConversationManager {
             ? 0
             : scrollPositions.get(container) ?? scrollPositions.values().next().value ?? 0
         }
+      }
+      // 定时器与监听器清理完成后再兜底落盘未写批次；flush 异常不影响已完成的清理和返回统计
+      try {
+        flushPendingItems(true)
+      } catch (error) {
+        console.warn("[ConversationManager] Failed to persist remaining sync batches:", error)
       }
     }
 
@@ -1133,7 +1209,10 @@ export class ConversationManager {
 
   destroy() {
     this.destroyed = true
-    this.cancelSync()
+    this.clearPendingInitialSync()
+    if (this.syncProgress) this.setSyncProgress({ ...this.syncProgress, stage: "stopping" })
+    // 销毁不走 CONVERSATION_SYNC_CANCELLED_BY_USER，避免把中断误标为用户主动停止而终结 store pending
+    this.syncAbortController?.abort()
     this.stopGeminiMigrationRetry()
     this.stopSidebarObserver()
     this.conversationListUnsubscribe?.()
@@ -1705,7 +1784,9 @@ export class ConversationManager {
     if (this.siteAdapter.getCurrentCid() === undefined) return { newCount: 0, updatedCount: 0 }
     const sidebarItems = options.items ?? this.siteAdapter.getConversationList()
 
-    this.pruneSyncReview(new Set(sidebarItems?.map((item) => item.id)))
+    if (this.syncReview) {
+      this.pruneSyncReview(new Set(sidebarItems?.map((item) => item.id)))
+    }
     if (!sidebarItems || sidebarItems.length === 0) {
       return { newCount: 0, updatedCount: 0 }
     }
@@ -1787,11 +1868,18 @@ export class ConversationManager {
       }
     })
 
-    store.applyConversationChanges({
-      upserts,
-      updates: updateEntries,
-      lastUsedFolderId: targetFolderId !== null ? folderId : undefined,
-    })
+    // 无实际变更时跳过 persist set，避免 zustand persist 无条件全量序列化并写存储
+    if (
+      upserts.length > 0 ||
+      updateEntries.length > 0 ||
+      (targetFolderId !== null && folderId !== store.lastUsedFolderId)
+    ) {
+      store.applyConversationChanges({
+        upserts,
+        updates: updateEntries,
+        lastUsedFolderId: targetFolderId !== null ? folderId : undefined,
+      })
+    }
 
     return { newCount, updatedCount }
   }
