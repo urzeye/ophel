@@ -25,11 +25,7 @@ import { htmlToMarkdown, type ExportBundle, type ExportMessage } from "~utils/ex
 import { loadCompleteHistoryForExport } from "~utils/history-loader"
 import { t } from "~utils/i18n"
 import { waitForConversationLoad } from "~utils/conversation-list-loader"
-import {
-  EVENT_OUTLINE_DATA_UPDATED,
-  type MonitorResponseCaptureRule,
-  type MonitorResponsePayload,
-} from "~utils/messaging"
+import { EVENT_OUTLINE_DATA_UPDATED, type MonitorResponsePayload } from "~utils/messaging"
 import { subscribeNetworkResponses } from "~utils/network-response-capture"
 import { hashOutlineText } from "~utils/outline-heading-cache"
 import {
@@ -95,12 +91,7 @@ const QWENAI_CONVERSATION_SNAPSHOT_TTL_MS = 30_000
 const QWENAI_CONVERSATION_SNAPSHOT_RETRY_MS = 30_000
 const QWENAI_CHAT_LIST_PATH = "/api/v2/chats/all"
 // 新对话要等回复完成才有正式标题，页面会自己轮询列表接口直到拿到；复用它的响应，不另行轮询
-const QWENAI_CHAT_LIST_CAPTURE: MonitorResponseCaptureRule = {
-  id: `${SITE_IDS.QWENAI}:chat-list`,
-  method: "GET",
-  // 页面自己请求的是 /api/v2/chats/，末尾斜杠可有可无
-  pathPattern: "^/api/v2/chats/?$",
-}
+const QWENAI_CHAT_LIST_CAPTURE_PATH_PATTERN = "^/api/v2/chats/?$"
 const QWENAI_FETCH_PAGE_LIMIT = 100
 const QWENAI_BOOTSTRAP_PAGE_LIMIT = 5
 // 单对话接口的 limit 按“轮次”计，100 轮约 200 条消息；更早历史用 cursor 向前翻页。
@@ -378,11 +369,9 @@ export class QwenAiAdapter extends SiteAdapter {
    */
   onConversationListChange(callback: () => void): () => void {
     this.conversationListListeners.add(callback)
+    this.ensureConversationSnapshotScope()
     if (!this.stopConversationListCapture) {
-      this.stopConversationListCapture = subscribeNetworkResponses(
-        QWENAI_CHAT_LIST_CAPTURE,
-        (response) => this.applyCapturedConversationPage(response),
-      )
+      this.bindConversationListCapture()
     }
 
     // 刷新页面后 store 可能落后于站点：订阅时先确保快照可用，再补同步一次
@@ -396,6 +385,32 @@ export class QwenAiAdapter extends SiteAdapter {
       this.stopConversationListCapture?.()
       this.stopConversationListCapture = null
     }
+  }
+
+  private bindConversationListCapture(): void {
+    this.stopConversationListCapture?.()
+    this.stopConversationListCapture = null
+    const cid = this.getCurrentCid()
+    if (!cid || this.conversationListListeners.size === 0) return
+    const boundScope = this.conversationSnapshotScope
+    this.stopConversationListCapture = subscribeNetworkResponses(
+      {
+        // Monitor 在请求发起时记录规则 ID；切号重绑后，旧账号在途响应不会命中新订阅
+        id: `${SITE_IDS.QWENAI}:chat-list:${cid}`,
+        method: "GET",
+        pathPattern: QWENAI_CHAT_LIST_CAPTURE_PATH_PATTERN,
+      },
+      (response) => {
+        if (this.getCurrentCid() !== cid || this.getConversationSyncContext() !== boundScope) {
+          this.ensureConversationSnapshotScope()
+          void this.refreshConversationSnapshot().then(() => {
+            if (this.conversationListListeners.size > 0) this.notifyConversationListChange()
+          })
+          return
+        }
+        this.applyCapturedConversationPage(response, boundScope)
+      },
+    )
   }
 
   private getConversationUrl(id: string): string {
@@ -2127,6 +2142,9 @@ export class QwenAiAdapter extends SiteAdapter {
       this.conversationSnapshot = []
       this.conversationSnapshotFetchedAt = 0
       this.conversationSnapshotRetryAt = 0
+      if (this.conversationListListeners.size > 0) {
+        this.bindConversationListCapture()
+      }
     }
     return scope
   }
@@ -2323,8 +2341,12 @@ export class QwenAiAdapter extends SiteAdapter {
    * 页面自己请求的列表分页并入快照：只新增或更新，不删除（分页结果证明不了删除，删除仍走手动同步）；
    * 页面会反复轮询到相同数据，快照没变化时不回调。
    */
-  private applyCapturedConversationPage(response: MonitorResponsePayload): void {
+  private applyCapturedConversationPage(
+    response: MonitorResponsePayload,
+    expectedScope?: string,
+  ): void {
     const scope = this.ensureConversationSnapshotScope()
+    if (expectedScope && scope !== expectedScope) return
     let items: ConversationInfo[]
     try {
       // 页面请求未必带 exclude_project，按主列表口径排除项目内对话
@@ -2337,6 +2359,7 @@ export class QwenAiAdapter extends SiteAdapter {
       return
     }
 
+    if (this.getConversationSyncContext() !== scope) return
     if (this.mergeCapturedConversations(items)) this.notifyConversationListChange()
 
     // 在途的快照刷新请求发得更早，结束时会整体覆盖快照：等它结束再并一次，保住这批较新的数据

@@ -970,13 +970,20 @@ export class ConversationManager {
       })
     }
 
-    // 同步当前上下文内发生身份升格（如 Gemini 从数字 cid 迁到邮箱）时的 accountKey 与缓冲条目
+    // 同步当前上下文内发生身份升格（如 Gemini 从数字 cid 迁到邮箱）时的 accountKey 与已落盘记录
     const syncUpgradedAccountKey = () => {
       if (this.siteAdapter.getConversationSyncContext() !== syncContext) return
       const currentKey = this.getInitialSyncKey()
       if (currentKey !== accountKey) {
         this.movePendingInitialSyncState(accountKey, currentKey)
         accountKey = currentKey
+      }
+      // 首批数字 cid 已落盘但独立迁移定时器尚未跑过时，当场补迁，避免直接停止后遗留旧数字 cid
+      if (
+        this.siteAdapter.getSiteId() === SITE_IDS.GEMINI &&
+        this.isEmailCid(this.siteAdapter.getCurrentCid())
+      ) {
+        this.tryMigrateGeminiLegacyCidToEmail()
       }
     }
 
@@ -1030,17 +1037,13 @@ export class ConversationManager {
 
     const collect = (items: ConversationInfo[]) => {
       controller.signal.throwIfAborted()
-      const currentKey = this.getInitialSyncKey()
       if (hasNavigationChanged() || this.siteAdapter.getConversationSyncContext() !== syncContext) {
         userTookControl = true
         this.clearPendingInitialSync()
         controller.abort()
         controller.signal.throwIfAborted()
       }
-      if (currentKey !== accountKey) {
-        this.movePendingInitialSyncState(accountKey, currentKey)
-        accountKey = currentKey
-      }
+      syncUpgradedAccountKey()
       if (initial && !getConversationsStore().initialSyncStates[accountKey]) {
         getConversationsStore().setInitialSyncState(accountKey, "pending")
       }
@@ -1144,7 +1147,7 @@ export class ConversationManager {
         },
         onProgress: (items) => {
           collect(items)
-          if (items.some((item) => item.id)) this.clearPendingInitialSync()
+          if (collected.size > 0) this.clearPendingInitialSync()
           if (initial && collected.size > 0 && noticeTimer === null) {
             // Some adapters report their first batch at completion. Avoid flashing the notice.
             noticeTimer = setTimeout(() => {
