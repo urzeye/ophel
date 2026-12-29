@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+---
+
+## [1.3.15][1.3.15] - 2026-12-29
+
 ### 🐛 Bug Fixes
 
 - **Repeated initial conversation sync** — Fixed an issue where large accounts restarted initial conversation sync from scratch on every reload after hitting the sync limit or clicking "Stop sync". (#1159, #1160)
@@ -1902,6 +1906,7 @@ This is the first official release of Ophel, providing comprehensive enhancement
 
 ---
 
+[1.3.15]: https://github.com/urzeye/ophel/releases/tag/v1.3.15
 [1.3.14]: https://github.com/urzeye/ophel/releases/tag/v1.3.14
 [1.3.13]: https://github.com/urzeye/ophel/releases/tag/v1.3.13
 [1.3.12]: https://github.com/urzeye/ophel/releases/tag/v1.3.12

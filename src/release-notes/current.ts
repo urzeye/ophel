@@ -2,11 +2,11 @@
 import type { ReleaseNotesContent } from "./types"
 
 export const currentReleaseNotes = {
-  version: "1.3.14",
-  date: "2026-12-25",
+  version: "1.3.15",
+  date: "2026-12-29",
   notes: {
-    en: "### 🚀 New Features\n\n- **Vietnamese interface support** — Added Vietnamese across the browser extension and userscript, with automatic browser language matching and manual selection in the language menu. (#1152, #1155, @vuducmynh)\n\n### 🐛 Bug Fixes\n\n- **Truncated replies in Gemini new UI** — Fixed an issue where enabling Markdown Bold Fix on Gemini's new interface could leave paragraphs incomplete during streaming. (#1150, #1153)\n- **Violentmonkey userscript compatibility** — Fixed an issue in Violentmonkey where the panel and welcome modal disappeared right after opening a page, alongside WebDAV automatic backup and remote site config errors. (#1157, #1158)",
-    zh: "### 🚀 新增功能\n\n- **越南语界面支持** — 扩展与油猴脚本新增越南语界面，支持按浏览器语言自动切换或在语言菜单中手动选择。 (#1152, #1155, @vuducmynh)\n\n### 🐛 问题修复\n\n- **Gemini 新版界面回复截断** — 修复在 Gemini 新版界面开启 Markdown 加粗修复后，流式回复中的部分段落显示不完整的问题。 (#1150, #1153)\n- **Violentmonkey 油猴脚本兼容** — 修复在 Violentmonkey 中打开页面后面板与首次引导弹窗瞬间消失，以及 WebDAV 自动备份与远程站点配置报错的问题。 (#1157, #1158)",
+    en: '### 🐛 Bug Fixes\n\n- **Repeated initial conversation sync** — Fixed an issue where large accounts restarted initial conversation sync from scratch on every reload after hitting the sync limit or clicking "Stop sync". (#1159, #1160)\n- **Hidden quick buttons intercepting input** — Fixed an issue where hidden quick buttons could still show tooltips, block page clicks, or be dragged while the panel was open with "Hide quick buttons when panel is open" enabled. (#1151, #1161)',
+    zh: "### 🐛 问题修复\n\n- **首次同步重复循环** — 修复历史对话较多时，首次同步未完成或点击「停止同步」后每次刷新页面都会重新从头同步的问题。 (#1159, #1160)\n- **隐藏态快捷按钮误触** — 修复开启「面板展开时隐藏快捷按钮组」后面板展开期间原位置仍会弹出悬浮提示、拦截页面点击或可被拖动的问题。 (#1151, #1161)",
   },
   fullChangelogUrls: {
     en: "https://ophel.app/docs/changelog",
