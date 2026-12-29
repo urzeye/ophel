@@ -1527,7 +1527,11 @@ ${cssVars}
 
     const isVisibleInViewport = (el: Element | null): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false
-      if (el.closest(".edge-snapped-left:not(.edge-peek), .edge-snapped-right:not(.edge-peek)")) {
+      if (
+        el.closest(
+          ".edge-snapped-left:not(.edge-peek), .edge-snapped-right:not(.edge-peek), .quick-btn-group.group-hidden",
+        )
+      ) {
         return false
       }
       const rect = el.getBoundingClientRect()

@@ -12,6 +12,7 @@ versioning follows [Semantic Versioning](https://semver.org/).
 ### 🐛 Bug Fixes
 
 - **Repeated initial conversation sync** — Fixed an issue where large accounts restarted initial conversation sync from scratch on every reload after hitting the sync limit or clicking "Stop sync". (#1159, #1160)
+- **Hidden quick buttons intercepting input** — Fixed an issue where hidden quick buttons could still show tooltips, block page clicks, or be dragged while the panel was open with "Hide quick buttons when panel is open" enabled. (#1151, #1161)
 
 ---
 
