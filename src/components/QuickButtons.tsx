@@ -552,6 +552,16 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
     hideWhenPanelOpen,
   ])
 
+  const supportsNativeInert = typeof HTMLElement !== "undefined" && "inert" in HTMLElement.prototype
+  const fallbackHiddenDisabled = !supportsNativeInert && isGroupHidden
+  const disableButtonTooltip = isGroupHidden || isDragging || isPressing || isToolsMenuOpen
+
+  useLayoutEffect(() => {
+    const group = groupRef.current
+    if (!group) return
+    group.inert = isGroupHidden
+  }, [isGroupHidden])
+
   // 加载状态
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
   const [loadingText, setLoadingText] = useState("")
@@ -599,6 +609,10 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
   useEffect(() => {
     return () => {
       clearPositionPersistTimer()
+      if (dragTimerRef.current !== null) {
+        window.clearTimeout(dragTimerRef.current)
+        dragTimerRef.current = null
+      }
     }
   }, [clearPositionPersistTimer])
 
@@ -1031,7 +1045,7 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
         key={id}
         content={tooltipContent}
         placement={quickBtnTooltipPlacement}
-        disabled={isDragging || isPressing || isToolsMenuOpen}>
+        disabled={disableButtonTooltip}>
         <button
           ref={isFloatingToolbarBtn ? toolsTriggerRef : undefined}
           id={id === "theme" ? "quick-theme-btn" : undefined}
@@ -1039,7 +1053,10 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
           style={
             index !== undefined ? ({ "--btn-index": index } as React.CSSProperties) : undefined
           }
-          onClick={(e) => buttonActions[id]?.(e)}
+          onClick={(e) => {
+            if (isGroupHidden) return
+            buttonActions[id]?.(e)
+          }}
           onMouseEnter={(event) => {
             if (!isPanelBtn) return
             onPanelLogoHoverStart?.(event.currentTarget.getBoundingClientRect(), {
@@ -1061,7 +1078,7 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
                     ? "settings-btn"
                     : undefined
           }
-          disabled={anchorDisabled}>
+          disabled={fallbackHiddenDisabled || anchorDisabled}>
           {isAnchorBtn ? (
             <span
               key={anchorTapId}
@@ -1125,11 +1142,11 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
         <Tooltip
           content={t("setAnchor")}
           placement={quickBtnTooltipPlacement}
-          disabled={isDragging || isPressing || isToolsMenuOpen}>
+          disabled={disableButtonTooltip}>
           <button
             className="quick-prompt-btn manual-anchor-btn set-btn gh-interactive"
-            onClick={setAnchorManually}
-            disabled={!canNavigate}
+            onClick={isGroupHidden ? undefined : setAnchorManually}
+            disabled={fallbackHiddenDisabled || !canNavigate}
             style={
               index !== undefined ? ({ "--btn-index": index } as React.CSSProperties) : undefined
             }>
@@ -1427,7 +1444,9 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
   }
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isGroupHidden) return
     if (e.button !== 0) return
+    if (pointerIdRef.current !== null) return
     if (!groupRef.current) return
 
     pointerIdRef.current = e.pointerId
@@ -1452,6 +1471,7 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
   }
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return
     if (!dragStartRef.current) return
 
     if (!draggingRef.current) {
@@ -1476,11 +1496,22 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
     setGroupPosition(nextPosition)
   }
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return
     endDragging()
   }
 
-  const handlePointerLeave = () => {
+  const handleLostPointerCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    // 触屏下子元素隐式捕获转移给外层容器时，子元素的 lostpointercapture 会冒泡到容器，必须过滤
+    if (e.target !== e.currentTarget) return
+    if (e.pointerId !== pointerIdRef.current) return
+    if (draggingRef.current) {
+      endDragging()
+    }
+  }
+
+  const handlePointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return
     if (draggingRef.current) return
     clearDragTimer()
     setIsPressing(false)
@@ -1491,9 +1522,10 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
 
   const handleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!suppressClickRef.current) return
+    suppressClickRef.current = false
+    if (e.detail === 0) return
     e.preventDefault()
     e.stopPropagation()
-    suppressClickRef.current = false
   }
 
   const handleContainerMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1518,6 +1550,7 @@ const QuickButtonsComponent: React.FC<QuickButtonsProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onLostPointerCapture={handleLostPointerCapture}
         onPointerLeave={handlePointerLeave}
         onMouseMove={handleContainerMouseMove}
         onClickCapture={handleClickCapture}

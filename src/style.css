@@ -2918,6 +2918,10 @@
   box-shadow: none !important;
 }
 
+.quick-btn-group.group-hidden .gh-interactive {
+  pointer-events: none;
+}
+
 /* 内部动态微光反射层 */
 .quick-btn-group::before {
   content: "";
