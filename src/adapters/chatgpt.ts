@@ -10,6 +10,7 @@ import {
   resumeChatGPTNestedThemeObserver,
 } from "~styles/native-theme-adapters/chatgpt"
 import { isInsideOphelUi } from "~utils/dom-toolkit"
+import { getEditorText } from "~utils/editor-text"
 import {
   createExportAssetCollector,
   escapeMarkdownLinkText,
@@ -184,7 +185,7 @@ const KNOWN_LANGUAGES = new Set([
 
 const CHATGPT_MODEL_LOCK_REENTRY_COOLDOWN_MS = 1_200
 const CHATGPT_HOME_SUBMIT_FORM_SELECTOR =
-  'form[data-chatgpt-composer][data-composer-placement="home"]'
+  'form[data-chatgpt-composer][data-composer-placement="home"], form[data-thread-find-composer="true"][data-composer-placement="home"]'
 
 // ==================== 导出快照 ====================
 // ChatGPT 长对话采用虚拟滚动：滚出视口的消息内容会被卸载，
@@ -1527,7 +1528,15 @@ export class ChatGPTAdapter extends SiteAdapter {
     return [...this.config.selectors.submitButton]
   }
 
-  private resolveHomeSubmitFormToSuppress(submitButton: HTMLElement): HTMLFormElement | null {
+  private normalizeComposerText(editor: HTMLElement | null): string {
+    return getEditorText(editor)
+      .replace(/[\u200B\u200C\u200D\uFEFF]/g, "")
+      .trim()
+  }
+
+  private resolveHomeSubmitTarget(
+    submitButton: HTMLElement,
+  ): { button: HTMLElement; homeForm: HTMLFormElement } | null {
     const button =
       submitButton.tagName.toUpperCase() === "BUTTON"
         ? submitButton
@@ -1544,34 +1553,65 @@ export class ChatGPTAdapter extends SiteAdapter {
       return null
     }
 
-    return associatedForm
+    return { button, homeForm: associatedForm }
   }
 
   /**
-   * 点击提交按钮。
-   * ChatGPT 新版 App-Shell 首页（data-composer-placement="home"）中，发送按钮的 React onClick
-   * 会直接调用 submitControlPrompt 且未 preventDefault()；同步 JS click() 在非空调用栈上运行，
-   * 浏览器会紧接着同步派发原生 form submit，导致二次空提交并损坏首页草稿锁（#1040）。
-   * 注意：已有会话页（data-composer-placement="thread"）与旧版 composer 依赖 form submit 发送，
-   * 因此仅在首页 composer 的 submit 按钮同步 click 期间临时拦截 form submit，并在 finally 立即移除。
+   * 点击提交按钮（兼容 ChatGPT App-Shell 新旧两版首页提交机制）。
+   * - 旧版首页 bundle（#1040）：发送按钮 onClick 同步调用 submitControlPrompt 清空输入或切换视图，
+   *   但未调用 preventDefault()，导致紧随其后的原生 form submit 触发二次空提交并损坏首页草稿锁。
+   * - 新版首页 bundle（#1162）：与会话页统一改为完全由 <form onSubmit> 提交，按钮 onClick 仅维护焦点。
+   * 因此在同步 click() 触发原生 submit 时，仅当检测到 onClick 已同步消费本次提交（输入框被清空、
+   * 按钮禁用/变形、首页编辑器失活隐藏或路由已离开首页）才拦截重复的 form submit；否则正常放行。
    */
   clickSubmitButton(submitButton: HTMLElement): void {
-    const homeForm = this.resolveHomeSubmitFormToSuppress(submitButton)
-    if (!homeForm) {
+    const target = this.resolveHomeSubmitTarget(submitButton)
+    if (!target) {
       submitButton.click()
       return
     }
 
-    const suppressFormSubmit = (event: Event) => {
+    const { button, homeForm } = target
+    const editor = homeForm.querySelector<HTMLElement>(
+      this.config.sitePrivateSelectors.validTextarea,
+    )
+    const hadEditorTextBeforeClick = this.normalizeComposerText(editor).length > 0
+    const wasEditorVisibleBeforeClick = editor !== null && this.isTextareaVisible(editor)
+    const wasButtonDisabledBeforeClick = this.isSubmitButtonDisabled(button)
+    const wasNewConversationBeforeClick = this.isNewConversation()
+
+    const suppressDuplicateFormSubmit = (event: Event) => {
+      const editorClearedByClick =
+        hadEditorTextBeforeClick && this.normalizeComposerText(editor).length === 0
+      const surfaceHiddenOrDetachedByClick =
+        !homeForm.isConnected ||
+        !button.isConnected ||
+        (wasEditorVisibleBeforeClick && editor !== null && !this.isTextareaVisible(editor))
+      const currentType =
+        (button as Partial<HTMLButtonElement>).type || button.getAttribute("type") || "submit"
+      const buttonDisabledOrMorphedByClick =
+        (!wasButtonDisabledBeforeClick && this.isSubmitButtonDisabled(button)) ||
+        currentType.toLowerCase() !== "submit"
+      const routeLeftHomeByClick = wasNewConversationBeforeClick && !this.isNewConversation()
+
+      if (
+        !editorClearedByClick &&
+        !surfaceHiddenOrDetachedByClick &&
+        !buttonDisabledOrMorphedByClick &&
+        !routeLeftHomeByClick
+      ) {
+        return
+      }
+
       event.preventDefault()
       event.stopImmediatePropagation()
     }
 
-    homeForm.addEventListener("submit", suppressFormSubmit, true)
+    homeForm.addEventListener("submit", suppressDuplicateFormSubmit, true)
     try {
       submitButton.click()
     } finally {
-      homeForm.removeEventListener("submit", suppressFormSubmit, true)
+      homeForm.removeEventListener("submit", suppressDuplicateFormSubmit, true)
     }
   }
 

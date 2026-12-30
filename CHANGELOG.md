@@ -9,6 +9,10 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### 🐛 Bug Fixes
+
+- **Sending messages on ChatGPT new chat** — Fixed an issue on ChatGPT's new chat page where Ctrl + Enter did not send the first message in Ctrl + Enter mode and one-click prompt sending could stall or fail. (#1162, #1163)
+
 ---
 
 ## [1.3.15][1.3.15] - 2026-12-29
