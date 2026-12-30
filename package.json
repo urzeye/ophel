@@ -222,7 +222,8 @@
   },
   "pnpm": {
     "patchedDependencies": {
-      "katex@0.16.44": "patches/katex@0.16.44.patch"
+      "katex@0.16.44": "patches/katex@0.16.44.patch",
+      "@plasmohq/parcel-runtime@0.25.2": "patches/@plasmohq__parcel-runtime@0.25.2.patch"
     }
   }
 }
